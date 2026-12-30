@@ -163,9 +163,9 @@ class LocalAccountRedirect:
                 except PlanAdmissionError as error:
                     failures.append(RedirectRefusal.FORBIDDEN.outcome(detail=error.code, cause=error.cause))
                     continue
-            from ...sip.mobile import mobile_resolver
+            from ...sip.linked_number import linked_number_resolver
             resolution = resolve_phone_target(decision=decision,
-                mobile_resolver=mobile_resolver(self.hass, self.session.policy.outbound_trunk_id),
+                linked_number_resolver=linked_number_resolver(self.hass, self.session.policy.outbound_trunk_id),
                 endpoint_registry=self.endpoint_registry, roster_entries=self.entries,
                 route_resolver=resolver.route, call_id=self.session.call_id)
             decision, target = resolution.decision, resolution.endpoint

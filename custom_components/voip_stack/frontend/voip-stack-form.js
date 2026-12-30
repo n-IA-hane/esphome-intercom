@@ -17,3 +17,23 @@ export async function ensureNativeForm() {
   }
   await loading;
 }
+
+let picker = null;
+
+/** Load Home Assistant's searchable list. A select field that accepts typed values brings it. */
+export function ensureNativePicker(hass) {
+  if (customElements.get("ha-generic-picker")) return Promise.resolve();
+  picker ??= (async () => {
+    await ensureNativeForm();
+    const field = document.createElement("ha-selector");
+    Object.assign(field, { hass, hidden: true,
+      selector: { select: { options: ["-"], custom_value: true, mode: "dropdown" } } });
+    document.body.append(field);
+    try {
+      await customElements.whenDefined("ha-generic-picker");
+    } finally {
+      field.remove();
+    }
+  })().finally(() => { picker = null; });
+  return picker;
+}

@@ -1,4 +1,4 @@
-"""Linked mobile routing on the existing SIP listener and config subentry flow."""
+"""Linked number routing on the existing SIP listener and config subentry flow."""
 import asyncio
 from dataclasses import replace
 
@@ -6,9 +6,9 @@ import pytest
 
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.ha.configuration.account_records import phone_subentry_by_endpoint_id
-from custom_components.voip_stack.ha.configuration.mobile import mobile_route_choices, mobile_route_usage, selected_mobile
+from custom_components.voip_stack.ha.configuration.linked_numbers import linked_number_usage, linked_numbers, selected_number
 from custom_components.voip_stack.ha.configuration.phone_flow import PhoneSubentryFlowHandler
-from custom_components.voip_stack.ha.sip.mobile import mobile_resolver
+from custom_components.voip_stack.ha.sip.linked_number import linked_number_resolver
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind
 from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
 from custom_components.voip_stack.pbx.contacts.model import AccountLink, Contact, ContactNumber
@@ -33,6 +33,13 @@ def link(lab, identity="bedroom1"):
     return record, lab.store.manual_contact("person")
 
 
+def offered(schema, field, section, text):
+    """Read one row of a native category, as the account page shows it."""
+    marker = next(key for key in schema.flat_schema.schema if key == field)
+    choices = schema.flat_schema.schema[marker].config["choices"]
+    return next(row["value"] for row in choices[section]["selector"]["select"]["options"] if text in row["label"])
+
+
 async def test_account_menu_uses_only_the_chosen_mobile_after_edits(book_lab):
     lab = book_lab
     record, person = link(lab)
@@ -43,11 +50,13 @@ async def test_account_menu_uses_only_the_chosen_mobile_after_edits(book_lab):
     flow._reconfigure = True
     flow._get_entry = lambda: lab.entry
     flow._get_reconfigure_subentry = lambda: record
-    await flow._common_schema()
-    routes = flow._route_choices
-    assert len(mobile_route_choices(lab.entry, lab.runtime, record.subentry_id)) == 2
-    inputs = {field: next(label for label in choices if "+393331234567" in label)
-              for field, choices in routes.items()}
+    schema = await flow._common_schema()
+    # Every number of the contact is offered, not only the mobiles.
+    assert [item.kind for item in linked_numbers(lab.entry, lab.runtime, record.subentry_id).values()] == [
+        "work", "mobile", "mobile"]
+    chosen = offered(schema, "forward_route", "numbers", "+39 333 123 4567")
+    inputs = schema({field: {"active_choice": "numbers", "numbers": chosen}
+                     for field in ("forward_route", "busy_route", "unavailable_route", "no_answer_route")})
     data, errors = flow._normalized_common(inputs, kind=EndpointKind.SIP_ACCOUNT)
     assert not errors
     policy = PhonePolicy.from_data(data["call_policy"])
@@ -55,11 +64,11 @@ async def test_account_menu_uses_only_the_chosen_mobile_after_edits(book_lab):
     assert "+393331234567" not in str(policy.as_data())
     assert policy.rekey_destinations({cell.number_id: "other"}) == policy
     lab.hass.config_entries.async_update_subentry(lab.entry, record, data={**record.data, "call_policy": policy.as_data()})
-    assert mobile_route_usage(lab.entry, record.subentry_id) == {cell.number_id: 4}
+    assert linked_number_usage(lab.entry, record.subentry_id) == {cell.number_id: 4}
     lab.store.upsert_manual([replace(person, numbers=(person.numbers[2], replace(cell, raw="+393331234569")))])
-    assert selected_mobile(lab.entry, lab.runtime, "bedroom1", cell.number_id) == "+393331234569"
+    assert selected_number(lab.entry, lab.runtime, "bedroom1", cell.number_id).number == "+393331234569"
     lab.store.upsert_manual([replace(person, numbers=(person.numbers[2],))])
-    assert not selected_mobile(lab.entry, lab.runtime, "bedroom1", cell.number_id)
+    assert not selected_number(lab.entry, lab.runtime, "bedroom1", cell.number_id)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -68,7 +77,7 @@ async def test_mobile_is_not_a_directory_alias_and_respects_the_account_permissi
     _, person = link(lab)
     endpoint = lab.runtime.endpoints.require("bedroom1")
     number_id = person.numbers[1].number_id
-    resolve = mobile_resolver(lab.hass, "work")
+    resolve = linked_number_resolver(lab.hass, "work")
     selected = resolve(endpoint, number_id)
     assert selected.action == RouteAction.TRUNK and selected.target == "+393331234567"
     assert selected.trunk_id == "work" and selected.entry is None
@@ -80,7 +89,7 @@ async def test_mobile_is_not_a_directory_alias_and_respects_the_account_permissi
     lab.runtime.trunk_configs["work"]["trunk_enabled"] = False
     assert resolve(endpoint, number_id).action == RouteAction.REJECT
     lab.store.remove_manual(["person"])
-    assert mobile_resolver(lab.hass)(endpoint, number_id).action == RouteAction.REJECT
+    assert linked_number_resolver(lab.hass)(endpoint, number_id).action == RouteAction.REJECT
 
 
 @pytest.mark.parametrize("field", ["forward_route", "busy_route", "unavailable_route", "no_answer_route"])
@@ -93,8 +102,7 @@ async def test_stale_mobile_selection_never_becomes_a_public_alias_or_another_nu
     flow._reconfigure = True
     flow._get_entry = lambda: lab.entry
     flow._get_reconfigure_subentry = lambda: record
-    await flow._common_schema()
-    choice = next(label for label in flow._route_choices[field] if "+393331234567" in label)
+    choice = offered(await flow._common_schema(), field, "numbers", "+39 333 123 4567")
     lab.store.upsert_manual([replace(person, numbers=(person.numbers[2],))])
     for attempt in range(3):
         data, errors = flow._normalized_common({field: choice}, kind=EndpointKind.SIP_ACCOUNT)
@@ -102,12 +110,16 @@ async def test_stale_mobile_selection_never_becomes_a_public_alias_or_another_nu
         assert "3331234567" not in str(PhonePolicy.from_data(data["call_policy"]).public_data())
         if attempt == 1:
             lab.store.upsert_manual([replace(person, numbers=(replace(person.numbers[1], number_id=""),))])
-        await flow._common_schema(errors)
+        # The open dialog can submit it again: native validation still accepts the row.
+        schema = await flow._common_schema(errors)
+        assert schema({field: {"active_choice": "numbers", "numbers": choice}})[field] == choice
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("slot", ["always", "busy", "unavailable", "no_answer"])
-async def test_incoming_sip_mobile_route_uses_live_cell_and_releases_both_legs(trunks, book_lab, slot):
+@pytest.mark.parametrize("position,digits,kind", [(1, "+393331234567", "mobile"), (0, "0212345678", "work")])
+async def test_incoming_sip_route_uses_the_live_linked_number_and_releases_both_legs(
+        trunks, book_lab, slot, position, digits, kind):
     lab = book_lab
     _, person = link(lab)
     bind_peer(lab)
@@ -115,7 +127,7 @@ async def test_incoming_sip_mobile_route_uses_live_cell_and_releases_both_legs(t
     target.auto_answer = False
     changes = {"busy": {"dnd": True}, "unavailable": {"availability": "offline"}}.get(slot, {})
     lab.runtime.endpoints.update("bedroom1", **changes, policy=PhonePolicy.from_data({
-        slot: {"kind": "mobile", "target": person.numbers[1].number_id}, "ringing_timeout": 1,
+        slot: {"kind": "mobile", "target": person.numbers[position].number_id}, "ringing_timeout": 1,
     }))
     caller = peer_client("UDP", caller="+390123456789")
     # Keep the originating peer separate from both simulated providers.
@@ -132,7 +144,7 @@ async def test_incoming_sip_mobile_route_uses_live_cell_and_releases_both_legs(t
         await asyncio.wait_for(lab.phones[0].answered.wait(), 4)
         assert len(target.invites) == int(slot == "no_answer")
         invite, = lab.phones[0].invites
-        assert sip.parse_sip_uri(invite.uri).user == "+393331234567"
+        assert sip.parse_sip_uri(invite.uri).user == digits
         session = lab.calls.get_session(caller.dialog_ids.call_id)
         await caller.terminate()
         await asyncio.wait_for(session.terminated.wait(), 4)

@@ -625,7 +625,7 @@ async def _call_contact_number(intent_obj, origin, resolved):
     hass = intent_obj.hass
     call = ServiceCall(hass, DOMAIN, "call", {"device_id": origin["device_id"]}, context=intent_obj.context)
     await async_require_service_control(hass, call)
-    number = DestinationSelection.configured(resolved.destination, mobile=resolved.number_type == "mobile")
+    number = DestinationSelection.configured(resolved.destination, number_kind="mobile" if resolved.number_type == "mobile" else "")
     await require_runtime_data(hass).phones.originate(call, OriginateRequest(
         destination=number.destination, configured_number=number,
         source_endpoint_id=origin["endpoint_id"], context=intent_obj.context))

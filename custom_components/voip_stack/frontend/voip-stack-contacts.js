@@ -1617,7 +1617,7 @@ class ContactsPanel extends HTMLElement {
     draft.previousLinks = [...draft.links];
     draft.accountIdentities = new Map(options?.accounts.map(row =>
       [row.subentry_id, row.person || ""]));
-    draft.previousMobile = new Set(draft.numbers.filter(n => n.label === "cell" && n.number_id).map(n => n.number_id));
+    draft.previousNumbers = new Set(draft.numbers.filter(n => n.number_id).map(n => n.number_id));
 
     draft.identityAccount = !item && options?.selected?.subentry_id;
     if (!draft.identityAccount) draft.original = this.contactSnapshot(draft);
@@ -1950,15 +1950,15 @@ class ContactsPanel extends HTMLElement {
       body.push(h("p", {class: "notice", role: "status",
         textContent: t("New mobile numbers are hidden by default when linking an account. Clear the checkbox to share a number.")}));
     }
-    const mobileIds = new Set(draft.numbers.filter(n => n.label === "cell" && n.raw.trim()).map(n => n.number_id));
+    const numberIds = new Set(draft.numbers.filter(n => n.raw.trim()).map(n => n.number_id));
     for (const link of links) {
       const row = accounts.find(account => account.subentry_id === link.subentry_id);
       const name = this.accountLabel(row);
-      const missing = Object.entries(row?.usage || {}).reduce((count, [id, uses]) => count + (draft.enabled && mobileIds.has(id) ? 0 : uses), 0);
+      const missing = Object.entries(row?.usage || {}).reduce((count, [id, uses]) => count + (draft.enabled && numberIds.has(id) ? 0 : uses), 0);
       body.push(h("div", {class: "linked-account"},
         h("strong", {textContent: name}),
         row && !row.enabled ? h("span", {class: "badge", textContent: t("Disabled")}) : null,
-        missing ? h("p", {class: "warn", textContent: this.fmt("Forwarding rules with a missing mobile number: {count}", {count: missing})}) : null,
+        missing ? h("p", {class: "warn", textContent: this.fmt("Forwarding rules with a missing number: {count}", {count: missing})}) : null,
         h("div", {class: "toolbar"},
           row && draft.accountMode !== "create" ? h("button", {
             type: "button", "data-configure": name,
@@ -2239,14 +2239,14 @@ class ContactsPanel extends HTMLElement {
     const live = () => this.editDialog.open && this.draft === draft && this.connection === connection;
     this.editDialog.inert = true;
     try {
-      const active = new Set(draft.numbers.filter(n => draft.enabled && n.label === "cell" && n.raw.trim()).map(n => n.number_id));
+      const active = new Set(draft.numbers.filter(n => draft.enabled && n.raw.trim()).map(n => n.number_id));
       const lost = draft.previousLinks.reduce((count, link) => {
         const row = draft.options?.accounts.find(account => account.subentry_id === link.subentry_id);
         const kept = draft.links.some(other => other.subentry_id === link.subentry_id);
         return count + Object.entries(row?.usage || {}).reduce((sum, [id, uses]) =>
-          sum + (draft.previousMobile.has(id) && (!kept || !active.has(id)) ? uses : 0), 0);
+          sum + (draft.previousNumbers.has(id) && (!kept || !active.has(id)) ? uses : 0), 0);
       }, 0);
-      if (lost && (!await this.confirm(this.fmt("This will leave {count} forwarding rules without a mobile number.", {count: lost}),
+      if (lost && (!await this.confirm(this.fmt("This will leave {count} forwarding rules without a number.", {count: lost}),
         this.translate("Continue"), true) || !live())) return;
       const disabling = this.mailboxChanges(draft).filter(box => !box.enabled);
       if (disabling.length && (!await this.confirm(this.fmt(

@@ -10,7 +10,7 @@ from collections.abc import Mapping
 
 import voluptuous as vol
 from homeassistant.data_entry_flow import section
-from homeassistant.helpers.selector import NumberSelector, NumberSelectorConfig, SelectSelector
+from homeassistant.helpers.selector import ChooseSelector, NumberSelector, NumberSelectorConfig
 
 from ...pbx.account.phone_policy import PhoneDestination
 
@@ -58,19 +58,15 @@ class SectionedSchema(vol.Schema):
         return self.flat_schema(values)
 
 
-def phone_route_value(destination, own_targets=(), *, choices=None):
+def phone_route_value(destination, own_targets=()):
     """Keep editor actions distinct from literal directory names and numbers."""
     if destination is None:
-        value = _ROUTE_PREFIX + "none"
-    elif destination.kind == "hangup":
-        value = _ROUTE_PREFIX + "hangup"
-    elif destination.kind == "voicemail" and destination.target in own_targets:
-        value = _ROUTE_PREFIX + "voicemail"
-    else:
-        value = _ROUTE_PREFIX + json.dumps([destination.kind.value, destination.target], separators=(",", ":"))
-    if choices is not None:
-        return next(label for label, canonical in choices.items() if canonical == value)
-    return value
+        return _ROUTE_PREFIX + "none"
+    if destination.kind == "hangup":
+        return _ROUTE_PREFIX + "hangup"
+    if destination.kind == "voicemail" and destination.target in own_targets:
+        return _ROUTE_PREFIX + "voicemail"
+    return _ROUTE_PREFIX + json.dumps([destination.kind.value, destination.target], separators=(",", ":"))
 
 
 def phone_route_destination(value, own_target):
@@ -89,68 +85,49 @@ def phone_route_destination(value, own_target):
     return PhoneDestination("contact", value)
 
 
-def phone_route_options(destinations, own_targets, labels, mobiles, mailboxes):
-    """Build the four forwarding menus' shared options once per form."""
-    options = [{"value": _ROUTE_PREFIX + action, "label": labels[action]}
-               for action in ("none", "voicemail", "hangup")]
-    for key, label in (mobiles or {}).items():
-        options.append({"value": phone_route_value(PhoneDestination("mobile", key.removeprefix("mobile:"))),
-                        "label": label, "mobile": True})
-    if mobiles == {}:
-        options.append({"value": _ROUTE_PREFIX + "add_mobile", "label": labels["missing_mobile"]})
-    for identity, label in (mailboxes or {}).items():
-        if identity not in own_targets:
-            options.append({"value": phone_route_value(PhoneDestination("voicemail", identity)), "label": label})
-    for row in destinations:
-        options.append({"value": phone_route_value(PhoneDestination("contact", row["value"])),
-                        "label": row["label"]})
-    return options
-
-
-def phone_route_selector(options, current, own_targets, labels, *, selected_label=None, choices=None,
-                         prior_mobile_labels=None):
-    selected = phone_route_value(current, own_targets)
-    if current is not None:
-        if current.kind == "mobile":
-            options = [row for row in options if row["value"] != _ROUTE_PREFIX + "add_mobile"]
-        else:
-            options = list(options)
-        label = selected_label or current.target
-        if current.kind == "voicemail":
-            label = labels["mailbox_for"].format(name=label)
-        if current.kind == "mobile":
-            label = labels.get("missing_mobile", "Mobile (update in Contacts)")
-        options.append({"value": selected, "label": label, "mobile": current.kind == "mobile"})
-    # HA's custom-value SelectSelector displays the value verbatim, without
-    # resolving its option label. Keep readable values in the form and translate
-    # through this form generation's choices before the existing policy decoder.
-    choices = choices if choices is not None else {}
-    reserved = {row["label"].casefold() for row in options[:3]}
-    counts = {}
-    for row in options[3:]:
-        label = row["label"].casefold()
-        counts[label] = counts.get(label, 0) + 1
-    seen = set()
-    for index, row in enumerate(options):
-        if row["value"] in seen:
+def phone_route_menus(choices, labels):
+    """Group the shared destinations by the categories of the native choose selector."""
+    menus = {"action": [{"value": _ROUTE_PREFIX + action, "label": labels[action]}
+                        for action in ("none", "voicemail", "hangup")],
+             "accounts": [], "numbers": [], "phonebook": []}
+    for row in choices:
+        if row.get("own"):
             continue
-        seen.add(row["value"])
-        label = row["label"]
-        if (index >= 3 and row["value"] != _ROUTE_PREFIX + "add_mobile"
-                and (label.casefold() in reserved or counts[label.casefold()] > 1)):
-            decoded = phone_route_destination(row["value"], "")
-            if decoded.kind != "mobile":
-                label = f"{label} ({decoded.target})"
-        base, suffix = label, 2
-        while label in choices or (prior_mobile_labels is not None
-                and label in prior_mobile_labels and prior_mobile_labels[label] != row["value"]):
-            label = f"{base} ({suffix})"
-            suffix += 1
-        choices[label] = row["value"]
-        if prior_mobile_labels is not None and row.get("mobile"):
-            prior_mobile_labels[label] = row["value"]
-    return SelectSelector({"options": [{"value": label, "label": label} for label in choices],
-                           "custom_value": True, "mode": "dropdown"})
+        section = "action" if row["section"] == "voicemail" else row["section"]
+        menus[section].append({"value": row["id"], "label": phone_route_label(row, labels)})
+    return menus
+
+
+def phone_route_label(row, labels):
+    name = row["name"] or labels.get(row["kind"]) or row["kind"]
+    label = f"{name} ({row['detail']})" if row["detail"] and row["detail"] != name else name
+    return labels["mailbox_for"].format(name=label) if row["kind"] == "voicemail" else label
+
+
+class RouteSelector(ChooseSelector):
+    """Let the account form explain a category without a destination.
+
+    The native validation rejects it before the flow runs, and shows no reason.
+    """
+
+    def __call__(self, data):
+        if isinstance(data, dict) and not data.get(data.get("active_choice")):
+            return ""
+        return super().__call__(data)
+
+
+def phone_route_selector(menus, value, label):
+    """Return one rule's field. Its current value stays selectable in every state.
+
+    Home Assistant opens a choose selector on its first choice and gives that
+    choice the default, so the first menu always contains the current value.
+    """
+    if all(option["value"] != value for option in menus["action"]):
+        menus = {**menus, "action": [{"value": value, "label": label}, *menus["action"]]}
+    config = {name: {"selector": {"select": {"options": options, "mode": "dropdown"}}}
+              for name, options in menus.items() if options}
+    config["manual"] = {"selector": {"text": {}}}
+    return RouteSelector({"choices": config, "translation_key": "phone_route"})
 
 
 def _group_route_values(*values: object) -> list[str]:

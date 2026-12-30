@@ -504,10 +504,10 @@
               "inherit_ringing_timeout": "Use system ringing time"
             },
             "data_description": {
-              "forward_route": "Choose No rule, Voicemail, End the call, or a destination from the directory. A destination forwards incoming calls there.",
-              "busy_route": "When this account is busy or has Do not disturb on, choose No rule, Voicemail, End the call, or a directory destination.",
-              "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a directory destination.",
-              "no_answer_route": "Choose the action after the ringing time expires: No rule, Voicemail, End the call, or a directory destination.",
+              "forward_route": "Choisissez Aucune règle, Messagerie vocale, Terminer l'appel ou une destination. Une destination reçoit les appels entrants.",
+              "busy_route": "Lorsque ce compte est occupé ou en mode Ne pas déranger, choisissez Aucune règle, Messagerie vocale, Terminer l'appel ou une destination.",
+              "unavailable_route": "Lorsque ce compte ne peut pas recevoir d'appels, choisissez Aucune règle, Messagerie vocale, Terminer l'appel ou une destination.",
+              "no_answer_route": "Action à la fin de la sonnerie : Aucune règle, Messagerie vocale, Terminer l'appel ou une destination.",
               "ringing_timeout": "Custom ringing time for this account, in seconds, before the unanswered-call rule. 0 removes this limit. A per-call value takes precedence.",
               "inherit_ringing_timeout": "Use the PBX ringing time. Turn this off to set a time for this account. A per-call setting takes precedence."
             }
@@ -641,7 +641,7 @@
       "phone_name_required": "A phone name is required.",
       "phone_username_invalid": "Enter a SIP username without line breaks or control characters. Spaces are allowed.",
       "phone_password_required": "A SIP password is required.",
-      "phone_forward_target_required": "A forward destination is required for the Forward policy.",
+      "phone_forward_target_required": "Choisissez une destination pour cette règle.",
       "phone_alias_conflict": "The name, extension or username is already used by another phone.",
       "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
       "invalid_phone_mac": "Enter twelve hexadecimal MAC digits, with optional colons or hyphens.",
@@ -696,7 +696,7 @@
       "phone_transcription_requires_voicemail": "Activez d'abord la messagerie vocale.",
       "phone_transcription_unavailable": "Choisissez un moteur et une langue compatibles dans Reconfigurer > Transcription des messages vocaux ou vérifiez les paramètres de cette boîte.",
       "invalid_account_person": "Choisissez une personne de Home Assistant ou effacez le champ.",
-      "phone_mobile_missing": "Choisissez un numéro de portable associé à ce compte dans Contacts.",
+      "phone_mobile_missing": "Choisissez dans Contacts un numéro associé à ce compte.",
       "phone_mail_recipient": "Vérifiez l'expéditeur SMTP dans Home Assistant.",
       "trunk_number_plan_invalid": "Vérifiez les numéros, les chiffres et les destinations locales. Supprimez les doublons. Pour chaque numéro exact, choisissez une destination ou le refus de l'appel.",
       "invalid_assist_limit": "Saisissez un entier de 1 à 16.",
@@ -776,10 +776,10 @@
                 "inherit_ringing_timeout": "Use system ringing time"
               },
               "data_description": {
-                "forward_route": "Choose No rule, Voicemail, End the call, or a destination from the directory. A destination forwards incoming calls there.",
-                "busy_route": "When this account is busy or has Do not disturb on, choose No rule, Voicemail, End the call, or a directory destination.",
-                "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a directory destination.",
-                "no_answer_route": "Choose the action after the ringing time expires: No rule, Voicemail, End the call, or a directory destination.",
+                "forward_route": "Choisissez Aucune règle, Messagerie vocale, Terminer l'appel ou une destination. Une destination reçoit les appels entrants.",
+                "busy_route": "Lorsque ce compte est occupé ou en mode Ne pas déranger, choisissez Aucune règle, Messagerie vocale, Terminer l'appel ou une destination.",
+                "unavailable_route": "Lorsque ce compte ne peut pas recevoir d'appels, choisissez Aucune règle, Messagerie vocale, Terminer l'appel ou une destination.",
+                "no_answer_route": "Action à la fin de la sonnerie : Aucune règle, Messagerie vocale, Terminer l'appel ou une destination.",
                 "ringing_timeout": "Custom ringing time for this account, in seconds, before the unanswered-call rule. 0 removes this limit. A per-call value takes precedence.",
                 "inherit_ringing_timeout": "Use the PBX ringing time. Turn this off to set a time for this account. A per-call setting takes precedence."
               }
@@ -902,10 +902,10 @@
                 "inherit_ringing_timeout": "Use system ringing time"
               },
               "data_description": {
-                "forward_route": "Choose No rule, Voicemail, End the call, or a destination from the directory. A destination forwards incoming calls there.",
-                "busy_route": "When this account is busy or has Do not disturb on, choose No rule, Voicemail, End the call, or a directory destination.",
-                "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a directory destination.",
-                "no_answer_route": "Choose the action after the ringing time expires: No rule, Voicemail, End the call, or a directory destination.",
+                "forward_route": "Choisissez Aucune règle, Messagerie vocale, Terminer l'appel ou une destination. Une destination reçoit les appels entrants.",
+                "busy_route": "Lorsque ce compte est occupé ou en mode Ne pas déranger, choisissez Aucune règle, Messagerie vocale, Terminer l'appel ou une destination.",
+                "unavailable_route": "Lorsque ce compte ne peut pas recevoir d'appels, choisissez Aucune règle, Messagerie vocale, Terminer l'appel ou une destination.",
+                "no_answer_route": "Action à la fin de la sonnerie : Aucune règle, Messagerie vocale, Terminer l'appel ou une destination.",
                 "ringing_timeout": "Custom ringing time for this account, in seconds, before the unanswered-call rule. 0 removes this limit. A per-call value takes precedence.",
                 "inherit_ringing_timeout": "Use the PBX ringing time. Turn this off to set a time for this account. A per-call setting takes precedence."
               }
@@ -991,7 +991,7 @@
         "phone_name_required": "Un nom de téléphone est obligatoire.",
         "phone_username_invalid": "Saisissez un identifiant SIP sans saut de ligne ni caractère de contrôle. Les espaces sont autorisés.",
         "phone_password_required": "Un mot de passe SIP est obligatoire.",
-        "phone_forward_target_required": "Une destination de renvoi est obligatoire pour la politique « Renvoi ».",
+        "phone_forward_target_required": "Choisissez une destination pour cette règle.",
         "phone_alias_conflict": "Le nom, l'extension ou l'identifiant est déjà utilisé par un autre téléphone.",
         "phone_name_taken": "Ce nom servirait aussi d'identifiant SIP, déjà utilisé par {phone}. Saisissez un autre identifiant SIP ou changez le nom.",
         "phone_extension_taken": "{phone} utilise déjà ce numéro de poste.",
@@ -1012,7 +1012,7 @@
         "esphome_binding_rename": "Enregistrez le changement d'identifiant SIP séparément de l'affectation du téléphone ESPHome.",
         "esphome_binding_multiple": "Sélectionnez un seul téléphone ESPHome par compte SIP. Vous pouvez aussi ajouter des téléphones de bureau.",
         "invalid_account_person": "Choisissez une personne de Home Assistant ou effacez le champ.",
-        "phone_mobile_missing": "Choisissez un numéro de portable associé à ce compte dans Contacts.",
+        "phone_mobile_missing": "Choisissez dans Contacts un numéro associé à ce compte.",
         "phone_mail_recipient": "Vérifiez l'expéditeur SMTP dans Home Assistant.",
         "quick_invalid": "Choisissez un numéro par ligne et supprimez les doublons.",
         "phone_mail_address": "Ajoutez une adresse dans Contacts et rouvrez ce compte.",
@@ -1602,10 +1602,10 @@
                 "inherit_ringing_timeout": "Use system ringing time"
               },
               "data_description": {
-                "forward_route": "Choose No rule, Voicemail, End the call, or a destination from the directory. A destination forwards incoming calls there.",
-                "busy_route": "When this account is busy or has Do not disturb on, choose No rule, Voicemail, End the call, or a directory destination.",
-                "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a directory destination.",
-                "no_answer_route": "Choose the action after the ringing time expires: No rule, Voicemail, End the call, or a directory destination.",
+                "forward_route": "Choisissez Aucune règle, Messagerie vocale, Terminer l'appel ou une destination. Une destination reçoit les appels entrants.",
+                "busy_route": "Lorsque ce compte est occupé ou en mode Ne pas déranger, choisissez Aucune règle, Messagerie vocale, Terminer l'appel ou une destination.",
+                "unavailable_route": "Lorsque ce compte ne peut pas recevoir d'appels, choisissez Aucune règle, Messagerie vocale, Terminer l'appel ou une destination.",
+                "no_answer_route": "Action à la fin de la sonnerie : Aucune règle, Messagerie vocale, Terminer l'appel ou une destination.",
                 "ringing_timeout": "Custom ringing time for this account, in seconds, before the unanswered-call rule. 0 removes this limit. A per-call value takes precedence.",
                 "inherit_ringing_timeout": "Use the PBX ringing time. Turn this off to set a time for this account. A per-call setting takes precedence."
               }
@@ -1706,7 +1706,7 @@
         "phone_name_required": "A phone name is required.",
         "phone_username_invalid": "Enter a SIP username without line breaks or control characters. Spaces are allowed.",
         "phone_password_required": "A SIP password is required.",
-        "phone_forward_target_required": "A forward destination is required for the Forward policy.",
+        "phone_forward_target_required": "Choisissez une destination pour cette règle.",
         "phone_alias_conflict": "The name, extension or username is already used by another phone.",
         "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
         "invalid_phone_mac": "Enter twelve hexadecimal MAC digits, with optional colons or hyphens.",
@@ -2152,18 +2152,29 @@
     },
     "phone_route": {
       "options": {
-        "none": "No rule",
-        "voicemail": "Voicemail",
-        "hangup": "End the call",
-        "mailbox_for": "Voicemail for {name}",
+        "none": "Aucune règle",
+        "voicemail": "Messagerie vocale",
+        "hangup": "Raccrocher",
+        "mailbox_for": "Messagerie vocale de {name}",
         "mobile": "Portable",
-        "missing_mobile": "Portable (à définir dans Contacts)",
         "mail_off": "Aucun e-mail",
         "email_missing": "Adresse du contact manquante",
         "mail_current": "Envoi maintenu vers",
         "mail_unavailable": "Destinataire indisponible",
         "smtp_missing": "Aucun expéditeur SMTP disponible",
-        "shared_identity": "Identité partagée avec"
+        "shared_identity": "Identité partagée avec",
+        "home": "Domicile",
+        "work": "Travail",
+        "fax": "Fax",
+        "other": "Autre",
+        "missing_number": "Numéro supprimé"
+      },
+      "choices": {
+        "action": "Action",
+        "accounts": "Comptes SIP",
+        "numbers": "Mes numéros",
+        "phonebook": "Annuaire",
+        "manual": "Saisir"
       }
     },
     "address_book_share_mode": {
@@ -2367,6 +2378,15 @@
         "digit": {
           "name": "Touche du téléphone (facultative)"
         }
+      }
+    },
+    "phone_rule": {
+      "options": {
+        "none": "Aucune règle",
+        "hangup": "Raccrocher",
+        "forward": "Renvoyer",
+        "voicemail": "Messagerie vocale",
+        "number": "Un numéro du contact associé"
       }
     }
   },
@@ -2911,9 +2931,6 @@
     "routing_mailbox_disabled": {
       "message": "Activez d'abord la messagerie du téléphone de destination."
     },
-    "routing_mailbox_conflict": {
-      "message": "Choisissez une destination de renvoi ou une messagerie pour cette règle."
-    },
     "routing_self_forward": {
       "message": "Un téléphone ne peut pas renvoyer les appels vers lui-même. Choisissez sa messagerie pour enregistrer un message."
     },
@@ -2934,6 +2951,9 @@
     },
     "call_result_requires_automation": {
       "message": "Pour obtenir le résultat de l'appel, choisissez un contact Automatisation comme appelant."
+    },
+    "routing_number_missing": {
+      "message": "Choisissez un numéro du contact associé à ce téléphone."
     }
   },
   "device": {
@@ -4794,21 +4814,33 @@
         "device_id": {
           "name": "Phone"
         },
+        "forward_action": {
+          "name": "Toujours renvoyer : action",
+          "description": "Choisissez aucune règle, raccrocher, renvoyer, messagerie vocale ou un numéro du contact associé au téléphone. Indiquez la destination dans le champ correspondant."
+        },
         "forward_to": {
           "name": "Always forward to",
-          "description": "Phonebook name, extension or SIP address. Leave empty to disable forwarding."
+          "description": "Nom dans l'annuaire, extension ou adresse SIP. Avec l'action numéro, utilisez mobile, home, work, fax ou other. Avec la messagerie, choisissez un autre téléphone ou laissez vide pour celle de ce téléphone."
         },
         "outbound_trunk": {
           "name": "Preferred outgoing SIP trunk",
           "description": "Select the line used for this phone's external calls. An explicit choice in the call action takes precedence. An empty value clears the preference."
         },
+        "busy_action": {
+          "name": "Occupé ou Ne pas déranger : action",
+          "description": "Choisissez aucune règle, raccrocher, renvoyer, messagerie vocale ou un numéro du contact associé au téléphone. Indiquez la destination dans le champ correspondant."
+        },
         "busy_to": {
           "name": "When busy or Do not disturb",
-          "description": "Destination to try when this phone is busy or has Do not disturb enabled."
+          "description": "Nom dans l'annuaire, extension ou adresse SIP. Avec l'action numéro, utilisez mobile, home, work, fax ou other. Avec la messagerie, choisissez un autre téléphone ou laissez vide pour celle de ce téléphone."
+        },
+        "unavailable_action": {
+          "name": "Indisponible : action",
+          "description": "Choisissez aucune règle, raccrocher, renvoyer, messagerie vocale ou un numéro du contact associé au téléphone. Indiquez la destination dans le champ correspondant."
         },
         "unavailable_to": {
           "name": "When unavailable",
-          "description": "Destination to try when this phone is offline. No rule is added unless configured."
+          "description": "Nom dans l'annuaire, extension ou adresse SIP. Avec l'action numéro, utilisez mobile, home, work, fax ou other. Avec la messagerie, choisissez un autre téléphone ou laissez vide pour celle de ce téléphone."
         },
         "ringing_timeout": {
           "name": "Ringing timeout",
@@ -4816,23 +4848,11 @@
         },
         "no_answer_action": {
           "name": "When nobody answers",
-          "description": "Choose no rule, end the call, forward or voicemail. No rule clears the explicit fallback; the call then ends with no_answer when its time expires."
+          "description": "Choisissez aucune règle, raccrocher, renvoyer, messagerie vocale ou un numéro du contact associé au téléphone. Indiquez la destination dans le champ correspondant."
         },
         "no_answer_to": {
           "name": "No-answer destination",
-          "description": "Required phonebook destination or SIP URI for forwarding. For voicemail, choose a phone name or extension, or leave empty for this phone's mailbox."
-        },
-        "forward_mailbox": {
-          "name": "Toujours envoyer vers la messagerie",
-          "description": "Saisissez le nom ou le numéro interne d'un téléphone dont la messagerie est activée. Ne définissez pas le renvoi correspondant."
-        },
-        "busy_mailbox": {
-          "name": "Messagerie si occupé ou en mode Ne pas déranger",
-          "description": "Saisissez le nom ou le numéro interne d'un téléphone dont la messagerie est activée. Ne définissez pas le renvoi correspondant."
-        },
-        "unavailable_mailbox": {
-          "name": "Messagerie si indisponible",
-          "description": "Saisissez le nom ou le numéro interne d'un téléphone dont la messagerie est activée. Ne définissez pas le renvoi correspondant."
+          "description": "Nom dans l'annuaire, extension ou adresse SIP. Avec l'action numéro, utilisez mobile, home, work, fax ou other. Avec la messagerie, choisissez un autre téléphone ou laissez vide pour celle de ce téléphone."
         }
       },
       "sections": {

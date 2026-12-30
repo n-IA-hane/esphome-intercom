@@ -21,7 +21,7 @@ from ..configuration.contact_config import contact_subentries, contact_subentry_
 from ..configuration.const import DOMAIN
 from ..configuration.contact_destination_import import check_destination, prepare_destination
 from ..configuration.destination_visibility import destination_owners
-from ..configuration.mobile import mobile_route_usage
+from ..configuration.linked_numbers import linked_number_usage
 from ..configuration.store import manual_roster_entries
 from ..contacts.websocket import ContactCommandPorts, async_register_contact_commands
 from ..directory.directory_runtime import directory_uri
@@ -50,7 +50,7 @@ def _accounts(entry, *, usage=True) -> dict[str, dict[str, Any]]:
             "extension": str(row.data.get("extension") or ""),
             "enabled": bool(row.data.get("enabled", True)),
             **({"person": person} if person else {}),
-            **({"usage": mobile_route_usage(entry, row.subentry_id)} if usage else {}),
+            **({"usage": linked_number_usage(entry, row.subentry_id)} if usage else {}),
             **({"contact_id": contact.id, "contact_name": contact.display_name()} if contact else {}),
         }
     return result

@@ -455,10 +455,10 @@ class ForwardGroup:
             return
         endpoint = self.endpoints.get(operation.plan.policy_endpoint_id)
         selection = operation.plan.selection
-        mobile = selection is not None and selection.configured_mobile
-        if endpoint is not None or mobile:
+        kind = selection.number_kind if selection is not None else ""
+        if endpoint is not None or kind:
             operation.registry.record_route(self.session.call_id, action="attempt", source="phone",
-                destination="mobile" if mobile else endpoint.name, reason=reason)
+                destination=kind or endpoint.name, reason=reason)
 
     async def prepare_timeout(self):
         """Prepare a configured application while the expired offers still exist."""

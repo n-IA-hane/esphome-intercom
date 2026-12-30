@@ -254,9 +254,9 @@ two forwarding rules use it.
 <img src="images/contacts-linked-accounts.png" width="390" alt="Alex's contact links Office 201 and Home 302, with a hidden mobile number used by two forwarding rules">
 
 Edit the same number field to keep its forwarding rules. The editor shows
-how many rules use each number. Removing the number, changing its label,
-disabling the contact or unlinking the account can leave a rule without a
-mobile destination. Choose a replacement in that account's settings.
+how many rules use each number. Changing its label keeps the rules. Removing
+the number, disabling the contact or unlinking the account can leave a rule
+without its destination. Choose a replacement in that account's settings.
 Adding a number with the same digits does not repair the previous rule.
 Deleting a contact keeps the SIP accounts.
 

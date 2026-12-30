@@ -212,9 +212,9 @@ async def _async_resolve_browser_call_route(
         routing_call_id = session.call_id
     from ...pbx.plan.targets import resolve_phone_target
 
-    from ..sip.mobile import mobile_resolver
+    from ..sip.linked_number import linked_number_resolver
     resolved = resolve_phone_target(
-        mobile_resolver=mobile_resolver(hass, trunk_selection.identity),
+        linked_number_resolver=linked_number_resolver(hass, trunk_selection.identity),
         decision=route,
         endpoint_registry=endpoint_directory(hass),
         roster_entries=contacts,

@@ -87,9 +87,9 @@ Open that phone's card, then **Options > Call routing**. The same settings are
 available through **VoIP Stack: Configure phone routing**, using HA's device
 picker. This includes ESP mirror cards: the policy is stored in HA.
 
-![Phone options and expanded call-routing settings](images/phone-cards/softphone-routing.png)
+<img src="images/phone-cards/softphone-routing.png" width="360" alt="Four forwarding rules and the ringing time of the Office phone">
 
-The screenshot shows the available routing controls before a timeout is enabled.
+Tap a rule to search SIP accounts, your own numbers, the phonebook and voicemail.
 Use **Override PBX ringing limit** for a phone-specific duration, or inherit
 the PBX setting. The no-answer outcome can be selected independently. The outgoing-line selector chooses a specific trunk or follows the
 integration default. The Save button becomes available when you edit the rule.

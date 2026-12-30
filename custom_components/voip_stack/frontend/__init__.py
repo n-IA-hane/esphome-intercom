@@ -19,6 +19,7 @@ from homeassistant.components.frontend import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.translation import async_get_translations
+from homeassistant.util.hass_dict import HassKey
 
 from ..ha.configuration.const import DOMAIN, URL_BASE, INTEGRATION_VERSION
 
@@ -28,6 +29,7 @@ CARD_JS = "voip-stack-card.js"
 GLOBAL_JS = "voip-stack-popup.js"
 SECTION_JS = "voip-stack-section-strategy.js"
 FRONTEND_DIR = Path(__file__).parent
+_FRONTEND_BUILD: HassKey[str] = HassKey("voip_stack_frontend_build")
 
 
 def _frontend_asset_stamp() -> int:
@@ -36,6 +38,14 @@ def _frontend_asset_stamp() -> int:
         (int(path.stat().st_mtime) for path in FRONTEND_DIR.glob("*.js")),
         default=0,
     )
+
+
+async def async_frontend_build(hass: HomeAssistant, *, refresh: bool = False) -> str:
+    """Return the build that new pages load, so an open page can detect an older one."""
+    if refresh or _FRONTEND_BUILD not in hass.data:
+        stamp = await hass.async_add_executor_job(_frontend_asset_stamp)
+        hass.data[_FRONTEND_BUILD] = f"{INTEGRATION_VERSION}-{stamp}"
+    return hass.data[_FRONTEND_BUILD]
 
 
 class JSModuleRegistration:
@@ -48,7 +58,7 @@ class JSModuleRegistration:
         """Register static path and Lovelace resource."""
         await self._async_register_path()
         modules = self.hass.data.get(DATA_EXTRA_MODULE_URL)
-        asset_stamp = await self.hass.async_add_executor_job(_frontend_asset_stamp)
+        build = await async_frontend_build(self.hass, refresh=True)
         popup_url = f"{URL_BASE}/{GLOBAL_JS}"
         section_url = f"{URL_BASE}/{SECTION_JS}"
         if modules is not None:
@@ -58,10 +68,10 @@ class JSModuleRegistration:
                     remove_extra_js_url(self.hass, registered)
         # Load before any dashboard card is mounted, including on other panels.
         add_extra_js_url(
-            self.hass, f"{popup_url}?v={INTEGRATION_VERSION}-{asset_stamp}"
+            self.hass, f"{popup_url}?v={build}"
         )
         add_extra_js_url(
-            self.hass, f"{section_url}?v={INTEGRATION_VERSION}-{asset_stamp}"
+            self.hass, f"{section_url}?v={build}"
         )
         if async_panel_exists(self.hass, "voip-stack-popup"):
             async_remove_panel(self.hass, "voip-stack-popup")
@@ -69,14 +79,14 @@ class JSModuleRegistration:
             self.hass,
             frontend_url_path="voip-stack-popup",
             webcomponent_name="voip-stack-popup-settings",
-            module_url=f"{popup_url}?v={INTEGRATION_VERSION}-{asset_stamp}",
+            module_url=f"{popup_url}?v={build}",
             embed_iframe=False,
         )
         if not async_panel_exists(self.hass, "voip-stack-provisioning"):
             await async_register_panel(
                 self.hass, frontend_url_path="voip-stack-provisioning",
                 webcomponent_name="voip-stack-provisioning",
-                module_url=f"{URL_BASE}/voip-stack-provisioning.js?v={INTEGRATION_VERSION}-{asset_stamp}",
+                module_url=f"{URL_BASE}/voip-stack-provisioning.js?v={build}",
                 require_admin=True, embed_iframe=False,
             )
         if not async_panel_exists(self.hass, "voip-stack-contacts"):
@@ -84,7 +94,7 @@ class JSModuleRegistration:
             await async_register_panel(
                 self.hass, frontend_url_path="voip-stack-contacts",
                 webcomponent_name="voip-stack-contacts",
-                module_url=f"{URL_BASE}/voip-stack-contacts.js?v={INTEGRATION_VERSION}-{asset_stamp}",
+                module_url=f"{URL_BASE}/voip-stack-contacts.js?v={build}",
                 sidebar_title=labels.get(f"component.{DOMAIN}.common.contacts", "Contacts"),
                 sidebar_icon="mdi:card-account-phone",
                 require_admin=True, embed_iframe=False,
@@ -114,8 +124,7 @@ class JSModuleRegistration:
         await resources.async_get_info()
 
         url = f"{URL_BASE}/{CARD_JS}"
-        asset_stamp = await self.hass.async_add_executor_job(_frontend_asset_stamp)
-        url_versioned = f"{url}?v={INTEGRATION_VERSION}-{asset_stamp}"
+        url_versioned = f"{url}?v={await async_frontend_build(self.hass)}"
 
         for item in resources.async_items():
             item_url = item.get("url", "")

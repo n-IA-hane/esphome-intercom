@@ -283,7 +283,7 @@ configuration or insufficient permission remains an error in both modes.
 | `status` | `answered`, `busy`, `declined`, `unreachable`, `no_answer`, `cancelled` or `failed`. A ringing phone that times out gives `no_answer`. A phone that never responds to SIP can be `unreachable`. |
 | `reason` | The PBX reason for the failure, or an empty string on success. |
 | `sip_status` | Present when a final SIP error response was received, for example 486. |
-| `answer_type` | `extension`, `mobile` for a configured mobile fallback, `trunk` for other outside calls, or `voicemail` for a local mailbox. Empty without an answer. |
+| `answer_type` | `extension`, `mobile`, `home`, `work`, `fax` or `other` for a fallback to a number of the linked contact, `trunk` for other outside calls, or `voicemail` for a local mailbox. Empty without an answer. |
 | `answered_by` | Name of the local recipient when known. Empty if the PBX cannot identify the answering party. |
 | `call_id` and `generation` | Present when the PBX created a call. Only `answered` allows the next step to use that live call. |
 
@@ -602,23 +602,49 @@ camera only on a call they control.
 Set persistent routing defaults for a selected browser, SIP-account or ESPHome
 phone. Select the Phone in the HA action editor; it supplies `device_id`.
 
-- `forward_mailbox`, `busy_mailbox` and `unavailable_mailbox`: select an enabled
-  mailbox for the corresponding rule. Use one destination per rule. For
-  example, set `busy_mailbox` alone to send busy calls to voicemail. Supplying
-  `busy_to` in the same request conflicts with that choice. An empty mailbox
-  value clears the rule. Omitting both fields keeps the existing destination.
-- `forward_to`: always forward future calls to this contact, extension or SIP URI.
-- `busy_to`: forward when busy or Do not disturb is enabled.
-- `unavailable_to`: forward when the endpoint is unavailable or the SIP attempt
-  reports temporary unavailability. An enabled popup association keeps an
-  account callable when its app or dashboard is closed. Without one, a SIP
-  registration or live HA document is needed. An offered but unanswered call
-  follows the no-answer rule while the notification opens its frontend.
+Each rule has an action and, when the action needs one, a destination:
+
+| Rule | Fields | When it applies |
+| --- | --- | --- |
+| Always | `forward_action`, `forward_to` | Every new call. |
+| Busy | `busy_action`, `busy_to` | The phone is busy or Do not disturb is enabled. |
+| Unavailable | `unavailable_action`, `unavailable_to` | The phone is unavailable or the SIP attempt reports temporary unavailability. |
+| No answer | `no_answer_action`, `no_answer_to` | The ringing time ends without an answer. |
+
+| Action | Destination field |
+| --- | --- |
+| `none` | Not used. Clears the rule. |
+| `hangup` | Not used. Ends the call. |
+| `forward` | A phonebook name, extension, number or SIP address. |
+| `voicemail` | Another phone with an enabled mailbox. Leave it empty for this phone's own mailbox. |
+| `number` | A number of the contact linked to this phone: `mobile`, `home`, `work`, `fax` or `other`. |
+
+For example, send busy calls to this phone's voicemail and calls that arrive
+while it is off to the person's home number:
+
+```yaml
+action: voip_stack.set_phone_settings
+data:
+  device_id: YOUR_PHONE_DEVICE_ID
+  busy_action: voicemail
+  unavailable_action: number
+  unavailable_to: home
+```
+
+`number` follows the saved number when somebody edits it. If the contact has
+two numbers of the same type, choose the exact one in the card or the account
+settings. A destination without an action still forwards the call, except for
+the no-answer rule, which always needs its action.
+
+An enabled popup association keeps an account callable when its app or
+dashboard is closed. Without one, a SIP registration or live HA document is
+needed. An offered but unanswered call follows the no-answer rule while the
+notification opens its frontend.
+
+The remaining fields are:
+
 - `ringing_timeout`: seconds before the no-answer action; zero is unlimited,
   YAML `null` restores PBX inheritance, and omission leaves the value unchanged.
-- `no_answer_action`: independent `none`, `hangup`, `forward` or `voicemail`;
-  `none` clears the fallback and expiration ends with `no_answer`.
-- `no_answer_to`: destination required for `forward`; for `voicemail`, an enabled phone mailbox, defaulting to this phone when empty.
 - `outbound_trunk`: preferred line for this phone's outside calls. A line chosen in the call action takes precedence.
 
 Omitted fields retain their current values. An empty string clears that rule.

@@ -130,6 +130,8 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
     _new_person: str = ""
     _sharing_note: str = ""
     _person_entries: dict[str, str] | None = None
+    _route_numbers: Mapping[str, Any] = {}
+    _route_defaults: Mapping[str, str] = {}
     _companion_options = None
     _allow_external_calls: bool | None = None
     _external_call_access_initial: bool | None = None
@@ -232,13 +234,11 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         return ""
 
     async def _common_schema(self, errors=None, *, draft=None) -> vol.Schema:
-        from .group_flow import destination_options
         from .group_records import membership_group_records, resolve_membership_references
         from ...pbx.account.membership import membership_names, normalize_phone_queues
 
         current = self._current_data() if draft is None else draft
         entry = self._get_entry()
-        destinations = destination_options(self.hass, entry)
         group_choices = {kind: [{'value': row['name'], 'label': row['name']}
                                for row in membership_group_records(entry, kind).values()] for kind in ('ring', 'queue', 'conference')}
         selected_conferences = resolve_membership_references(entry, "conference_group", current.get(CONF_PHONE_CONFERENCE_GROUP))
@@ -247,21 +247,17 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
 
         from homeassistant.helpers.translation import async_get_translations
         from .const import DOMAIN
-        from .form_fields import phone_route_options, phone_route_selector, phone_route_value
+        from .form_fields import phone_route_label, phone_route_menus, phone_route_selector, phone_route_value
+        from .route_choices import RULES, route_choices, route_rule
 
         language = self.context.get("language") or self.hass.config.language
         translated = await async_get_translations(self.hass, language, "selector", [DOMAIN])
         route_labels = {key: translated.get(f"component.{DOMAIN}.selector.phone_route.options.{key}", fallback)
                         for key, fallback in (("none", "No rule"), ("voicemail", "Voicemail"),
                             ("hangup", "End the call"), ("mailbox_for", "Voicemail for {name}"),
-                            ("mobile", "Mobile"), ("missing_mobile", "Mobile (update in Contacts)"))}
-        from .mobile import mobile_route_choices
-        from .mailbox_config import mailbox_destinations
+                            ("mobile", "Mobile"), ("home", "Home"), ("work", "Work"), ("fax", "Fax"),
+                            ("other", "Other"), ("missing_number", "Removed number"))}
         account_ref = self.context.get("subentry_id", "") if self._reconfigure else ""
-        mobiles = mobile_route_choices(entry, runtime, account_ref, route_labels["mobile"])
-        mailboxes = mailbox_destinations(entry, route_labels["mailbox_for"])
-        own_targets = (str(current.get(CONF_PHONE_ENDPOINT_ID) or ""),
-                       str(current.get(CONF_PHONE_USERNAME) or ""))
         from ...pbx.plan.trunk_policy import external_call_denied
 
         if account_ref:
@@ -318,30 +314,26 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 default=bool(current.get(CONF_PHONE_VIDEO_ENABLED, True)),
             ): BooleanSelector(),
         }
-        self._route_choices = {}
-        # A stale HA dialog can resubmit the previous option text after a
-        # failed save. Never reinterpret a displayed private cell as a literal
-        # public alias, including when a number is deleted and added again.
-        if not hasattr(self, "_mobile_labels"):
-            self._mobile_labels = {}
-        options = phone_route_options(destinations, own_targets, route_labels, mobiles if account_ref else None, mailboxes)
-        common = {}
-        menu = phone_route_selector(options, None, own_targets, route_labels,
-                                    choices=common, prior_mobile_labels=self._mobile_labels)
-        available = set(common.values())
-        for field, slot in (("forward", "always"), ("busy", "busy"),
-                            ("unavailable", "unavailable"), ("no_answer", "no_answer")):
-            destination = getattr(policy, slot)
-            choices, selector = common, menu
-            if phone_route_value(destination, own_targets) not in available:
-                selected_endpoint = runtime.endpoints.get(destination.target) if runtime is not None else None
-                choices = {}
-                selector = phone_route_selector(options, destination, own_targets, route_labels,
-                    selected_label=selected_endpoint.name if selected_endpoint is not None else None,
-                    choices=choices, prior_mobile_labels=self._mobile_labels)
-            self._route_choices[field + "_route"] = choices
-            fields[vol.Optional(field + "_route",
-                default=phone_route_value(destination, own_targets, choices=choices))] = selector
+        destinations = route_choices(entry, account_ref, admin=True, contacts=True)
+        # An open dialog can submit a number that was deleted after it was shown.
+        # Keep it selectable, so the reply is a clear error and never another number.
+        shown = {row["id"]: row for row in destinations if row["section"] == "numbers"}
+        missing = [{**row, "kind": "missing_number", "detail": ""} for identity, row in self._route_numbers.items()
+                   if identity not in shown]
+        self._route_numbers = {**self._route_numbers, **shown}
+        menus = phone_route_menus([*destinations, *missing], route_labels)
+        submitted = self._submitted if self._submitted is not None and draft is None else {}
+        own_targets = tuple(str(current.get(key) or "") for key in (CONF_PHONE_ENDPOINT_ID, CONF_PHONE_USERNAME))
+        self._route_defaults = {}
+        for field, slot in RULES:
+            key = field + "_route"
+            rule = route_rule(entry, own_targets, getattr(policy, slot), destinations, viewer=account_ref)
+            self._route_defaults[key] = phone_route_value(getattr(policy, slot), own_targets)
+            value = submitted.get(key, "").strip() or self._route_defaults[key]
+            label = (phone_route_label(rule, route_labels) if rule is not None and value == self._route_defaults[key]
+                     else next((option["label"] for options in menus.values() for option in options
+                                if option["value"] == value), value))
+            fields[vol.Optional(key, default=value)] = phone_route_selector(menus, value, label)
         fields[vol.Optional('inherit_ringing_timeout', default=policy.ringing_timeout is None)] = BooleanSelector()
         fields[visible_required('ringing_timeout',
                 default=policy.ringing_timeout if policy.ringing_timeout is not None else entry.data.get('default_ringing_timeout', 0),
@@ -362,7 +354,8 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             password_field = vol.Required(CONF_PHONE_PASSWORD, default=self._suggested_password)
         fields[password_field] = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
         if self._external_call_access_initial is None:
-            self._external_call_access_initial = not bool(external_call_denied(entry.data, own_targets[0]))
+            self._external_call_access_initial = not bool(external_call_denied(
+                entry.data, str(current.get(CONF_PHONE_ENDPOINT_ID) or "")))
         permission_default = (self._external_call_access_initial
                               if self._allow_external_calls is None else self._allow_external_calls)
         fields.update({
@@ -457,7 +450,9 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         # state for credential, ownership, binding or mailbox revision checks.
         schema = vol.Schema(fields)
         if self._submitted is not None and draft is None:
-            schema = self.add_suggested_values_to_schema(schema, self._submitted)
+            # A category field needs its section, so its default already carries the submitted value.
+            schema = self.add_suggested_values_to_schema(
+                schema, {key: value for key, value in self._submitted.items() if not key.endswith("_route")})
         return SectionedSchema(schema, sections,
             errors=errors, error_key="phone_policy_invalid")
 
@@ -680,24 +675,19 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             runtime = getattr(self._get_entry(), 'runtime_data', None)
 
             from .form_fields import phone_route_destination, phone_route_value
-            from ...pbx.account.phone_policy import PhoneDestination
+            from .route_choices import RULES
             user_input = dict(user_input)
             saved_policy = existing_policy
-            for field, slot in (("forward", "always"), ("busy", "busy"),
-                                ("unavailable", "unavailable"), ("no_answer", "no_answer")):
+            for field, slot in RULES:
                 key = field + "_route"
                 if key not in user_input:
                     continue
                 try:
                     value = user_input[key]
-                    choices = getattr(self, "_route_choices", {}).get(key)
-                    if choices is not None:
-                        if value not in choices and value in self._mobile_labels:
-                            errors[key] = "phone_mobile_missing"
-                            continue
-                        value = choices.get(value, phone_route_value(PhoneDestination("contact", value)))
-                    if value == "voip_stack:route:add_mobile":
-                        errors[key] = "phone_mobile_missing"
+                    if not value.strip():
+                        errors[key] = "phone_forward_target_required"
+                        continue
+                    if value == self._route_defaults.get(key):
                         continue
                     if value == phone_route_value(getattr(saved_policy, slot), (endpoint_id, username)):
                         continue
@@ -725,11 +715,10 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 if selected_action == 'hangup':
                     return {'kind': 'hangup'}
                 if selected_action == "mobile":
-                    from .mobile import mobile_route_choices
+                    from .linked_numbers import linked_numbers
                     number_id = user_input.get(field + "_to", "")
                     account_ref = self.context.get("subentry_id", "") if self._reconfigure else ""
-                    if (not isinstance(number_id, str)
-                            or "mobile:" + number_id not in mobile_route_choices(self._get_entry(), runtime, account_ref)):
+                    if number_id not in linked_numbers(self._get_entry(), runtime, account_ref):
                         errors[field + "_route"] = "phone_mobile_missing"
                         return None
                     return {"kind": "mobile", "target": number_id}

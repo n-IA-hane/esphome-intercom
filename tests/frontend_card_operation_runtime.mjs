@@ -108,6 +108,7 @@ class HTMLElement extends EventTarget {
 const elements = new Map();
 const context = vm.createContext({
   __engine: {voipStackEngine: engine}, __cardModel: cardModel, __entityIds: entityIds, __phonebook: phonebook,
+  __routePicker: {RouteFields: class { sync() {} }},
   __i18n: {voipStackTranslate: (_hass, value) => String(value ?? "")},
   __cardView: {buildMainCardSkeleton() {}, buildUnconfiguredCardSkeleton() {}},
   HTMLElement, ResizeObserver: class { observe() {} disconnect() {} },
@@ -122,6 +123,7 @@ for (const [name, dependency] of [
   ["voip-stack-entity-ids", "__entityIds"], ["voip-stack-i18n", "__i18n"],
   ["voip-stack-engine", "__engine"], ["voip-stack-card-model", "__cardModel"],
   ["voip-stack-card-view", "__cardView"], ["voip-phonebook-card", "__phonebook"],
+  ["voip-stack-route-picker", "__routePicker"],
 ]) {
   source = source.replace(new RegExp(`import\\(\`\\./${name}\\.js[^\`]+\`\\)`),
     `Promise.resolve(globalThis.${dependency})`);

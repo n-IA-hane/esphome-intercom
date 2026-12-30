@@ -504,10 +504,10 @@
               "inherit_ringing_timeout": "Usa lo squillo del centralino"
             },
             "data_description": {
-              "forward_route": "Scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica. Una destinazione inoltra lì le chiamate in arrivo.",
-              "busy_route": "Quando l'account è occupato o ha Non disturbare attivo, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
-              "unavailable_route": "Quando l'account non può ricevere chiamate, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
-              "no_answer_route": "Azione alla scadenza dello squillo: Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
+              "forward_route": "Scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione. Una destinazione inoltra lì le chiamate in arrivo.",
+              "busy_route": "Quando l'account è occupato o ha Non disturbare attivo, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione.",
+              "unavailable_route": "Quando l'account non può ricevere chiamate, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione.",
+              "no_answer_route": "Azione alla scadenza dello squillo: Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione.",
               "ringing_timeout": "Tempo di squillo per questo account, in secondi, prima della regola Se non risponde. 0 elimina questo limite. Un valore per la singola chiamata ha la precedenza.",
               "inherit_ringing_timeout": "Usa il tempo di squillo del PBX. Disattiva per impostare un tempo per questo account. Un valore indicato nella singola chiamata ha la precedenza."
             }
@@ -641,7 +641,7 @@
       "phone_name_required": "Il nome del telefono è obbligatorio.",
       "phone_username_invalid": "Inserisci un nome utente SIP senza interruzioni di riga o caratteri di controllo. Puoi usare gli spazi.",
       "phone_password_required": "La password SIP è obbligatoria.",
-      "phone_forward_target_required": "La destinazione è obbligatoria con la policy Inoltra.",
+      "phone_forward_target_required": "Scegli una destinazione per questa regola.",
       "phone_alias_conflict": "Nome, interno o username è già usato da un altro telefono.",
       "mailbox_removal_failed": "Impossibile eliminare la casella. Ripristina l'accesso alla cartella dei media e riprova.",
       "invalid_phone_mac": "Inserisci dodici cifre esadecimali del MAC, con due punti o trattini facoltativi.",
@@ -696,7 +696,7 @@
       "phone_transcription_requires_voicemail": "Attiva la segreteria prima di abilitare la trascrizione.",
       "phone_transcription_unavailable": "Scegli un motore e una lingua compatibili in Riconfigura > Trascrizione della segreteria oppure controlla le impostazioni della casella.",
       "invalid_account_person": "Scegli una persona di Home Assistant o svuota il campo.",
-      "phone_mobile_missing": "Scegli un cellulare associato a questo account in Contatti.",
+      "phone_mobile_missing": "Scegli un numero associato a questo account in Contatti.",
       "phone_mail_recipient": "Controlla il mittente SMTP in Home Assistant.",
       "trunk_number_plan_invalid": "Controlla numeri, quantità di cifre e destinazioni locali. Rimuovi i duplicati. Per ogni numero esatto scegli una destinazione oppure il rifiuto.",
       "invalid_assist_limit": "Inserisci un numero intero da 1 a 16.",
@@ -776,9 +776,9 @@
                 "inherit_ringing_timeout": "Usa lo squillo del centralino"
               },
               "data_description": {
-                "forward_route": "Scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica. Una destinazione inoltra lì le chiamate in arrivo.",
-                "busy_route": "Quando l'account è occupato o ha Non disturbare attivo, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
-                "unavailable_route": "Quando l'account non può ricevere chiamate, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
+                "forward_route": "Scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione. Una destinazione inoltra lì le chiamate in arrivo.",
+                "busy_route": "Quando l'account è occupato o ha Non disturbare attivo, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione.",
+                "unavailable_route": "Quando l'account non può ricevere chiamate, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione.",
                 "no_answer_route": "Scegli una regola o una voce in rubrica. Puoi anche digitare un numero, un interno o un indirizzo SIP.",
                 "ringing_timeout": "Tempo di squillo per questo account, in secondi, prima della regola Se non risponde. 0 elimina questo limite. Un valore per la singola chiamata ha la precedenza.",
                 "inherit_ringing_timeout": "Usa il tempo di squillo del PBX. Disattiva per impostare un tempo per questo account. Un valore indicato nella singola chiamata ha la precedenza."
@@ -902,9 +902,9 @@
                 "inherit_ringing_timeout": "Usa lo squillo del centralino"
               },
               "data_description": {
-                "forward_route": "Scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica. Una destinazione inoltra lì le chiamate in arrivo.",
-                "busy_route": "Quando l'account è occupato o ha Non disturbare attivo, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
-                "unavailable_route": "Quando l'account non può ricevere chiamate, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
+                "forward_route": "Scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione. Una destinazione inoltra lì le chiamate in arrivo.",
+                "busy_route": "Quando l'account è occupato o ha Non disturbare attivo, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione.",
+                "unavailable_route": "Quando l'account non può ricevere chiamate, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione.",
                 "no_answer_route": "Scegli una regola o una voce in rubrica. Puoi anche digitare un numero, un interno o un indirizzo SIP.",
                 "ringing_timeout": "Tempo di squillo per questo account, in secondi, prima della regola Se non risponde. 0 elimina questo limite. Un valore per la singola chiamata ha la precedenza.",
                 "inherit_ringing_timeout": "Usa il tempo di squillo del PBX. Disattiva per impostare un tempo per questo account. Un valore indicato nella singola chiamata ha la precedenza."
@@ -991,7 +991,7 @@
         "phone_name_required": "Il nome del telefono è obbligatorio.",
         "phone_username_invalid": "Inserisci un nome utente SIP senza interruzioni di riga o caratteri di controllo. Puoi usare gli spazi.",
         "phone_password_required": "La password SIP è obbligatoria.",
-        "phone_forward_target_required": "La destinazione è obbligatoria con la policy Inoltra.",
+        "phone_forward_target_required": "Scegli una destinazione per questa regola.",
         "phone_alias_conflict": "Nome, interno o username è già usato da un altro telefono.",
         "phone_name_taken": "Questo nome diventerebbe anche il nome utente SIP, già usato da {phone}. Inserisci un nome utente SIP diverso o cambia il nome.",
         "phone_extension_taken": "{phone} usa già questo interno.",
@@ -1012,7 +1012,7 @@
         "esphome_binding_rename": "Salva la modifica del nome utente SIP separatamente dall'associazione del telefono ESPHome.",
         "esphome_binding_multiple": "Seleziona un solo telefono ESPHome per account SIP. Puoi aggiungere anche telefoni da scrivania.",
         "invalid_account_person": "Scegli una persona di Home Assistant o svuota il campo.",
-        "phone_mobile_missing": "Scegli un cellulare associato a questo account in Contatti.",
+        "phone_mobile_missing": "Scegli un numero associato a questo account in Contatti.",
         "phone_mail_recipient": "Controlla il mittente SMTP in Home Assistant.",
         "quick_invalid": "Scegli un numero per ogni riga ed elimina i doppioni.",
         "phone_mail_address": "Aggiungi un indirizzo email in Contatti e riapri questo account.",
@@ -1663,10 +1663,10 @@
                 "inherit_ringing_timeout": "Usa lo squillo del centralino"
               },
               "data_description": {
-                "forward_route": "Scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica. Una destinazione inoltra lì le chiamate in arrivo.",
-                "busy_route": "Quando l'account è occupato o ha Non disturbare attivo, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
-                "unavailable_route": "Quando l'account non può ricevere chiamate, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
-                "no_answer_route": "Azione alla scadenza dello squillo: Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
+                "forward_route": "Scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione. Una destinazione inoltra lì le chiamate in arrivo.",
+                "busy_route": "Quando l'account è occupato o ha Non disturbare attivo, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione.",
+                "unavailable_route": "Quando l'account non può ricevere chiamate, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione.",
+                "no_answer_route": "Azione alla scadenza dello squillo: Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione.",
                 "ringing_timeout": "Tempo di squillo per questo account, in secondi, prima della regola Se non risponde. 0 elimina questo limite. Un valore per la singola chiamata ha la precedenza.",
                 "inherit_ringing_timeout": "Usa il tempo di squillo del PBX. Disattiva per impostare un tempo per questo account. Un valore indicato nella singola chiamata ha la precedenza."
               }
@@ -1767,7 +1767,7 @@
         "phone_name_required": "Il nome del telefono è obbligatorio.",
         "phone_username_invalid": "Inserisci un nome utente SIP senza interruzioni di riga o caratteri di controllo. Puoi usare gli spazi.",
         "phone_password_required": "La password SIP è obbligatoria.",
-        "phone_forward_target_required": "La destinazione è obbligatoria con la policy Inoltra.",
+        "phone_forward_target_required": "Scegli una destinazione per questa regola.",
         "phone_alias_conflict": "Nome, interno o username è già usato da un altro telefono.",
         "mailbox_removal_failed": "Impossibile eliminare la casella. Ripristina l'accesso alla cartella dei media e riprova.",
         "invalid_phone_mac": "Inserisci dodici cifre esadecimali del MAC, con due punti o trattini facoltativi.",
@@ -2157,13 +2157,24 @@
         "hangup": "Termina la chiamata",
         "mailbox_for": "Segreteria di {name}",
         "mobile": "Cellulare",
-        "missing_mobile": "Cellulare (imposta in Contatti)",
         "mail_off": "Nessuna email",
         "email_missing": "Email del contatto mancante",
         "mail_current": "L'invio resta attivo verso",
         "mail_unavailable": "Destinatario non disponibile",
         "smtp_missing": "Nessun mittente SMTP disponibile",
-        "shared_identity": "Identità condivisa con"
+        "shared_identity": "Identità condivisa con",
+        "home": "Casa",
+        "work": "Lavoro",
+        "fax": "Fax",
+        "other": "Altro",
+        "missing_number": "Numero rimosso"
+      },
+      "choices": {
+        "action": "Azione",
+        "accounts": "Account SIP",
+        "numbers": "I miei numeri",
+        "phonebook": "Rubrica",
+        "manual": "Scrivi"
       }
     },
     "address_book_share_mode": {
@@ -2367,6 +2378,15 @@
         "digit": {
           "name": "Tasto del telefono (facoltativo)"
         }
+      }
+    },
+    "phone_rule": {
+      "options": {
+        "none": "Nessuna regola",
+        "hangup": "Termina la chiamata",
+        "forward": "Inoltra",
+        "voicemail": "Segreteria",
+        "number": "Un numero del contatto associato"
       }
     }
   },
@@ -2911,9 +2931,6 @@
     "routing_mailbox_disabled": {
       "message": "Attiva prima la segreteria del telefono di destinazione."
     },
-    "routing_mailbox_conflict": {
-      "message": "Per questa regola scegli una destinazione di inoltro oppure una segreteria."
-    },
     "routing_self_forward": {
       "message": "Un telefono non può inoltrare le chiamate a sé stesso. Scegli la sua segreteria per registrare un messaggio."
     },
@@ -2934,6 +2951,9 @@
     },
     "call_result_requires_automation": {
       "message": "Per ottenere l'esito della chiamata, seleziona un contatto Automazione come chiamante."
+    },
+    "routing_number_missing": {
+      "message": "Scegli un numero del contatto associato a questo telefono."
     }
   },
   "device": {
@@ -4794,21 +4814,33 @@
         "device_id": {
           "name": "Telefono"
         },
+        "forward_action": {
+          "name": "Inoltra sempre: azione",
+          "description": "Scegli nessuna regola, termina, inoltra, segreteria o un numero del contatto associato al telefono. Indica la destinazione nel campo corrispondente."
+        },
         "forward_to": {
           "name": "Inoltra sempre a",
-          "description": "Nome in rubrica, interno o indirizzo SIP. Lascia vuoto per disabilitare l'inoltro."
+          "description": "Nome in rubrica, interno o indirizzo SIP. Con l'azione numero usa mobile, home, work, fax oppure other. Con l'azione segreteria scegli un altro telefono, oppure lascia vuoto per la segreteria di questo telefono."
         },
         "outbound_trunk": {
           "name": "Trunk SIP preferito in uscita",
           "description": "Seleziona la linea usata per le chiamate esterne di questo telefono. Una scelta esplicita nell'azione di chiamata ha precedenza. Un valore vuoto cancella la preferenza."
         },
+        "busy_action": {
+          "name": "Occupato o non disturbare: azione",
+          "description": "Scegli nessuna regola, termina, inoltra, segreteria o un numero del contatto associato al telefono. Indica la destinazione nel campo corrispondente."
+        },
         "busy_to": {
           "name": "Se occupato o con non disturbare",
-          "description": "Destinazione da provare quando questo telefono è occupato o ha non disturbare attivo."
+          "description": "Nome in rubrica, interno o indirizzo SIP. Con l'azione numero usa mobile, home, work, fax oppure other. Con l'azione segreteria scegli un altro telefono, oppure lascia vuoto per la segreteria di questo telefono."
+        },
+        "unavailable_action": {
+          "name": "Non disponibile: azione",
+          "description": "Scegli nessuna regola, termina, inoltra, segreteria o un numero del contatto associato al telefono. Indica la destinazione nel campo corrispondente."
         },
         "unavailable_to": {
           "name": "Se non disponibile",
-          "description": "Destinazione da provare quando questo telefono è offline. Non viene aggiunta alcuna regola senza configurarla."
+          "description": "Nome in rubrica, interno o indirizzo SIP. Con l'azione numero usa mobile, home, work, fax oppure other. Con l'azione segreteria scegli un altro telefono, oppure lascia vuoto per la segreteria di questo telefono."
         },
         "ringing_timeout": {
           "name": "Tempo di squillo",
@@ -4816,23 +4848,11 @@
         },
         "no_answer_action": {
           "name": "Se nessuno risponde",
-          "description": "Scegli nessuna regola, termina, inoltra o segreteria. Nessuna regola rimuove l'alternativa esplicita; allo scadere la chiamata termina con no_answer."
+          "description": "Scegli nessuna regola, termina, inoltra, segreteria o un numero del contatto associato al telefono. Indica la destinazione nel campo corrispondente."
         },
         "no_answer_to": {
           "name": "Destinazione per mancata risposta",
-          "description": "Destinazione in rubrica o URI SIP richiesti per l'inoltro. Per la segreteria scegli un nome di telefono o interno, oppure lascia vuoto per la casella di questo telefono."
-        },
-        "forward_mailbox": {
-          "name": "Invia sempre in segreteria",
-          "description": "Inserisci il nome o l'interno di un telefono con segreteria attiva. Lascia non impostato il campo di inoltro corrispondente."
-        },
-        "busy_mailbox": {
-          "name": "Segreteria se occupato o in modalità Non disturbare",
-          "description": "Inserisci il nome o l'interno di un telefono con segreteria attiva. Lascia non impostato il campo di inoltro corrispondente."
-        },
-        "unavailable_mailbox": {
-          "name": "Segreteria se non disponibile",
-          "description": "Inserisci il nome o l'interno di un telefono con segreteria attiva. Lascia non impostato il campo di inoltro corrispondente."
+          "description": "Nome in rubrica, interno o indirizzo SIP. Con l'azione numero usa mobile, home, work, fax oppure other. Con l'azione segreteria scegli un altro telefono, oppure lascia vuoto per la segreteria di questo telefono."
         }
       },
       "sections": {

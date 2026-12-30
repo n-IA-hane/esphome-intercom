@@ -188,11 +188,9 @@ def _register_phone_policy_and_mailbox_services(hass: HomeAssistant, handler_for
         vol.Optional("forward_to"): URI_TEXT,
         vol.Optional("busy_to"): URI_TEXT,
         vol.Optional("unavailable_to"): URI_TEXT,
-        vol.Optional("forward_mailbox"): URI_TEXT,
-        vol.Optional("busy_mailbox"): URI_TEXT,
-        vol.Optional("unavailable_mailbox"): URI_TEXT,
         vol.Optional("ringing_timeout"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=3600))),
-        vol.Optional("no_answer_action"): vol.In(["none", "hangup", "forward", "voicemail"]),
+        **{vol.Optional(field + "_action"): vol.In(["none", "hangup", "forward", "voicemail", "number"])
+           for field in ("forward", "busy", "unavailable", "no_answer")},
         vol.Optional("no_answer_to"): URI_TEXT,
         vol.Optional("outbound_trunk"): IDENTIFIER_TEXT,
     }, extra=vol.PREVENT_EXTRA)

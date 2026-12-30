@@ -119,3 +119,14 @@ async def test_native_mirror_permission_does_not_grant_account_access(mirror_lab
     result = await request(client, 1, "list_devices")
     assert result["devices"] == []
     assert result["physical_devices"] == [{**lab.native_physical, "can_control": True}]
+
+
+async def test_a_reconnecting_page_learns_the_build_before_the_frontend_is_registered(mirror_lab, hass_ws_client):
+    from custom_components.voip_stack.frontend import async_frontend_build
+    from custom_components.voip_stack.ha.configuration.const import INTEGRATION_VERSION
+
+    lab = mirror_lab
+    client = await connection(lab, hass_ws_client, native_read=True, native_control=True)
+    build = (await request(client, 1, "list_devices"))["frontend_build"]
+    assert build.startswith(INTEGRATION_VERSION + "-") and build.rpartition("-")[2].isdigit()
+    assert build == await async_frontend_build(lab.hass, refresh=True)

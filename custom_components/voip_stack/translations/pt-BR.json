@@ -504,10 +504,10 @@
               "inherit_ringing_timeout": "Usar tempo de toque da central"
             },
             "data_description": {
-              "forward_route": "Selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda. Um destino recebe as chamadas encaminhadas.",
-              "busy_route": "Quando a conta estiver ocupada ou com não perturbe ativado, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
-              "unavailable_route": "Quando a conta não puder receber chamadas, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
-              "no_answer_route": "Ação após o tempo de toque: Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
+              "forward_route": "Selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino. Um destino recebe as chamadas encaminhadas.",
+              "busy_route": "Quando a conta estiver ocupada ou com não perturbe ativado, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino.",
+              "unavailable_route": "Quando a conta não puder receber chamadas, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino.",
+              "no_answer_route": "Ação após o tempo de toque: Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino.",
               "ringing_timeout": "Tempo de toque próprio desta conta, em segundos, até a regra Se não houver resposta. 0 remove este limite. Um valor informado na chamada tem prioridade.",
               "inherit_ringing_timeout": "Usar o tempo de toque do PABX. Desative para definir um tempo para esta conta. Um valor informado na chamada tem prioridade."
             }
@@ -641,7 +641,7 @@
       "phone_name_required": "A phone name is required.",
       "phone_username_invalid": "Insira um nome de usuário SIP sem quebras de linha ou caracteres de controle. Espaços são permitidos.",
       "phone_password_required": "A SIP password is required.",
-      "phone_forward_target_required": "A forward destination is required for the Forward policy.",
+      "phone_forward_target_required": "Selecione um destino para esta regra.",
       "phone_alias_conflict": "The name, extension or username is already used by another phone.",
       "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
       "invalid_phone_mac": "Enter twelve hexadecimal MAC digits, with optional colons or hyphens.",
@@ -696,7 +696,7 @@
       "phone_transcription_requires_voicemail": "Ative o correio de voz antes de ativar a transcrição.",
       "phone_transcription_unavailable": "Escolha um serviço e idioma compatíveis em Reconfigurar > Transcrição do correio de voz ou verifique as configurações desta caixa.",
       "invalid_account_person": "Escolha uma pessoa do Home Assistant ou limpe o campo.",
-      "phone_mobile_missing": "Escolha um celular associado a esta conta em Contatos.",
+      "phone_mobile_missing": "Escolha em Contatos um número associado a esta conta.",
       "phone_mail_recipient": "Verifique o remetente SMTP no Home Assistant.",
       "trunk_number_plan_invalid": "Confira números, dígitos e destinos locais. Remova duplicatas. Para cada número exato, escolha um destino ou recuse a chamada.",
       "invalid_assist_limit": "Insira um número inteiro de 1 a 16.",
@@ -776,10 +776,10 @@
                 "inherit_ringing_timeout": "Usar tempo de toque da central"
               },
               "data_description": {
-                "forward_route": "Selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda. Um destino recebe as chamadas encaminhadas.",
-                "busy_route": "Quando a conta estiver ocupada ou com não perturbe ativado, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
-                "unavailable_route": "Quando a conta não puder receber chamadas, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
-                "no_answer_route": "Ação após o tempo de toque: Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
+                "forward_route": "Selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino. Um destino recebe as chamadas encaminhadas.",
+                "busy_route": "Quando a conta estiver ocupada ou com não perturbe ativado, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino.",
+                "unavailable_route": "Quando a conta não puder receber chamadas, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino.",
+                "no_answer_route": "Ação após o tempo de toque: Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino.",
                 "ringing_timeout": "Tempo de toque próprio desta conta, em segundos, até a regra Se não houver resposta. 0 remove este limite. Um valor informado na chamada tem prioridade.",
                 "inherit_ringing_timeout": "Usar o tempo de toque do PABX. Desative para definir um tempo para esta conta. Um valor informado na chamada tem prioridade."
               }
@@ -902,10 +902,10 @@
                 "inherit_ringing_timeout": "Usar tempo de toque da central"
               },
               "data_description": {
-                "forward_route": "Selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda. Um destino recebe as chamadas encaminhadas.",
-                "busy_route": "Quando a conta estiver ocupada ou com não perturbe ativado, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
-                "unavailable_route": "Quando a conta não puder receber chamadas, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
-                "no_answer_route": "Ação após o tempo de toque: Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
+                "forward_route": "Selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino. Um destino recebe as chamadas encaminhadas.",
+                "busy_route": "Quando a conta estiver ocupada ou com não perturbe ativado, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino.",
+                "unavailable_route": "Quando a conta não puder receber chamadas, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino.",
+                "no_answer_route": "Ação após o tempo de toque: Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino.",
                 "ringing_timeout": "Tempo de toque próprio desta conta, em segundos, até a regra Se não houver resposta. 0 remove este limite. Um valor informado na chamada tem prioridade.",
                 "inherit_ringing_timeout": "Usar o tempo de toque do PABX. Desative para definir um tempo para esta conta. Um valor informado na chamada tem prioridade."
               }
@@ -991,7 +991,7 @@
         "phone_name_required": "O nome do telefone é obrigatório.",
         "phone_username_invalid": "Insira um nome de usuário SIP sem quebras de linha ou caracteres de controle. Espaços são permitidos.",
         "phone_password_required": "A senha SIP é obrigatória.",
-        "phone_forward_target_required": "Um destino de encaminhamento é obrigatório para a política Encaminhar.",
+        "phone_forward_target_required": "Selecione um destino para esta regra.",
         "phone_alias_conflict": "O nome, a extensão ou o usuário já está sendo usado por outro telefone.",
         "phone_name_taken": "Este nome também seria o usuário SIP, que {phone} já usa. Informe outro usuário SIP ou altere o nome.",
         "phone_extension_taken": "{phone} já usa este ramal.",
@@ -1012,7 +1012,7 @@
         "esphome_binding_rename": "Salve a alteração do nome de usuário SIP separadamente da vinculação do telefone ESPHome.",
         "esphome_binding_multiple": "Selecione apenas um telefone ESPHome por conta SIP. Você também pode adicionar telefones de mesa.",
         "invalid_account_person": "Escolha uma pessoa do Home Assistant ou limpe o campo.",
-        "phone_mobile_missing": "Escolha um celular associado a esta conta em Contatos.",
+        "phone_mobile_missing": "Escolha em Contatos um número associado a esta conta.",
         "phone_mail_recipient": "Verifique o remetente SMTP no Home Assistant.",
         "quick_invalid": "Escolha um número para cada linha e remova duplicatas.",
         "phone_mail_address": "Adicione um e-mail em Contatos e reabra esta conta.",
@@ -1663,10 +1663,10 @@
                 "inherit_ringing_timeout": "Usar tempo de toque da central"
               },
               "data_description": {
-                "forward_route": "Selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda. Um destino recebe as chamadas encaminhadas.",
-                "busy_route": "Quando a conta estiver ocupada ou com não perturbe ativado, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
-                "unavailable_route": "Quando a conta não puder receber chamadas, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
-                "no_answer_route": "Ação após o tempo de toque: Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
+                "forward_route": "Selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino. Um destino recebe as chamadas encaminhadas.",
+                "busy_route": "Quando a conta estiver ocupada ou com não perturbe ativado, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino.",
+                "unavailable_route": "Quando a conta não puder receber chamadas, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino.",
+                "no_answer_route": "Ação após o tempo de toque: Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino.",
                 "ringing_timeout": "Tempo de toque próprio desta conta, em segundos, até a regra Se não houver resposta. 0 remove este limite. Um valor informado na chamada tem prioridade.",
                 "inherit_ringing_timeout": "Usar o tempo de toque do PABX. Desative para definir um tempo para esta conta. Um valor informado na chamada tem prioridade."
               }
@@ -1767,7 +1767,7 @@
         "phone_name_required": "A phone name is required.",
         "phone_username_invalid": "Insira um nome de usuário SIP sem quebras de linha ou caracteres de controle. Espaços são permitidos.",
         "phone_password_required": "A SIP password is required.",
-        "phone_forward_target_required": "A forward destination is required for the Forward policy.",
+        "phone_forward_target_required": "Selecione um destino para esta regra.",
         "phone_alias_conflict": "The name, extension or username is already used by another phone.",
         "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
         "invalid_phone_mac": "Enter twelve hexadecimal MAC digits, with optional colons or hyphens.",
@@ -2157,13 +2157,24 @@
         "hangup": "Encerrar a chamada",
         "mailbox_for": "Correio de voz de {name}",
         "mobile": "Celular",
-        "missing_mobile": "Celular (definir em Contatos)",
         "mail_off": "Sem e-mail",
         "email_missing": "Contato sem e-mail",
         "mail_current": "O envio continua para",
         "mail_unavailable": "Destinatário indisponível",
         "smtp_missing": "Nenhum remetente SMTP disponível",
-        "shared_identity": "Identidade compartilhada com"
+        "shared_identity": "Identidade compartilhada com",
+        "home": "Casa",
+        "work": "Trabalho",
+        "fax": "Fax",
+        "other": "Outro",
+        "missing_number": "Número removido"
+      },
+      "choices": {
+        "action": "Ação",
+        "accounts": "Contas SIP",
+        "numbers": "Meus números",
+        "phonebook": "Agenda",
+        "manual": "Digitar"
       }
     },
     "address_book_share_mode": {
@@ -2367,6 +2378,15 @@
         "digit": {
           "name": "Tecla do telefone (opcional)"
         }
+      }
+    },
+    "phone_rule": {
+      "options": {
+        "none": "Nenhuma regra",
+        "hangup": "Encerrar a chamada",
+        "forward": "Encaminhar",
+        "voicemail": "Correio de voz",
+        "number": "Um número do contato associado"
       }
     }
   },
@@ -2911,9 +2931,6 @@
     "routing_mailbox_disabled": {
       "message": "Ative primeiro o correio de voz do telefone de destino."
     },
-    "routing_mailbox_conflict": {
-      "message": "Escolha um destino de encaminhamento ou um correio de voz para esta regra."
-    },
     "routing_self_forward": {
       "message": "Um telefone não pode encaminhar chamadas para si mesmo. Selecione o correio de voz para gravar uma mensagem."
     },
@@ -2934,6 +2951,9 @@
     },
     "call_result_requires_automation": {
       "message": "Para obter o resultado da chamada, selecione um contato de Automação como origem."
+    },
+    "routing_number_missing": {
+      "message": "Escolha um número do contato associado a este telefone."
     }
   },
   "device": {
@@ -4794,21 +4814,33 @@
         "device_id": {
           "name": "Telefone"
         },
+        "forward_action": {
+          "name": "Sempre encaminhar: ação",
+          "description": "Escolha nenhuma regra, encerrar, encaminhar, correio de voz ou um número do contato associado ao telefone. Informe o destino no campo correspondente."
+        },
         "forward_to": {
           "name": "Sempre encaminhar para",
-          "description": "Nome na agenda, ramal ou endereço SIP. Deixe vazio para desativar o encaminhamento."
+          "description": "Nome na agenda, ramal ou endereço SIP. Com a ação número, use mobile, home, work, fax ou other. No correio de voz, escolha outro telefone ou deixe vazio para o deste telefone."
         },
         "outbound_trunk": {
           "name": "Tronco SIP de saída preferido",
           "description": "Selecione a linha usada nas chamadas externas deste telefone. Uma escolha explícita na ação de chamada tem prioridade. Um valor vazio remove a preferência."
         },
+        "busy_action": {
+          "name": "Ocupado ou não perturbe: ação",
+          "description": "Escolha nenhuma regra, encerrar, encaminhar, correio de voz ou um número do contato associado ao telefone. Informe o destino no campo correspondente."
+        },
         "busy_to": {
           "name": "Quando ocupado ou com não perturbe",
-          "description": "Destino a tentar quando este telefone estiver ocupado ou com não perturbe ativado."
+          "description": "Nome na agenda, ramal ou endereço SIP. Com a ação número, use mobile, home, work, fax ou other. No correio de voz, escolha outro telefone ou deixe vazio para o deste telefone."
+        },
+        "unavailable_action": {
+          "name": "Indisponível: ação",
+          "description": "Escolha nenhuma regra, encerrar, encaminhar, correio de voz ou um número do contato associado ao telefone. Informe o destino no campo correspondente."
         },
         "unavailable_to": {
           "name": "Quando indisponível",
-          "description": "Destino a tentar quando este telefone estiver offline. Nenhuma regra é adicionada sem configuração."
+          "description": "Nome na agenda, ramal ou endereço SIP. Com a ação número, use mobile, home, work, fax ou other. No correio de voz, escolha outro telefone ou deixe vazio para o deste telefone."
         },
         "ringing_timeout": {
           "name": "Tempo limite de toque",
@@ -4816,23 +4848,11 @@
         },
         "no_answer_action": {
           "name": "Quando ninguém atende",
-          "description": "Escolha sem regra, encerrar, encaminhar ou correio de voz. Sem regra remove o destino alternativo explícito; ao expirar, a chamada termina com no_answer."
+          "description": "Escolha nenhuma regra, encerrar, encaminhar, correio de voz ou um número do contato associado ao telefone. Informe o destino no campo correspondente."
         },
         "no_answer_to": {
           "name": "Destino por falta de resposta",
-          "description": "Destino da agenda ou URI SIP obrigatório para encaminhamento. Para correio de voz, escolha o nome ou ramal de um telefone, ou deixe vazio para a caixa deste telefone."
-        },
-        "forward_mailbox": {
-          "name": "Sempre enviar para o correio de voz",
-          "description": "Digite o nome ou ramal de um telefone com correio de voz ativo. Não configure o campo de encaminhamento correspondente."
-        },
-        "busy_mailbox": {
-          "name": "Correio de voz se ocupado ou em Não perturbe",
-          "description": "Digite o nome ou ramal de um telefone com correio de voz ativo. Não configure o campo de encaminhamento correspondente."
-        },
-        "unavailable_mailbox": {
-          "name": "Correio de voz se indisponível",
-          "description": "Digite o nome ou ramal de um telefone com correio de voz ativo. Não configure o campo de encaminhamento correspondente."
+          "description": "Nome na agenda, ramal ou endereço SIP. Com a ação número, use mobile, home, work, fax ou other. No correio de voz, escolha outro telefone ou deixe vazio para o deste telefone."
         }
       },
       "sections": {

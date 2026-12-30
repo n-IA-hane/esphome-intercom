@@ -226,7 +226,7 @@ async def _async_originate_application_call(
     destination = str(call.data['destination']).strip()
     from ...pbx.plan.targets import resolve_phone_target
     from ...pbx.plan.routing import RouteAction, RouteReason
-    from ..sip.mobile import mobile_resolver
+    from ..sip.linked_number import linked_number_resolver
     from ..sip.trunk_selection import select_call_trunk
 
     requested_trunk = str(call.data.get("trunk_id") or "")
@@ -241,7 +241,7 @@ async def _async_originate_application_call(
 
     def resolve_target(decision, line, call_id, *, apply_policy):
         resolution = resolve_phone_target(
-            mobile_resolver=mobile_resolver(hass, line), decision=decision,
+            linked_number_resolver=linked_number_resolver(hass, line), decision=decision,
             endpoint_registry=runtime.endpoints, roster_entries=entries,
             route_resolver=resolve_route, call_id=call_id, apply_policy=apply_policy,
         )
@@ -314,10 +314,10 @@ async def _async_originate_application_call(
 
         route = resolution.decision
         source_id = session.call_id if session is not None else routing_call_id or ""
-        mobile = route.selection is not None and route.selection.configured_mobile
-        # A linked cell already has a verified number and line. A matching
+        linked = route.selection is not None and route.selection.number_kind
+        # A linked number already has a verified value and line. A matching
         # directory alias must not claim the call or receive its announcement.
-        targets, roster = ([], []) if mobile else (peers, entries)
+        targets, roster = ([], []) if linked else (peers, entries)
         endpoint = resolution.endpoint or logical_endpoint_for_member(resolver.hass, target, targets, roster)
         disposition = endpoint_preflight_disposition(endpoint, call_id=source_id)
         if disposition is not None:
@@ -426,7 +426,7 @@ async def _async_originate_application_call(
                 raise ServiceValidationError("The outgoing call changed application")
             trunk_selection = select_call_trunk(hass, requested=line)
             peers, entries = application_call_routes(hass, preparation)
-            if destination_selection is not None and destination_selection.configured_mobile:
+            if destination_selection is not None and destination_selection.number_kind:
                 from ...pbx.plan.router import explicit_trunk_route
                 decision = explicit_trunk_route(target, [], trunk_selection.identity, trunk_ready=trunk_selection.available)
             else:

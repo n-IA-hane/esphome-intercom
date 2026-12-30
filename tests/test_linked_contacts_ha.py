@@ -36,7 +36,7 @@ async def test_manual_number_identity_survives_reload_and_edits_but_not_deletion
     saved = ok(await ws.call("save", contact={"id": "alex", "name": "Alex",
         "numbers": [{"number_id": second.number_id, "raw": "03333333", "label": "cell"}]}))["contact"]
     assert saved["numbers"][0]["number_id"] == second.number_id
-    assert ws.store.manual_contact("alex").mobile_numbers()[0].raw == "03333333"
+    assert ws.store.manual_contact("alex").numbers[0].raw == "03333333"
     failed(await ws.call("save", contact={"id": "alex", "name": "Alex",
         "numbers": [{"number_id": first.number_id, "raw": "03111111"}]}), "contact_changed")
     saved = ok(await ws.call("save", contact={"id": "alex", "name": "Alex",
@@ -143,7 +143,7 @@ async def test_new_phone_uses_the_native_flow_and_links_only_after_admission(ws,
     new, = set(ws.entry.subentries) - before
     assert ws.entry.subentries[new].unique_id == "phone:485"
     contact = ws.store.contact_for_account(ws.entry.entry_id, new)
-    assert contact.id == opened["contact_id"] and contact.mobile_numbers()[0].private
+    assert contact.id == opened["contact_id"] and contact.numbers[0].private
     assert SECRET not in json.dumps(ok(await ws.call("accounts", subentry_id=new)))
 
 
@@ -358,7 +358,7 @@ async def test_old_store_allocates_number_ids_once_without_changing_user_choices
 
 
 async def test_forwarding_counts_follow_number_edits_and_report_stale_selections(ws):
-    from custom_components.voip_stack.ha.configuration.mobile import selected_mobile
+    from custom_components.voip_stack.ha.configuration.linked_numbers import selected_number
 
     ref = account(ws, "desk", "475")
     saved = ok(await ws.call("save", contact={"name": "Alex", "account_links": [ref],
@@ -375,14 +375,14 @@ async def test_forwarding_counts_follow_number_edits_and_report_stale_selections
     assert await usage() == {key: 2}
     saved["numbers"][0]["raw"] = "03222222"
     updated = ok(await ws.call("save", contact=saved))["contact"]
-    assert selected_mobile(ws.entry, ws.runtime, "desk", key) == "03222222"
+    assert selected_number(ws.entry, ws.runtime, "desk", key).number == "03222222"
     updated["numbers"] = []
     ok(await ws.call("save", contact=updated))
-    assert not selected_mobile(ws.entry, ws.runtime, "desk", key) and await usage() == {key: 2}
+    assert not selected_number(ws.entry, ws.runtime, "desk", key) and await usage() == {key: 2}
     updated["numbers"] = [{"raw": "03222222", "label": "cell"}]
     new = ok(await ws.call("save", contact=updated))["contact"]
     assert new["numbers"][0]["number_id"] != key
-    assert not selected_mobile(ws.entry, ws.runtime, "desk", key)
+    assert not selected_number(ws.entry, ws.runtime, "desk", key)
 
 
 async def test_merge_cannot_publish_an_existing_private_number_or_claim_its_identity(ws):
@@ -735,17 +735,17 @@ async def test_casa_unlink_requires_a_distinct_public_contact_name(ws):
 
 @pytest.mark.parametrize("private", [False, True])
 async def test_clearing_last_preferred_number_keeps_follow_me_target(ws, private):
-    from custom_components.voip_stack.ha.configuration.mobile import mobile_route_choices
+    from custom_components.voip_stack.ha.configuration.linked_numbers import linked_numbers
     from custom_components.voip_stack.ha.contacts.store import ContactStore
 
     owner = account(ws, "casa", "", "Casa")
     original = ok(await ws.call("save", contact={"name": "Casa", "account_links": [owner],
         "numbers": [{"raw": "+9613222222", "label": "cell", "private": private, "preferred": True}]}))["contact"]
     number, = original["numbers"]
-    options = mobile_route_choices(ws.entry, ws.runtime, owner["subentry_id"])
+    options = linked_numbers(ws.entry, ws.runtime, owner["subentry_id"])
     saved = ok(await ws.call("save", contact={**original, "numbers": [{**number, "preferred": False}]}))["contact"]
     assert saved["numbers"][0]["preferred"] is False
-    assert options and options == mobile_route_choices(ws.entry, ws.runtime, owner["subentry_id"])
+    assert options and options == linked_numbers(ws.entry, ws.runtime, owner["subentry_id"])
     await ws.store.async_flush()
     store = ContactStore(ws.hass, ws.entry.entry_id)
     await store.async_load()

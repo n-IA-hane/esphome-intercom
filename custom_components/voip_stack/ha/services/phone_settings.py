@@ -13,10 +13,13 @@ from ...pbx.account.phone_policy import DestinationKind, PhoneDestination
 from ..runtime.entry import require_runtime_data, runtime_data
 from ..web.authorization import async_authorize_selected_endpoint
 from ...pbx.account.phone_endpoint import PhoneEndpoint
+from ..configuration.account_records import phone_subentry_by_endpoint_id
 from ..configuration.account_references import resolve_public_phone, resolve_service_phone
 from ..configuration.const import DOMAIN
 from ..configuration.entry import config_entry
+from ..configuration.linked_numbers import linked_numbers
 from ..configuration.mailbox_config import mailbox_settings
+from ..configuration.route_choices import RULES
 
 
 async def async_set_phone_settings(call: ServiceCall) -> None:
@@ -58,43 +61,46 @@ async def async_set_phone_settings(call: ServiceCall) -> None:
             target = destination.endpoint_id
         return PhoneDestination(DestinationKind.CONTACT, target)
 
+    def number(target: str) -> PhoneDestination:
+        """Accept the exact saved number, or its type when the contact has only one."""
+        account = phone_subentry_by_endpoint_id(entry, endpoint.endpoint_id)
+        numbers = linked_numbers(entry, runtime, account.subentry_id if account is not None else "")
+        if target not in numbers:
+            matching = [item.number_id for item in numbers.values() if item.kind == target.casefold()]
+            if len(matching) != 1:
+                raise ServiceValidationError("Choose a number of the contact linked to this phone",
+                    translation_domain=DOMAIN, translation_key="routing_number_missing")
+            target = matching[0]
+        return PhoneDestination(DestinationKind.MOBILE, target)
+
+    def rule(field: str) -> PhoneDestination | None:
+        """Read one rule. The four rules accept the same actions."""
+        action = call.data.get(field + "_action")
+        target = str(call.data.get(field + "_to") or "").strip()
+        if action is None:
+            if field == "no_answer":
+                raise ServiceValidationError("Select the forward or voicemail no-answer action with its destination")
+            return forward(target) if target else None
+        if action == "none":
+            return None
+        if action == "hangup":
+            return PhoneDestination(DestinationKind.HANGUP)
+        if action == "voicemail":
+            return voicemail(target)
+        if not target:
+            raise ServiceValidationError("Select a destination for this rule")
+        return number(target) if action == "number" else forward(target)
+
     updates = {}
     if "outbound_trunk" in call.data:
         from ..sip.trunk_selection import resolve_trunk_selector
 
         updates["outbound_trunk_id"] = resolve_trunk_selector(call.hass, call.data["outbound_trunk"])
-    for field, slot in (
-        ("forward_to", "always"),
-        ("busy_to", "busy"),
-        ("unavailable_to", "unavailable"),
-    ):
-        mailbox = field.removesuffix("_to") + "_mailbox"
-        if mailbox in call.data:
-            if field in call.data:
-                raise ServiceValidationError(translation_domain=DOMAIN, translation_key="routing_mailbox_conflict")
-            target = str(call.data[mailbox]).strip()
-            updates[slot] = voicemail(target) if target else None
-            continue
-        if field not in call.data:
-            continue
-        target = str(call.data[field]).strip()
-        updates[slot] = forward(target) if target else None
+    for field, slot in RULES:
+        if any(field + suffix in call.data for suffix in ("_action", "_to")):
+            updates[slot] = rule(field)
     if "ringing_timeout" in call.data:
         updates["ringing_timeout"] = call.data["ringing_timeout"]
-    if "no_answer_action" in call.data:
-        if call.data["no_answer_action"] == "none":
-            updates["no_answer"] = None
-        elif call.data["no_answer_action"] == "hangup":
-            updates["no_answer"] = PhoneDestination(DestinationKind.HANGUP)
-        elif call.data["no_answer_action"] == "voicemail":
-            updates["no_answer"] = voicemail(str(call.data.get("no_answer_to") or "").strip())
-        else:
-            target = str(call.data.get("no_answer_to") or "").strip()
-            if not target:
-                raise ServiceValidationError("Select a no-answer destination")
-            updates["no_answer"] = forward(target)
-    elif "no_answer_to" in call.data:
-        raise ServiceValidationError("Select the forward or voicemail no-answer action with its destination")
     try:
         update_phone_policy(call.hass, entry, endpoint.endpoint_id, updates)
     except ValueError as err:

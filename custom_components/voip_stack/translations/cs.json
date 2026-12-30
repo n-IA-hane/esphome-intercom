@@ -504,10 +504,10 @@
               "inherit_ringing_timeout": "Použít dobu vyzvánění ústředny"
             },
             "data_description": {
-              "forward_route": "Vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu. Vybraný cíl přijme přesměrované hovory.",
-              "busy_route": "Pokud je tento účet obsazený nebo má zapnutý režim nerušit, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
-              "unavailable_route": "Pokud účet nemůže přijímat hovory, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
-              "no_answer_route": "Akce po uplynutí doby vyzvánění: Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+              "forward_route": "Vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl. Vybraný cíl přijme přesměrované hovory.",
+              "busy_route": "Pokud je tento účet obsazený nebo má zapnutý režim nerušit, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl.",
+              "unavailable_route": "Pokud účet nemůže přijímat hovory, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl.",
+              "no_answer_route": "Akce po uplynutí doby vyzvánění: Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl.",
               "ringing_timeout": "Vlastní doba vyzvánění účtu v sekundách před pravidlem Když nikdo neodpoví. 0 ruší tento limit. Hodnota pro jednotlivý hovor má přednost.",
               "inherit_ringing_timeout": "Použít dobu vyzvánění telefonní ústředny. Vypnutím nastavíte vlastní čas pro tento účet. Hodnota zadaná pro jednotlivý hovor má přednost."
             }
@@ -641,7 +641,7 @@
       "phone_name_required": "A phone name is required.",
       "phone_username_invalid": "Zadejte uživatelské jméno SIP bez zalomení řádku a řídicích znaků. Mezery jsou povoleny.",
       "phone_password_required": "A SIP password is required.",
-      "phone_forward_target_required": "A forward destination is required for the Forward policy.",
+      "phone_forward_target_required": "Vyberte cíl pro toto pravidlo.",
       "phone_alias_conflict": "The name, extension or username is already used by another phone.",
       "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
       "invalid_phone_mac": "Enter twelve hexadecimal MAC digits, with optional colons or hyphens.",
@@ -696,7 +696,7 @@
       "phone_transcription_requires_voicemail": "Nejdříve zapněte hlasovou schránku.",
       "phone_transcription_unavailable": "Vyberte podporovanou službu a jazyk v nabídce Překonfigurovat > Přepis hlasových zpráv nebo zkontrolujte nastavení schránky.",
       "invalid_account_person": "Vyberte osobu v Home Assistant nebo pole vymažte.",
-      "phone_mobile_missing": "Vyberte v kontaktech mobilní číslo propojené s účtem.",
+      "phone_mobile_missing": "Vyberte v kontaktech číslo propojené s tímto účtem.",
       "phone_mail_recipient": "Zkontrolujte odesílatele SMTP v Home Assistantu.",
       "trunk_number_plan_invalid": "Zkontrolujte čísla, délku a místní cíle. Odstraňte duplicity. Pro každé přesné číslo vyberte cíl nebo odmítnutí hovoru.",
       "invalid_assist_limit": "Zadejte celé číslo od 1 do 16.",
@@ -776,10 +776,10 @@
                 "inherit_ringing_timeout": "Použít dobu vyzvánění ústředny"
               },
               "data_description": {
-                "forward_route": "Vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu. Vybraný cíl přijme přesměrované hovory.",
-                "busy_route": "Pokud je tento účet obsazený nebo má zapnutý režim nerušit, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
-                "unavailable_route": "Pokud účet nemůže přijímat hovory, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
-                "no_answer_route": "Akce po uplynutí doby vyzvánění: Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+                "forward_route": "Vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl. Vybraný cíl přijme přesměrované hovory.",
+                "busy_route": "Pokud je tento účet obsazený nebo má zapnutý režim nerušit, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl.",
+                "unavailable_route": "Pokud účet nemůže přijímat hovory, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl.",
+                "no_answer_route": "Akce po uplynutí doby vyzvánění: Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl.",
                 "ringing_timeout": "Vlastní doba vyzvánění účtu v sekundách před pravidlem Když nikdo neodpoví. 0 ruší tento limit. Hodnota pro jednotlivý hovor má přednost.",
                 "inherit_ringing_timeout": "Použít dobu vyzvánění telefonní ústředny. Vypnutím nastavíte vlastní čas pro tento účet. Hodnota zadaná pro jednotlivý hovor má přednost."
               }
@@ -902,10 +902,10 @@
                 "inherit_ringing_timeout": "Použít dobu vyzvánění ústředny"
               },
               "data_description": {
-                "forward_route": "Vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu. Vybraný cíl přijme přesměrované hovory.",
-                "busy_route": "Pokud je tento účet obsazený nebo má zapnutý režim nerušit, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
-                "unavailable_route": "Pokud účet nemůže přijímat hovory, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
-                "no_answer_route": "Akce po uplynutí doby vyzvánění: Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+                "forward_route": "Vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl. Vybraný cíl přijme přesměrované hovory.",
+                "busy_route": "Pokud je tento účet obsazený nebo má zapnutý režim nerušit, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl.",
+                "unavailable_route": "Pokud účet nemůže přijímat hovory, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl.",
+                "no_answer_route": "Akce po uplynutí doby vyzvánění: Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl.",
                 "ringing_timeout": "Vlastní doba vyzvánění účtu v sekundách před pravidlem Když nikdo neodpoví. 0 ruší tento limit. Hodnota pro jednotlivý hovor má přednost.",
                 "inherit_ringing_timeout": "Použít dobu vyzvánění telefonní ústředny. Vypnutím nastavíte vlastní čas pro tento účet. Hodnota zadaná pro jednotlivý hovor má přednost."
               }
@@ -991,7 +991,7 @@
         "phone_name_required": "Je vyžadováno jméno telefonu.",
         "phone_username_invalid": "Zadejte uživatelské jméno SIP bez zalomení řádku a řídicích znaků. Mezery jsou povoleny.",
         "phone_password_required": "Je vyžadováno SIP heslo.",
-        "phone_forward_target_required": "Pro strategii Přesměrování je vyžadován cílový bod.",
+        "phone_forward_target_required": "Vyberte cíl pro toto pravidlo.",
         "phone_alias_conflict": "Jméno, klapka nebo uživatelské jméno je již využíváno jiným telefonem.",
         "phone_name_taken": "Tento název by se použil i jako uživatelské jméno SIP, které již používá {phone}. Zadejte jiné uživatelské jméno SIP nebo změňte název.",
         "phone_extension_taken": "{phone} již používá tuto linku.",
@@ -1012,7 +1012,7 @@
         "esphome_binding_rename": "Změnu uživatelského jména SIP uložte samostatně, odděleně od přiřazení telefonu ESPHome.",
         "esphome_binding_multiple": "Pro každý účet SIP vyberte pouze jeden telefon ESPHome. Můžete přidat i stolní telefony.",
         "invalid_account_person": "Vyberte osobu v Home Assistant nebo pole vymažte.",
-        "phone_mobile_missing": "Vyberte v kontaktech mobilní číslo propojené s účtem.",
+        "phone_mobile_missing": "Vyberte v kontaktech číslo propojené s tímto účtem.",
         "phone_mail_recipient": "Zkontrolujte odesílatele SMTP v Home Assistantu.",
         "quick_invalid": "Vyberte číslo pro každý řádek a odstraňte duplicity.",
         "phone_mail_address": "Doplňte e-mail v kontaktech a znovu otevřete tento účet.",
@@ -1663,10 +1663,10 @@
                 "inherit_ringing_timeout": "Použít dobu vyzvánění ústředny"
               },
               "data_description": {
-                "forward_route": "Vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu. Vybraný cíl přijme přesměrované hovory.",
-                "busy_route": "Pokud je tento účet obsazený nebo má zapnutý režim nerušit, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
-                "unavailable_route": "Pokud účet nemůže přijímat hovory, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
-                "no_answer_route": "Akce po uplynutí doby vyzvánění: Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+                "forward_route": "Vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl. Vybraný cíl přijme přesměrované hovory.",
+                "busy_route": "Pokud je tento účet obsazený nebo má zapnutý režim nerušit, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl.",
+                "unavailable_route": "Pokud účet nemůže přijímat hovory, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl.",
+                "no_answer_route": "Akce po uplynutí doby vyzvánění: Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl.",
                 "ringing_timeout": "Vlastní doba vyzvánění účtu v sekundách před pravidlem Když nikdo neodpoví. 0 ruší tento limit. Hodnota pro jednotlivý hovor má přednost.",
                 "inherit_ringing_timeout": "Použít dobu vyzvánění telefonní ústředny. Vypnutím nastavíte vlastní čas pro tento účet. Hodnota zadaná pro jednotlivý hovor má přednost."
               }
@@ -1767,7 +1767,7 @@
         "phone_name_required": "A phone name is required.",
         "phone_username_invalid": "Zadejte uživatelské jméno SIP bez zalomení řádku a řídicích znaků. Mezery jsou povoleny.",
         "phone_password_required": "A SIP password is required.",
-        "phone_forward_target_required": "A forward destination is required for the Forward policy.",
+        "phone_forward_target_required": "Vyberte cíl pro toto pravidlo.",
         "phone_alias_conflict": "The name, extension or username is already used by another phone.",
         "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
         "invalid_phone_mac": "Enter twelve hexadecimal MAC digits, with optional colons or hyphens.",
@@ -2157,13 +2157,24 @@
         "hangup": "Ukončit hovor",
         "mailbox_for": "Hlasová schránka: {name}",
         "mobile": "Mobil",
-        "missing_mobile": "Mobil (nastavit v kontaktech)",
         "mail_off": "Bez e-mailu",
         "email_missing": "Kontakt nemá e-mail",
         "mail_current": "Stávající příjemce zůstane",
         "mail_unavailable": "Nedostupný příjemce",
         "smtp_missing": "Žádný dostupný odesílatel SMTP",
-        "shared_identity": "Sdílená identita s"
+        "shared_identity": "Sdílená identita s",
+        "home": "Domů",
+        "work": "Práce",
+        "fax": "Fax",
+        "other": "Jiný",
+        "missing_number": "Odebrané číslo"
+      },
+      "choices": {
+        "action": "Akce",
+        "accounts": "Účty SIP",
+        "numbers": "Moje čísla",
+        "phonebook": "Telefonní seznam",
+        "manual": "Zadat"
       }
     },
     "address_book_share_mode": {
@@ -2367,6 +2378,15 @@
         "digit": {
           "name": "Tlačítko telefonu (volitelné)"
         }
+      }
+    },
+    "phone_rule": {
+      "options": {
+        "none": "Žádné pravidlo",
+        "hangup": "Ukončit hovor",
+        "forward": "Přesměrovat",
+        "voicemail": "Hlasová schránka",
+        "number": "Číslo propojeného kontaktu"
       }
     }
   },
@@ -2911,9 +2931,6 @@
     "routing_mailbox_disabled": {
       "message": "Nejprve aktivujte hlasovou schránku cílového telefonu."
     },
-    "routing_mailbox_conflict": {
-      "message": "Pro toto pravidlo vyberte cíl přesměrování nebo hlasovou schránku."
-    },
     "routing_self_forward": {
       "message": "Telefon nemůže přesměrovat hovory sám na sebe. Pro záznam zprávy vyberte jeho hlasovou schránku."
     },
@@ -2934,6 +2951,9 @@
     },
     "call_result_requires_automation": {
       "message": "Chcete-li získat výsledek hovoru, vyberte jako volajícího kontakt Automatizace."
+    },
+    "routing_number_missing": {
+      "message": "Vyberte číslo kontaktu propojeného s tímto telefonem."
     }
   },
   "device": {
@@ -4794,21 +4814,33 @@
         "device_id": {
           "name": "Telefon"
         },
+        "forward_action": {
+          "name": "Vždy přesměrovat: akce",
+          "description": "Zvolte bez pravidla, ukončit, přesměrovat, hlasovou schránku nebo číslo propojeného kontaktu. Cíl zadejte do příslušného pole."
+        },
         "forward_to": {
           "name": "Vždy přesměrovat na",
-          "description": "Název v seznamu, klapka nebo adresa SIP. Prázdnou hodnotou přesměrování vypnete."
+          "description": "Jméno v seznamu, linka nebo adresa SIP. U akce číslo použijte mobile, home, work, fax nebo other. U hlasové schránky vyberte jiný telefon, nebo nechte prázdné pro schránku tohoto telefonu."
         },
         "outbound_trunk": {
           "name": "Upřednostněný odchozí SIP trunk",
           "description": "Vyberte trunk pro externí hovory tohoto telefonu. Výslovná volba v akci volání má přednost. Prázdná hodnota předvolbu vymaže."
         },
+        "busy_action": {
+          "name": "Obsazeno nebo nerušit: akce",
+          "description": "Zvolte bez pravidla, ukončit, přesměrovat, hlasovou schránku nebo číslo propojeného kontaktu. Cíl zadejte do příslušného pole."
+        },
         "busy_to": {
           "name": "Při obsazení nebo režimu nerušit",
-          "description": "Cíl, který se zkusí, pokud je telefon obsazený nebo má zapnutý režim nerušit."
+          "description": "Jméno v seznamu, linka nebo adresa SIP. U akce číslo použijte mobile, home, work, fax nebo other. U hlasové schránky vyberte jiný telefon, nebo nechte prázdné pro schránku tohoto telefonu."
+        },
+        "unavailable_action": {
+          "name": "Nedostupné: akce",
+          "description": "Zvolte bez pravidla, ukončit, přesměrovat, hlasovou schránku nebo číslo propojeného kontaktu. Cíl zadejte do příslušného pole."
         },
         "unavailable_to": {
           "name": "Při nedostupnosti",
-          "description": "Cíl, který se zkusí, pokud je telefon offline. Bez nastavení se žádné pravidlo nepřidá."
+          "description": "Jméno v seznamu, linka nebo adresa SIP. U akce číslo použijte mobile, home, work, fax nebo other. U hlasové schránky vyberte jiný telefon, nebo nechte prázdné pro schránku tohoto telefonu."
         },
         "ringing_timeout": {
           "name": "Časový limit vyzvánění",
@@ -4816,23 +4848,11 @@
         },
         "no_answer_action": {
           "name": "Když nikdo nepřijme",
-          "description": "Zvolte bez pravidla, ukončit, přesměrovat nebo hlasovou schránku. Bez pravidla odstraní výslovný náhradní cíl; po vypršení hovor skončí s no_answer."
+          "description": "Zvolte bez pravidla, ukončit, přesměrovat, hlasovou schránku nebo číslo propojeného kontaktu. Cíl zadejte do příslušného pole."
         },
         "no_answer_to": {
           "name": "Cíl při nepřijetí",
-          "description": "Pro přesměrování je nutný cíl z telefonního seznamu nebo URI SIP. Pro hlasovou schránku vyberte název telefonu nebo klapku, nebo ponechte prázdné pro schránku tohoto telefonu."
-        },
-        "forward_mailbox": {
-          "name": "Vždy přesměrovat do hlasové schránky",
-          "description": "Zadejte název nebo klapku telefonu s aktivní hlasovou schránkou. Odpovídající pole pro přesměrování nenastavujte."
-        },
-        "busy_mailbox": {
-          "name": "Hlasová schránka při obsazení nebo režimu Nerušit",
-          "description": "Zadejte název nebo klapku telefonu s aktivní hlasovou schránkou. Odpovídající pole pro přesměrování nenastavujte."
-        },
-        "unavailable_mailbox": {
-          "name": "Hlasová schránka při nedostupnosti",
-          "description": "Zadejte název nebo klapku telefonu s aktivní hlasovou schránkou. Odpovídající pole pro přesměrování nenastavujte."
+          "description": "Jméno v seznamu, linka nebo adresa SIP. U akce číslo použijte mobile, home, work, fax nebo other. U hlasové schránky vyberte jiný telefon, nebo nechte prázdné pro schránku tohoto telefonu."
         }
       },
       "sections": {

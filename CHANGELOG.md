@@ -2,6 +2,37 @@
 
 ## 2027.1.0-dev
 
+### Choose where a call goes from one searchable list
+
+- Each forwarding rule in the phone card now opens Home Assistant's own
+  searchable list, with an icon for every kind of destination. Categories
+  separate SIP accounts, your numbers, the phonebook and voicemail. This
+  phone's mailbox comes first, and all extensions are listed, including those
+  outside its favorites. The choice is saved at once.
+- A rule can now follow any number of the linked contact: mobile, home,
+  work, fax or other. Previously only the mobile was accepted. A private number
+  is shown in full only to administrators.
+- The account settings offer the same categories. A category left empty now
+  explains what is missing instead of refusing the form without a message.
+- **Configure phone routing** accepts an action for every rule, with the new
+  value `number` for the linked contact's numbers. Existing rules and
+  automations keep working.
+- The account settings open even when the public phone catalog cannot be
+  reached. Lines already configured stay as they are.
+
+### Know when a page still runs the previous card
+
+After an update, a page left open or cached shows a small red note in the
+phone card and the dashboard until it is refreshed. The note stays hidden
+during a call. It works from this version onward and needs the automatic
+frontend resource; an address added by hand carries no version to compare.
+
+### Dial numbers written with spaces
+
+A number such as `+1 (202) 555-0114` reached the provider with its spaces and
+punctuation when it was typed in a rule, an action or a phone. An outside line
+now receives only the digits. Names and extensions match as before.
+
 ### Calls between two PBXs, door video and long announcements
 
 - When the answering phone identifies itself just after pickup, the PBX

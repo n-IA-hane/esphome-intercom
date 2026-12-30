@@ -322,7 +322,9 @@ that endpoint's normal ESPHome entities.
 ![ESP mirror card](images/phone-cards/esp-mirror.png)
 
 After updating the integration, restart HA. When the release includes card
-changes, reload the dashboard; if it still shows the previous card, use
+changes, reload the dashboard. A page that still runs the previous card says
+so in small red text at the bottom of the card while the phone is idle. If the
+text stays after reloading, use
 **Settings → Companion App → Troubleshooting → Reset frontend cache** in the
 Android app or clear the browser frontend cache. Follow any version-specific
 migration instructions linked from the release notes and

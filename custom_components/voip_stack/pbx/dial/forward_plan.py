@@ -140,7 +140,7 @@ class ForwardAdmission[Membership = object]:
         """Translate an ordinary forward command and return the accepted Call-owned task."""
         destination = destination.strip()
         if configured_number and (selection is None
-                or selection != DestinationSelection.configured(destination, mobile=selection.configured_mobile)
+                or selection != DestinationSelection.configured(destination, number_kind=selection.number_kind)
                 or not destination.removeprefix("+").isascii() or not destination.removeprefix("+").isdigit()):
             raise ValueError("A configured external number must be a literal number")
         request: ForwardRequest[Membership] = ForwardRequest(

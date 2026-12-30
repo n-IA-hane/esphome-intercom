@@ -1352,5 +1352,41 @@
         "sha256": "08287c53986b8b7b9d5967eae55262b346681300c759ed3311ed88fbf28d1ad2"
       }
     ]
+  },
+  "forwarding_destination_list": {
+    "captured_on": "2026-12-30",
+    "theme": "Frosted Glass Dark",
+    "source": "Home Assistant 2026.12.3 in an isolated network, Chromium, this commit's integration and English text.",
+    "presentation": "Fictional accounts, contacts and reserved example numbers. Simulated SIP phones provide the availability shown in the list.",
+    "processing": "Browser screenshots of the rendered rules, the opened list and the Incoming calls section.",
+    "files": [
+      {
+        "path": "docs/images/phone-cards/softphone-routing.png",
+        "dimensions": [
+          732,
+          1062
+        ],
+        "bytes": 282538,
+        "sha256": "18edfbede103eefced1c17598d4f6add37cdb2b21c32ee46b03532f54a77dcc7"
+      },
+      {
+        "path": "docs/images/phone-cards/route-picker.png",
+        "dimensions": [
+          824,
+          1830
+        ],
+        "bytes": 110212,
+        "sha256": "8caa53e074109bf8a86a6b8fea787531724c0c22c29780e0d022912d193f4cf7"
+      },
+      {
+        "path": "docs/images/phone-mobile-routing.png",
+        "dimensions": [
+          798,
+          1551
+        ],
+        "bytes": 195994,
+        "sha256": "3e69893d20dae1e146976d4863d2857be1541e31dbd2852a9143a6ab284ef4cf"
+      }
+    ]
   }
 }

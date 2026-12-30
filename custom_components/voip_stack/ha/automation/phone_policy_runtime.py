@@ -168,7 +168,7 @@ def apply_phone_policy_state(hass, token: CallToken, *, forwarding: bool = False
 
 def phone_failure_target(hass, destination):
     if destination.kind is DestinationKind.MOBILE:
-        raise ValueError("A mobile destination requires an account")
+        raise ValueError("A linked number requires an account")
     target_endpoint = runtime_data(hass).endpoints.get(destination.target)
     return (f"voicemail.{destination.target}" if destination.kind is DestinationKind.VOICEMAIL
         else target_endpoint.username if target_endpoint is not None else destination.target)
@@ -177,22 +177,22 @@ def phone_failure_target(hass, destination):
 async def _forward_phone_failure(hass, route, session, endpoint, destination, *, on_failure,
                                  precondition=None, expected_state="", expected_sequence=0):
     """Keep the configured number, line and selection on the same routing operation."""
-    mobile = None
+    linked = None
     if destination.kind is DestinationKind.MOBILE:
-        from ..sip.mobile import mobile_resolver
+        from ..sip.linked_number import linked_number_resolver
         from ...pbx.plan.routing import RouteAction
 
-        mobile = mobile_resolver(hass, session.policy.outbound_trunk_id)(endpoint, destination.target)
-        if mobile.action is not RouteAction.TRUNK:
-            raise PlanAdmissionError(mobile.refusal or TerminalReason.UNAVAILABLE,
-                                     "The selected mobile or outgoing line is unavailable")
+        linked = linked_number_resolver(hass, session.policy.outbound_trunk_id)(endpoint, destination.target)
+        if linked.action is not RouteAction.TRUNK:
+            raise PlanAdmissionError(linked.refusal or TerminalReason.UNAVAILABLE,
+                                     "The selected number or outgoing line is unavailable")
     return await route.forward(
         call_id=session.call_id,
-        destination=mobile.target if mobile else phone_failure_target(hass, destination),
+        destination=linked.target if linked else phone_failure_target(hass, destination),
         on_failure=on_failure,
         precondition=precondition, expected_state=expected_state, expected_sequence=expected_sequence,
-        trunk_id=mobile.trunk_id if mobile else "",
-        selection=mobile.selection if mobile else None, configured_number=mobile is not None,
+        trunk_id=linked.trunk_id if linked else "",
+        selection=linked.selection if linked else None, configured_number=linked is not None,
     )
 
 

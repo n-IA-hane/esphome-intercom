@@ -98,3 +98,16 @@ def test_tile_photo_retains_blf_and_restores_type_icon(dashboard_page):
     update(3, "")
     assert tile.locator("img").count() == 0
     assert tile.locator(".availability-icon").is_visible()
+
+
+def test_dashboard_asks_for_a_refresh_in_red_only_without_an_active_call(dashboard_page):
+    page = dashboard_page
+    page.evaluate("card._entityIds.outdated=()=>true; card._renderKey=''; card._render()")
+    assert page.locator(".notice").is_hidden()
+    page.evaluate("""()=>{
+      const owner=card._store.phones.get('studio');
+      host.push({kind:'delta',revision:1,phones:[{...owner,state:'idle',calls:[]}]});
+    }""")
+    page.wait_for_function("card._store.revision===1", timeout=3000)
+    page.locator(".notice.error").wait_for(timeout=3000)
+    assert page.locator(".notice").inner_text().startswith("An older version of this card is open.")

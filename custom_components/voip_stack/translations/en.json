@@ -504,10 +504,10 @@
               "inherit_ringing_timeout": "Use system ringing time"
             },
             "data_description": {
-              "forward_route": "Choose No rule, Voicemail, End the call, or a destination from the directory. A destination forwards incoming calls there.",
-              "busy_route": "When this account is busy or has Do not disturb on, choose No rule, Voicemail, End the call, or a directory destination.",
-              "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a directory destination.",
-              "no_answer_route": "Choose the action after the ringing time expires: No rule, Voicemail, End the call, or a directory destination.",
+              "forward_route": "Choose No rule, Voicemail, End the call, or a destination. A destination forwards incoming calls there.",
+              "busy_route": "When this account is busy or has Do not disturb on, choose No rule, Voicemail, End the call, or a destination.",
+              "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a destination.",
+              "no_answer_route": "Choose the action after the ringing time expires: No rule, Voicemail, End the call, or a destination.",
               "ringing_timeout": "Custom ringing time for this account, in seconds, before the unanswered-call rule. 0 removes this limit. A per-call value takes precedence.",
               "inherit_ringing_timeout": "Use the PBX ringing time. Turn this off to set a time for this account. A per-call setting takes precedence."
             }
@@ -641,7 +641,7 @@
       "phone_name_required": "A phone name is required.",
       "phone_username_invalid": "Enter a SIP username without line breaks or control characters. Spaces are allowed.",
       "phone_password_required": "A SIP password is required.",
-      "phone_forward_target_required": "A forward destination is required for the Forward policy.",
+      "phone_forward_target_required": "Choose a destination for this rule.",
       "phone_alias_conflict": "The name, extension or username is already used by another phone.",
       "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
       "invalid_phone_mac": "Enter twelve hexadecimal MAC digits, with optional colons or hyphens.",
@@ -696,7 +696,7 @@
       "phone_transcription_requires_voicemail": "Enable voicemail before turning on transcription.",
       "phone_transcription_unavailable": "Choose a working provider and language in Reconfigure > Voicemail transcription or check this mailbox's settings.",
       "invalid_account_person": "Choose a Home Assistant person or clear the field.",
-      "phone_mobile_missing": "Choose a mobile number linked to this account in Contacts.",
+      "phone_mobile_missing": "Choose a number linked to this account in Contacts.",
       "phone_mail_recipient": "Check the SMTP sender in Home Assistant.",
       "trunk_number_plan_invalid": "Check the numbers, variable digit count and local destinations. Remove duplicates. Choose one destination or rejection for each exact number.",
       "invalid_assist_limit": "Enter a whole number from 1 to 16.",
@@ -776,9 +776,9 @@
                 "inherit_ringing_timeout": "Use system ringing time"
               },
               "data_description": {
-                "forward_route": "Choose No rule, Voicemail, End the call, or a destination from the directory. A destination forwards incoming calls there.",
-                "busy_route": "When this account is busy or has Do not disturb on, choose No rule, Voicemail, End the call, or a directory destination.",
-                "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a directory destination.",
+                "forward_route": "Choose No rule, Voicemail, End the call, or a destination. A destination forwards incoming calls there.",
+                "busy_route": "When this account is busy or has Do not disturb on, choose No rule, Voicemail, End the call, or a destination.",
+                "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a destination.",
                 "no_answer_route": "Choose a rule or directory entry. You can also enter a number, extension or SIP address.",
                 "ringing_timeout": "Custom ringing time for this account, in seconds, before the unanswered-call rule. 0 removes this limit. A per-call value takes precedence.",
                 "inherit_ringing_timeout": "Use the PBX ringing time. Turn this off to set a time for this account. A per-call setting takes precedence."
@@ -902,9 +902,9 @@
                 "inherit_ringing_timeout": "Use system ringing time"
               },
               "data_description": {
-                "forward_route": "Choose No rule, Voicemail, End the call, or a destination from the directory. A destination forwards incoming calls there.",
-                "busy_route": "When this account is busy or has Do not disturb on, choose No rule, Voicemail, End the call, or a directory destination.",
-                "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a directory destination.",
+                "forward_route": "Choose No rule, Voicemail, End the call, or a destination. A destination forwards incoming calls there.",
+                "busy_route": "When this account is busy or has Do not disturb on, choose No rule, Voicemail, End the call, or a destination.",
+                "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a destination.",
                 "no_answer_route": "Choose a rule or directory entry. You can also enter a number, extension or SIP address.",
                 "ringing_timeout": "Custom ringing time for this account, in seconds, before the unanswered-call rule. 0 removes this limit. A per-call value takes precedence.",
                 "inherit_ringing_timeout": "Use the PBX ringing time. Turn this off to set a time for this account. A per-call setting takes precedence."
@@ -991,7 +991,7 @@
         "phone_name_required": "A phone name is required.",
         "phone_username_invalid": "Enter a SIP username without line breaks or control characters. Spaces are allowed.",
         "phone_password_required": "A SIP password is required.",
-        "phone_forward_target_required": "A forward destination is required for the Forward policy.",
+        "phone_forward_target_required": "Choose a destination for this rule.",
         "phone_alias_conflict": "The name, extension or username is already used by another phone.",
         "phone_name_taken": "This name would also be the SIP username, which {phone} already uses. Enter a different SIP username or choose another name.",
         "phone_extension_taken": "{phone} already uses this extension.",
@@ -1012,7 +1012,7 @@
         "esphome_binding_rename": "Save the SIP username change separately from the ESPHome phone assignment.",
         "esphome_binding_multiple": "Select only one ESPHome phone per SIP account. You can also add desk phones.",
         "invalid_account_person": "Choose a Home Assistant person or clear the field.",
-        "phone_mobile_missing": "Choose a mobile number linked to this account in Contacts.",
+        "phone_mobile_missing": "Choose a number linked to this account in Contacts.",
         "phone_mail_recipient": "Check the SMTP sender in Home Assistant.",
         "quick_invalid": "Choose a number for each row and remove duplicates.",
         "phone_mail_address": "Add an email address in Contacts and reopen this account.",
@@ -1663,10 +1663,10 @@
                 "inherit_ringing_timeout": "Use system ringing time"
               },
               "data_description": {
-                "forward_route": "Choose No rule, Voicemail, End the call, or a destination from the directory. A destination forwards incoming calls there.",
-                "busy_route": "When this account is busy or has Do not disturb on, choose No rule, Voicemail, End the call, or a directory destination.",
-                "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a directory destination.",
-                "no_answer_route": "Choose the action after the ringing time expires: No rule, Voicemail, End the call, or a directory destination.",
+                "forward_route": "Choose No rule, Voicemail, End the call, or a destination. A destination forwards incoming calls there.",
+                "busy_route": "When this account is busy or has Do not disturb on, choose No rule, Voicemail, End the call, or a destination.",
+                "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a destination.",
+                "no_answer_route": "Choose the action after the ringing time expires: No rule, Voicemail, End the call, or a destination.",
                 "ringing_timeout": "Custom ringing time for this account, in seconds, before the unanswered-call rule. 0 removes this limit. A per-call value takes precedence.",
                 "inherit_ringing_timeout": "Use the PBX ringing time. Turn this off to set a time for this account. A per-call setting takes precedence."
               }
@@ -1767,7 +1767,7 @@
         "phone_name_required": "A phone name is required.",
         "phone_username_invalid": "Enter a SIP username without line breaks or control characters. Spaces are allowed.",
         "phone_password_required": "A SIP password is required.",
-        "phone_forward_target_required": "A forward destination is required for the Forward policy.",
+        "phone_forward_target_required": "Choose a destination for this rule.",
         "phone_alias_conflict": "The name, extension or username is already used by another phone.",
         "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
         "invalid_phone_mac": "Enter twelve hexadecimal MAC digits, with optional colons or hyphens.",
@@ -2157,13 +2157,24 @@
         "hangup": "End the call",
         "mailbox_for": "Voicemail for {name}",
         "mobile": "Mobile",
-        "missing_mobile": "Mobile (set in Contacts)",
         "mail_off": "No email",
         "email_missing": "No contact email",
         "mail_current": "Current delivery remains unchanged",
         "mail_unavailable": "Unavailable recipient",
         "smtp_missing": "No SMTP sender available",
-        "shared_identity": "Identity shared with"
+        "shared_identity": "Identity shared with",
+        "home": "Home",
+        "work": "Work",
+        "fax": "Fax",
+        "other": "Other",
+        "missing_number": "Removed number"
+      },
+      "choices": {
+        "action": "Action",
+        "accounts": "SIP accounts",
+        "numbers": "My numbers",
+        "phonebook": "Phonebook",
+        "manual": "Type it"
       }
     },
     "address_book_share_mode": {
@@ -2367,6 +2378,15 @@
         "digit": {
           "name": "Keypad key (optional)"
         }
+      }
+    },
+    "phone_rule": {
+      "options": {
+        "none": "No rule",
+        "hangup": "End the call",
+        "forward": "Forward",
+        "voicemail": "Voicemail",
+        "number": "A number of the linked contact"
       }
     }
   },
@@ -2911,9 +2931,6 @@
     "routing_mailbox_disabled": {
       "message": "Enable voicemail for the destination phone first."
     },
-    "routing_mailbox_conflict": {
-      "message": "Choose either a forwarding destination or a mailbox for this rule."
-    },
     "routing_self_forward": {
       "message": "A phone cannot forward to itself. Select its voicemail to take a message."
     },
@@ -2934,6 +2951,9 @@
     },
     "call_result_requires_automation": {
       "message": "To return the call outcome, select an Automation contact as the caller."
+    },
+    "routing_number_missing": {
+      "message": "Choose a number of the contact linked to this phone."
     }
   },
   "device": {
@@ -4794,21 +4814,33 @@
         "device_id": {
           "name": "Phone"
         },
+        "forward_action": {
+          "name": "Always forward: action",
+          "description": "Choose no rule, end the call, forward, voicemail or a number of the contact linked to this phone. Set the destination in the matching field."
+        },
         "forward_to": {
           "name": "Always forward to",
-          "description": "Phonebook name, extension or SIP address. Leave empty to disable forwarding."
+          "description": "Phonebook name, extension or SIP address. With the number action use mobile, home, work, fax or other. With the voicemail action choose another phone, or leave empty for this phone's mailbox."
         },
         "outbound_trunk": {
           "name": "Preferred outgoing SIP trunk",
           "description": "Select the line used for this phone's external calls. An explicit choice in the call action takes precedence. An empty value clears the preference."
         },
+        "busy_action": {
+          "name": "Busy or Do not disturb: action",
+          "description": "Choose no rule, end the call, forward, voicemail or a number of the contact linked to this phone. Set the destination in the matching field."
+        },
         "busy_to": {
           "name": "When busy or Do not disturb",
-          "description": "Destination to try when this phone is busy or has Do not disturb enabled."
+          "description": "Phonebook name, extension or SIP address. With the number action use mobile, home, work, fax or other. With the voicemail action choose another phone, or leave empty for this phone's mailbox."
+        },
+        "unavailable_action": {
+          "name": "Unavailable: action",
+          "description": "Choose no rule, end the call, forward, voicemail or a number of the contact linked to this phone. Set the destination in the matching field."
         },
         "unavailable_to": {
           "name": "When unavailable",
-          "description": "Destination to try when this phone is offline. No rule is added unless configured."
+          "description": "Phonebook name, extension or SIP address. With the number action use mobile, home, work, fax or other. With the voicemail action choose another phone, or leave empty for this phone's mailbox."
         },
         "ringing_timeout": {
           "name": "Ringing timeout",
@@ -4816,23 +4848,11 @@
         },
         "no_answer_action": {
           "name": "When nobody answers",
-          "description": "Choose no rule, end the call, forward or voicemail. No rule clears the explicit fallback; the call then ends with no_answer when its time expires."
+          "description": "Choose no rule, end the call, forward, voicemail or a number of the contact linked to this phone. Set the destination in the matching field."
         },
         "no_answer_to": {
           "name": "No-answer destination",
-          "description": "Required phonebook destination or SIP URI for forwarding. For voicemail, choose a phone name or extension, or leave empty for this phone's mailbox."
-        },
-        "forward_mailbox": {
-          "name": "Always send to voicemail",
-          "description": "Enter the name or extension of a phone with voicemail enabled. Leave the corresponding forwarding field unset."
-        },
-        "busy_mailbox": {
-          "name": "Voicemail when busy or Do not disturb",
-          "description": "Enter the name or extension of a phone with voicemail enabled. Leave the corresponding forwarding field unset."
-        },
-        "unavailable_mailbox": {
-          "name": "Voicemail when unavailable",
-          "description": "Enter the name or extension of a phone with voicemail enabled. Leave the corresponding forwarding field unset."
+          "description": "Phonebook name, extension or SIP address. With the number action use mobile, home, work, fax or other. With the voicemail action choose another phone, or leave empty for this phone's mailbox."
         }
       },
       "sections": {

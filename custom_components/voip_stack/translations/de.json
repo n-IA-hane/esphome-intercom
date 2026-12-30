@@ -504,10 +504,10 @@
               "inherit_ringing_timeout": "Klingeldauer der Telefonanlage nutzen"
             },
             "data_description": {
-              "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen. Ein ausgewähltes Ziel erhält die eingehenden Anrufe.",
-              "busy_route": "Wenn dieses Konto besetzt ist oder \"Nicht stören\" aktiv ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
-              "unavailable_route": "Wenn dieses Konto keine Anrufe empfangen kann: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
-              "no_answer_route": "Aktion nach Ablauf der Klingeldauer: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch.",
+              "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel wählen. Ein ausgewähltes Ziel erhält die eingehenden Anrufe.",
+              "busy_route": "Wenn dieses Konto besetzt ist oder \"Nicht stören\" aktiv ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel wählen.",
+              "unavailable_route": "Wenn dieses Konto keine Anrufe empfangen kann: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel wählen.",
+              "no_answer_route": "Aktion nach Ablauf der Klingeldauer: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel.",
               "ringing_timeout": "Eigene Klingeldauer für dieses Konto in Sekunden, bis die Regel Bei keiner Antwort greift. 0 setzt keine Zeitgrenze. Ein Wert für den einzelnen Anruf hat Vorrang.",
               "inherit_ringing_timeout": "Die Klingeldauer der Telefonanlage verwenden. Ausschalten, um sie für dieses Konto festzulegen. Eine Angabe für den einzelnen Anruf hat Vorrang."
             }
@@ -640,7 +640,7 @@
       "phone_name_required": "A phone name is required.",
       "phone_username_invalid": "Gib einen SIP-Benutzernamen ohne Zeilenumbrüche oder Steuerzeichen ein. Leerzeichen sind erlaubt.",
       "phone_password_required": "A SIP password is required.",
-      "phone_forward_target_required": "A forward destination is required for the Forward policy.",
+      "phone_forward_target_required": "Wähle ein Ziel für diese Regel.",
       "phone_alias_conflict": "The name, extension or username is already used by another phone.",
       "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
       "invalid_phone_mac": "Enter twelve hexadecimal MAC digits, with optional colons or hyphens.",
@@ -696,7 +696,7 @@
       "phone_transcription_requires_voicemail": "Aktiviere zuerst den Anrufbeantworter.",
       "phone_transcription_unavailable": "Wähle unter Neu konfigurieren > Transkription von Sprachnachrichten einen passenden Dienst und eine Sprache oder prüfe die Mailbox-Einstellungen.",
       "invalid_account_person": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld.",
-      "phone_mobile_missing": "Wähle eine verknüpfte Mobilnummer in Kontakte.",
+      "phone_mobile_missing": "Wähle in Kontakte eine mit diesem Konto verknüpfte Nummer.",
       "phone_mail_recipient": "Prüfe den SMTP-Absender in Home Assistant.",
       "trunk_number_plan_invalid": "Prüfe Nummern, Stellen und interne Ziele. Entferne Duplikate. Wähle für jede einzelne Nummer ein Ziel oder lehne den Anruf ab.",
       "invalid_assist_limit": "Gib eine ganze Zahl von 1 bis 16 ein.",
@@ -776,10 +776,10 @@
                 "inherit_ringing_timeout": "Klingeldauer der Telefonanlage nutzen"
               },
               "data_description": {
-                "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen. Ein ausgewähltes Ziel erhält die eingehenden Anrufe.",
-                "busy_route": "Wenn dieses Konto besetzt ist oder \"Nicht stören\" aktiv ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
-                "unavailable_route": "Wenn dieses Konto keine Anrufe empfangen kann: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
-                "no_answer_route": "Aktion nach Ablauf der Klingeldauer: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch.",
+                "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel wählen. Ein ausgewähltes Ziel erhält die eingehenden Anrufe.",
+                "busy_route": "Wenn dieses Konto besetzt ist oder \"Nicht stören\" aktiv ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel wählen.",
+                "unavailable_route": "Wenn dieses Konto keine Anrufe empfangen kann: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel wählen.",
+                "no_answer_route": "Aktion nach Ablauf der Klingeldauer: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel.",
                 "ringing_timeout": "Eigene Klingeldauer für dieses Konto in Sekunden, bis die Regel Bei keiner Antwort greift. 0 setzt keine Zeitgrenze. Ein Wert für den einzelnen Anruf hat Vorrang.",
                 "inherit_ringing_timeout": "Die Klingeldauer der Telefonanlage verwenden. Ausschalten, um sie für dieses Konto festzulegen. Eine Angabe für den einzelnen Anruf hat Vorrang."
               }
@@ -902,10 +902,10 @@
                 "inherit_ringing_timeout": "Klingeldauer der Telefonanlage nutzen"
               },
               "data_description": {
-                "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen. Ein ausgewähltes Ziel erhält die eingehenden Anrufe.",
-                "busy_route": "Wenn dieses Konto besetzt ist oder \"Nicht stören\" aktiv ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
-                "unavailable_route": "Wenn dieses Konto keine Anrufe empfangen kann: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
-                "no_answer_route": "Aktion nach Ablauf der Klingeldauer: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch.",
+                "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel wählen. Ein ausgewähltes Ziel erhält die eingehenden Anrufe.",
+                "busy_route": "Wenn dieses Konto besetzt ist oder \"Nicht stören\" aktiv ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel wählen.",
+                "unavailable_route": "Wenn dieses Konto keine Anrufe empfangen kann: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel wählen.",
+                "no_answer_route": "Aktion nach Ablauf der Klingeldauer: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel.",
                 "ringing_timeout": "Eigene Klingeldauer für dieses Konto in Sekunden, bis die Regel Bei keiner Antwort greift. 0 setzt keine Zeitgrenze. Ein Wert für den einzelnen Anruf hat Vorrang.",
                 "inherit_ringing_timeout": "Die Klingeldauer der Telefonanlage verwenden. Ausschalten, um sie für dieses Konto festzulegen. Eine Angabe für den einzelnen Anruf hat Vorrang."
               }
@@ -991,7 +991,7 @@
         "phone_name_required": "Ein Telefonname ist erforderlich.",
         "phone_username_invalid": "Gib einen SIP-Benutzernamen ohne Zeilenumbrüche oder Steuerzeichen ein. Leerzeichen sind erlaubt.",
         "phone_password_required": "Ein SIP-Passwort ist erforderlich.",
-        "phone_forward_target_required": "Für die Weiterleitungsrichtlinie ist ein Weiterleitungsziel erforderlich.",
+        "phone_forward_target_required": "Wähle ein Ziel für diese Regel.",
         "phone_alias_conflict": "Der Name, die Durchwahl oder der Benutzername wird bereits von einem anderen Telefon verwendet.",
         "phone_name_taken": "Dieser Name würde auch als SIP-Benutzername verwendet. {phone} verwendet ihn bereits. Gib einen anderen SIP-Benutzernamen ein oder ändere den Namen.",
         "phone_extension_taken": "{phone} verwendet diese Durchwahl bereits.",
@@ -1012,7 +1012,7 @@
         "esphome_binding_rename": "Speichern Sie die Änderung des SIP-Benutzernamens getrennt von der Zuordnung des ESPHome-Telefons.",
         "esphome_binding_multiple": "Wählen Sie nur ein ESPHome-Telefon pro SIP-Konto aus. Sie können zusätzlich Tischtelefone hinzufügen.",
         "invalid_account_person": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld.",
-        "phone_mobile_missing": "Wähle eine verknüpfte Mobilnummer in Kontakte.",
+        "phone_mobile_missing": "Wähle in Kontakte eine mit diesem Konto verknüpfte Nummer.",
         "phone_mail_recipient": "Prüfe den SMTP-Absender in Home Assistant.",
         "quick_invalid": "Für jede Zeile eine Nummer wählen und Duplikate entfernen.",
         "phone_mail_address": "Ergänze die E-Mail-Adresse in Kontakte und öffne das Konto erneut.",
@@ -1663,10 +1663,10 @@
                 "inherit_ringing_timeout": "Klingeldauer der Telefonanlage nutzen"
               },
               "data_description": {
-                "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen. Ein ausgewähltes Ziel erhält die eingehenden Anrufe.",
-                "busy_route": "Wenn dieses Konto besetzt ist oder \"Nicht stören\" aktiv ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
-                "unavailable_route": "Wenn dieses Konto keine Anrufe empfangen kann: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
-                "no_answer_route": "Aktion nach Ablauf der Klingeldauer: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch.",
+                "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel wählen. Ein ausgewähltes Ziel erhält die eingehenden Anrufe.",
+                "busy_route": "Wenn dieses Konto besetzt ist oder \"Nicht stören\" aktiv ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel wählen.",
+                "unavailable_route": "Wenn dieses Konto keine Anrufe empfangen kann: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel wählen.",
+                "no_answer_route": "Aktion nach Ablauf der Klingeldauer: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel.",
                 "ringing_timeout": "Eigene Klingeldauer für dieses Konto in Sekunden, bis die Regel Bei keiner Antwort greift. 0 setzt keine Zeitgrenze. Ein Wert für den einzelnen Anruf hat Vorrang.",
                 "inherit_ringing_timeout": "Die Klingeldauer der Telefonanlage verwenden. Ausschalten, um sie für dieses Konto festzulegen. Eine Angabe für den einzelnen Anruf hat Vorrang."
               }
@@ -1767,7 +1767,7 @@
         "phone_name_required": "A phone name is required.",
         "phone_username_invalid": "Gib einen SIP-Benutzernamen ohne Zeilenumbrüche oder Steuerzeichen ein. Leerzeichen sind erlaubt.",
         "phone_password_required": "A SIP password is required.",
-        "phone_forward_target_required": "A forward destination is required for the Forward policy.",
+        "phone_forward_target_required": "Wähle ein Ziel für diese Regel.",
         "phone_alias_conflict": "The name, extension or username is already used by another phone.",
         "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
         "invalid_phone_mac": "Enter twelve hexadecimal MAC digits, with optional colons or hyphens.",
@@ -2157,13 +2157,24 @@
         "hangup": "Anruf beenden",
         "mailbox_for": "Anrufbeantworter von {name}",
         "mobile": "Mobiltelefon",
-        "missing_mobile": "Mobiltelefon (in Kontakte einrichten)",
         "mail_off": "Keine E-Mail",
         "email_missing": "Keine E-Mail-Adresse beim Kontakt",
         "mail_current": "Bisheriger Empfänger bleibt",
         "mail_unavailable": "Empfänger nicht verfügbar",
         "smtp_missing": "Kein SMTP-Absender verfügbar",
-        "shared_identity": "Gemeinsame Identität mit"
+        "shared_identity": "Gemeinsame Identität mit",
+        "home": "Privat",
+        "work": "Arbeit",
+        "fax": "Fax",
+        "other": "Sonstige",
+        "missing_number": "Entfernte Nummer"
+      },
+      "choices": {
+        "action": "Aktion",
+        "accounts": "SIP-Konten",
+        "numbers": "Meine Nummern",
+        "phonebook": "Telefonbuch",
+        "manual": "Eingeben"
       }
     },
     "address_book_share_mode": {
@@ -2367,6 +2378,15 @@
         "digit": {
           "name": "Telefontaste (optional)"
         }
+      }
+    },
+    "phone_rule": {
+      "options": {
+        "none": "Keine Regel",
+        "hangup": "Anruf beenden",
+        "forward": "Weiterleiten",
+        "voicemail": "Anrufbeantworter",
+        "number": "Eine Nummer des verknüpften Kontakts"
       }
     }
   },
@@ -2911,9 +2931,6 @@
     "routing_mailbox_disabled": {
       "message": "Aktiviere zuerst den Anrufbeantworter des Zieltelefons."
     },
-    "routing_mailbox_conflict": {
-      "message": "Wähle für diese Regel ein Weiterleitungsziel oder einen Anrufbeantworter."
-    },
     "routing_self_forward": {
       "message": "Ein Telefon kann nicht an sich selbst weiterleiten. Wähle seinen Anrufbeantworter für eine Nachricht."
     },
@@ -2934,6 +2951,9 @@
     },
     "call_result_requires_automation": {
       "message": "Wähle einen Automationskontakt als Anrufer, um das Anrufergebnis zu erhalten."
+    },
+    "routing_number_missing": {
+      "message": "Wähle eine Nummer des mit diesem Telefon verknüpften Kontakts."
     }
   },
   "device": {
@@ -4794,21 +4814,33 @@
         "device_id": {
           "name": "Telefon"
         },
+        "forward_action": {
+          "name": "Immer weiterleiten: Aktion",
+          "description": "Keine Regel, Auflegen, Weiterleiten, Anrufbeantworter oder eine Nummer des verknüpften Kontakts wählen. Das Ziel im zugehörigen Feld angeben."
+        },
         "forward_to": {
           "name": "Immer weiterleiten an",
-          "description": "Telefonbuchname, Nebenstelle oder SIP-Adresse. Feld leer lassen, um die Weiterleitung auszuschalten."
+          "description": "Name im Telefonbuch, Nebenstelle oder SIP-Adresse. Bei der Aktion Nummer mobile, home, work, fax oder other verwenden. Beim Anrufbeantworter ein anderes Telefon wählen oder für den eigenen leer lassen."
         },
         "outbound_trunk": {
           "name": "Bevorzugter ausgehender SIP-Trunk",
           "description": "Wählt die Leitung für externe Anrufe dieses Telefons. Eine ausdrücklich in der Anrufaktion gewählte Leitung hat Vorrang. Ein leerer Wert hebt die Voreinstellung auf."
         },
+        "busy_action": {
+          "name": "Besetzt oder Nicht stören: Aktion",
+          "description": "Keine Regel, Auflegen, Weiterleiten, Anrufbeantworter oder eine Nummer des verknüpften Kontakts wählen. Das Ziel im zugehörigen Feld angeben."
+        },
         "busy_to": {
           "name": "Bei besetzt oder \"Nicht stören\"",
-          "description": "Ziel für den nächsten Versuch, wenn das Telefon besetzt ist oder \"Nicht stören\" aktiviert hat."
+          "description": "Name im Telefonbuch, Nebenstelle oder SIP-Adresse. Bei der Aktion Nummer mobile, home, work, fax oder other verwenden. Beim Anrufbeantworter ein anderes Telefon wählen oder für den eigenen leer lassen."
+        },
+        "unavailable_action": {
+          "name": "Nicht erreichbar: Aktion",
+          "description": "Keine Regel, Auflegen, Weiterleiten, Anrufbeantworter oder eine Nummer des verknüpften Kontakts wählen. Das Ziel im zugehörigen Feld angeben."
         },
         "unavailable_to": {
           "name": "Bei Nichterreichbarkeit",
-          "description": "Ziel für den nächsten Versuch, wenn dieses Telefon offline ist. Die Regel gilt erst, wenn ein Ziel konfiguriert wurde."
+          "description": "Name im Telefonbuch, Nebenstelle oder SIP-Adresse. Bei der Aktion Nummer mobile, home, work, fax oder other verwenden. Beim Anrufbeantworter ein anderes Telefon wählen oder für den eigenen leer lassen."
         },
         "ringing_timeout": {
           "name": "Klingeldauer bis zur Aktion",
@@ -4816,23 +4848,11 @@
         },
         "no_answer_action": {
           "name": "Wenn niemand abnimmt",
-          "description": "Keine Regel, Auflegen, Weiterleiten oder Mailbox wählen. Keine Regel entfernt das ausdrückliche Ausweichziel; nach Ablauf endet der Anruf mit no_answer."
+          "description": "Keine Regel, Auflegen, Weiterleiten, Anrufbeantworter oder eine Nummer des verknüpften Kontakts wählen. Das Ziel im zugehörigen Feld angeben."
         },
         "no_answer_to": {
           "name": "Ziel bei ausbleibender Antwort",
-          "description": "Zum Weiterleiten sind ein Telefonbuchziel oder eine SIP-URI erforderlich. Für die Voicemail einen Telefonnamen oder eine Nebenstelle auswählen. Ein leeres Feld verwendet die Mailbox dieses Telefons."
-        },
-        "forward_mailbox": {
-          "name": "Immer an Anrufbeantworter",
-          "description": "Name oder Nebenstelle eines Telefons mit aktiviertem Anrufbeantworter eingeben. Das zugehörige Weiterleitungsfeld nicht setzen."
-        },
-        "busy_mailbox": {
-          "name": "Anrufbeantworter bei Besetzt oder Nicht stören",
-          "description": "Name oder Nebenstelle eines Telefons mit aktiviertem Anrufbeantworter eingeben. Das zugehörige Weiterleitungsfeld nicht setzen."
-        },
-        "unavailable_mailbox": {
-          "name": "Anrufbeantworter bei Nichterreichbarkeit",
-          "description": "Name oder Nebenstelle eines Telefons mit aktiviertem Anrufbeantworter eingeben. Das zugehörige Weiterleitungsfeld nicht setzen."
+          "description": "Name im Telefonbuch, Nebenstelle oder SIP-Adresse. Bei der Aktion Nummer mobile, home, work, fax oder other verwenden. Beim Anrufbeantworter ein anderes Telefon wählen oder für den eigenen leer lassen."
         }
       },
       "sections": {

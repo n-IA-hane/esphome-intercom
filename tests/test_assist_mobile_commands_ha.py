@@ -13,7 +13,7 @@ from custom_components.voip_stack.ha.assist.mobile_commands import self_mobile
 from custom_components.voip_stack.ha.configuration.phone_config import (
     persisted_phone_policy, update_phone_policy,
 )
-from custom_components.voip_stack.ha.sip.mobile import mobile_resolver
+from custom_components.voip_stack.ha.sip.linked_number import linked_number_resolver
 from custom_components.voip_stack.pbx.account.phone_policy import DestinationKind, PhoneDestination
 from custom_components.voip_stack.pbx.plan.routing import RouteAction
 from custom_components.voip_stack.pbx.plan.trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
@@ -169,7 +169,7 @@ async def test_forwarding_follows_edits_and_rechecks_outgoing_call_access(trunks
     endpoint = lab.runtime.endpoints.require("bedroom1")
     target = _policy(lab, row).unavailable.target
     assert target == cell.number_id
-    resolve = mobile_resolver(lab.hass, "work")
+    resolve = linked_number_resolver(lab.hass, "work")
     assert resolve(endpoint, target).action == RouteAction.TRUNK
     owner = lab.store.manual_contact("person")
     lab.store.upsert_manual([replace(owner, numbers=(replace(cell, raw="+393331234569"),))])

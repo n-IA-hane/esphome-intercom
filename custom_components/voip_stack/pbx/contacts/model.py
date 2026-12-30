@@ -102,10 +102,6 @@ class Contact:
     def number_by_id(self, number_id: str) -> ContactNumber | None:
         return next((n for n in self.numbers if number_id and n.number_id == number_id), None)
 
-    def mobile_numbers(self) -> tuple[ContactNumber, ...]:
-        """Only an enabled contact can supply a number for a forwarding rule."""
-        return tuple(n for n in self.numbers if n.label == "cell") if self.enabled else ()
-
     def public_copy(self) -> Contact:
         """Strip private details and local settings before publishing a directory row."""
         if not (self.email or self.visible_to or self.ringtone_id or self.account_links

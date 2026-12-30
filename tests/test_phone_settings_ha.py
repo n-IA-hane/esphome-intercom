@@ -540,15 +540,14 @@ async def test_mailbox_forwarding_is_distinct_from_dialing_the_owner(hass, phone
         phone_config.update_phone_subentry(hass, phones.entry, name, {"voicemail": {"enabled": True}})
     await settings(hass, no_answer_action="hangup")
     for owner in ("Kitchen", "Bedroom"):
-        await settings(hass, **{field + "_mailbox": owner})
+        await settings(hass, **{field + "_action": "voicemail", field + "_to": owner})
         stored = phone_config.phone_subentry_by_endpoint_id(phones.entry, "kitchen")
         policy = phone_config.endpoint_from_subentry(phones.entry, stored).policy
         assert getattr(policy, slot).as_data() == {"kind": "voicemail", "target": owner.lower()}
         assert policy.no_answer.kind.value == "hangup"
-    for invalid in ({field + "_mailbox": "ESP"}, {field + "_mailbox": "missing"},
-                    {field + "_mailbox": "Kitchen", field + "_to": "Bedroom"}):
+    for target in ("ESP", "missing"):
         with pytest.raises(ServiceValidationError):
-            await settings(hass, **invalid)
+            await settings(hass, **{field + "_action": "voicemail", field + "_to": target})
         assert phones.registry.require("kitchen").policy == policy
     await settings(hass, **{field + "_to": "Bedroom"})
     assert getattr(phones.registry.require("kitchen").policy, slot).kind.value == "contact"

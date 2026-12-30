@@ -101,6 +101,8 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_watch_quick)
     websocket_api.async_register_command(hass, websocket_for_account)
     websocket_api.async_register_command(hass, websocket_search)
+    from .route_choices import websocket_route_choices
+    websocket_api.async_register_command(hass, websocket_route_choices)
     websocket_api.async_register_command(hass, websocket_browser_terminal)
     websocket_api.async_register_command(hass, websocket_renew_browser_terminal)
     websocket_api.async_register_command(hass, websocket_subscribe_phone_states)
@@ -580,6 +582,7 @@ async def websocket_list_devices(
     connection: websocket_api.ActiveConnection,
     msg: Dict[str, Any],
 ) -> None:
+    from ...frontend import async_frontend_build
     from ..runtime.entity_identity import shared_entity_ids
 
     require_websocket_authenticated(connection)
@@ -623,6 +626,7 @@ async def websocket_list_devices(
             "devices": devices,
             "physical_devices": physical_devices,
             "entity_ids": shared_entity_ids(hass),
+            "frontend_build": await async_frontend_build(hass),
         },
     )
 

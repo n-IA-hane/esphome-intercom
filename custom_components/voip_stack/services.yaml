@@ -1620,45 +1620,75 @@ set_phone_settings:
       description: Forwarding rules for future calls. Omitted fields stay unchanged.
       collapsed: true
       fields:
+        forward_action:
+          name: 'Always forward: action'
+          description: Choose no rule, end the call, forward, voicemail or a number of the contact linked to
+            this phone. Set the destination in the matching field.
+          selector:
+            select:
+              translation_key: phone_rule
+              options:
+              - none
+              - hangup
+              - forward
+              - voicemail
+              - number
         forward_to:
           name: Always forward to
-          description: Phonebook name, extension or SIP address. Leave empty to disable forwarding.
+          description: Phonebook name, extension or SIP address. With the number action use mobile, home,
+            work, fax or other. With the voicemail action choose another phone, or leave empty for this
+            phone's mailbox.
           selector:
             select:
               options: []
               custom_value: true
               mode: dropdown
+        busy_action:
+          name: 'Busy or Do not disturb: action'
+          description: Choose no rule, end the call, forward, voicemail or a number of the contact linked to
+            this phone. Set the destination in the matching field.
+          selector:
+            select:
+              translation_key: phone_rule
+              options:
+              - none
+              - hangup
+              - forward
+              - voicemail
+              - number
         busy_to:
           name: When busy or Do not disturb
-          description: Destination to try when this phone is busy or has Do not disturb enabled.
+          description: Phonebook name, extension or SIP address. With the number action use mobile, home,
+            work, fax or other. With the voicemail action choose another phone, or leave empty for this
+            phone's mailbox.
           selector:
             select:
               options: []
               custom_value: true
               mode: dropdown
+        unavailable_action:
+          name: 'Unavailable: action'
+          description: Choose no rule, end the call, forward, voicemail or a number of the contact linked to
+            this phone. Set the destination in the matching field.
+          selector:
+            select:
+              translation_key: phone_rule
+              options:
+              - none
+              - hangup
+              - forward
+              - voicemail
+              - number
         unavailable_to:
           name: When unavailable
-          description: Destination to try when this phone is offline. No rule is added unless configured.
+          description: Phonebook name, extension or SIP address. With the number action use mobile, home,
+            work, fax or other. With the voicemail action choose another phone, or leave empty for this
+            phone's mailbox.
           selector:
             select:
               options: []
               custom_value: true
               mode: dropdown
-        forward_mailbox:
-          name: Always send to voicemail
-          description: Enter the name or extension of a phone with voicemail enabled. Leave the corresponding forwarding field unset.
-          selector:
-            text:
-        busy_mailbox:
-          name: Voicemail when busy or Do not disturb
-          description: Enter the name or extension of a phone with voicemail enabled. Leave the corresponding forwarding field unset.
-          selector:
-            text:
-        unavailable_mailbox:
-          name: Voicemail when unavailable
-          description: Enter the name or extension of a phone with voicemail enabled. Leave the corresponding forwarding field unset.
-          selector:
-            text:
         ringing_timeout:
           name: Ringing timeout
           description: Seconds before the no-answer action. Zero is unlimited; YAML null inherits the PBX. Omit
@@ -1671,19 +1701,22 @@ set_phone_settings:
               unit_of_measurement: s
         no_answer_action:
           name: When nobody answers
-          description: Choose no rule, end the call, forward or voicemail. No rule clears the explicit fallback;
-            the call then ends with no_answer when its time expires.
+          description: Choose no rule, end the call, forward, voicemail or a number of the contact linked to
+            this phone. Set the destination in the matching field.
           selector:
             select:
+              translation_key: phone_rule
               options:
               - none
               - hangup
               - forward
               - voicemail
+              - number
         no_answer_to:
           name: No-answer destination
-          description: Required phonebook destination or SIP URI for forwarding. For voicemail, choose a phone name
-            or extension, or leave empty for this phone's mailbox.
+          description: Phonebook name, extension or SIP address. With the number action use mobile, home,
+            work, fax or other. With the voicemail action choose another phone, or leave empty for this
+            phone's mailbox.
           selector:
             select:
               options: []

@@ -196,9 +196,8 @@ async def test_route_menu_uses_native_translations_and_preserves_a_remote_mailbo
     flow._current_data = lambda: {"endpoint_id": "sip:desk", "username": "desk",
         "call_policy": {"no_answer": {"kind": "voicemail", "target": "other"}}}
     form = {"data_schema": await flow._common_schema()}
-    options = selector(form, "no_answer_route").config["options"]
-    assert [row["label"] for row in options[:3]] == labels
-    assert options[-1]["label"] == mailbox
+    options = selector(form, "no_answer_route").config["choices"]["action"]["selector"]["select"]["options"]
+    assert [row["label"] for row in options] == [mailbox, *labels]
 
 
 async def test_account_sections_are_collapsed_and_open_on_specific_errors(hass):

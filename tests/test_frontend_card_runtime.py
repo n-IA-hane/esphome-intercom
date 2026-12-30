@@ -47,6 +47,7 @@ source = source
     "Promise.resolve(globalThis.__i18n)",
   )
   .replace(/import\(`\.\/voip-phonebook-card\.js[^`]+`\)/, "Promise.resolve(globalThis.__phonebook)")
+  .replace(/import\(`\.\/voip-stack-route-picker\.js[^`]+`\)/, "Promise.resolve(globalThis.__routePicker)")
   .replace(/await import\(`\.\/voip-stack-card-editor\.js[^;]+;/, "")
   .replace(
     /import\(`\.\/voip-stack-card-view\.js[^`]+`\)/,
@@ -290,6 +291,7 @@ const context = vm.createContext({{
   __i18n: {{ voipStackTranslate: (_hass, value) => String(value ?? "") }},
   __cardModel: cardModel,
   __phonebook: phonebook,
+  __routePicker: {{ RouteFields: class {{ sync() {{}} }} }},
   __entityIds: entityIds,
   __cardView: {{
     buildMainCardSkeleton() {{}},
@@ -425,7 +427,7 @@ const officeRoster = [
   makeAccount("offline", "offline-device", {{ registered: false, availability: "offline" }}),
   makeAccount("legacy-offline", "legacy-device", {{ registered: false }}),
 ];
-officeCard._sharedEntityIds = {{ phonebook: "sensor.office_phonebook" }};
+officeCard._sharedEntityIds.phonebook = "sensor.office_phonebook";
 officeCard._hass = {{ states: {{ "sensor.office_phonebook": {{ attributes: {{
   roster_json: JSON.stringify({{ contacts: officeRoster }}),
 }} }} }} }};
@@ -474,7 +476,7 @@ function elements() {{
     "dndCheckbox", "dndRow", "err", "hangupBtn", "hangupDuration",
     "hangupPeer", "hangupState", "header", "headerName", "keypadBtn", "keypadLabel",
     "keypadInput", "keypadPanel", "nextBtn", "offlinePanel", "placeholderBtn",
-    "prevBtn", "ringtoneCheckbox", "ringtoneRow", "runtimeControls",
+    "outdated", "prevBtn", "ringtoneCheckbox", "ringtoneRow", "runtimeControls",
     "microphoneAntiAliasCheckbox", "microphoneAntiAliasRow",
     "settingsBtn", "settingsPanel", "accountGroupsPanel", "stats",
     "statusIndicator", "statusReason", "statusText", "videoCameraCheckbox",
@@ -711,7 +713,6 @@ for (const pendingState of ["calling", "ringing", "connecting"]) {{
 }}
 
 const card = makeCard();
-// Routing controls display names while persistent references remain opaque.
 const routingCard = makeCard();
 routingCard.config = {{ mode: "sip_account", device_id: "device-kitchen" }};
 const routingRequests = [];
@@ -719,25 +720,7 @@ routingCard._hass = {{
   services: {{ voip_stack: {{ set_phone_settings: {{}} }} }},
   callService: async (...args) => routingRequests.push(args),
 }};
-routingCard._rosterEntries = [
-  {{ name: "Kitchen", metadata: {{ device_id: "device-kitchen", endpoint_id: "kitchen",
-    call_policy: {{ always: {{ kind: "contact", target: "bedroom" }} }} }} }},
-  {{ name: "Renamed bedroom", metadata: {{ endpoint_id: "bedroom" }} }},
-];
-const routingInput = {{ value: "" }};
-routingCard._els.routingPanel = {{ hidden: true }};
-routingCard._els.routingControls = {{
-  forward_to: {{ input: routingInput, options: {{ dataset: {{}}, replaceChildren() {{}} }} }},
-}};
-routingCard._renderRoutingControls(true);
-assert.equal(routingCard._els.routingPanel.hidden, false);
-assert.equal(routingInput.value, "Renamed bedroom");
 routingCard._render = () => {{}};
-await routingCard._setPhoneRouting("forward_to", "");
-assert.deepEqual(JSON.parse(JSON.stringify(routingRequests)), [["voip_stack", "set_phone_settings", {{
-  device_id: "device-kitchen", forward_to: "",
-}}]]);
-assert.equal(routingCard._routingSettingsBusy, false);
 // Trunk choices reuse HA's device registry and keep missing selections explicit.
 routingCard._hass.devices = {{ line: {{ model: "SIP trunk", name: "Office",
   identifiers: [["voip_stack", "trunk:work"]] }} }};
@@ -754,66 +737,11 @@ assert.equal(trunkOptions[1].textContent, "Office");
 routingCard._renderTrunkPreference({{ outbound_trunk_id: "removed-line" }});
 assert.equal(routingCard._els.trunkSelect.value, "removed-line");
 assert.equal(trunkOptions.at(-1).textContent, "Unavailable trunk");
-await routingCard._setPhoneRouting("outbound_trunk", "work");
+await routingCard._savePhoneSettings({{ outbound_trunk: "work" }});
 assert.deepEqual(JSON.parse(JSON.stringify(routingRequests.pop())), [
   "voip_stack", "set_phone_settings", {{ device_id: "device-kitchen", outbound_trunk: "work" }},
 ]);
-// Explicit zero is unlimited; disabling the override inherits the PBX limit.
-routingCard._ringingDraft = {{ deviceId: "device-kitchen", enabled: true,
-  seconds: "25", action: "", destination: "Renamed bedroom" }};
-await routingCard._saveRingingPolicy();
-assert.equal(routingRequests.length, 1);
-assert.match(routingCard._errorMsg, /no-answer action/);
-routingCard._ringingDraft.action = "forward";
-await routingCard._saveRingingPolicy();
-assert.deepEqual(JSON.parse(JSON.stringify(routingRequests.at(-1))), [
-  "voip_stack", "set_phone_settings", {{ device_id: "device-kitchen",
-    ringing_timeout: 25, no_answer_action: "forward", no_answer_to: "Renamed bedroom" }},
-]);
-assert.equal(routingCard._ringingDraft.seconds, "25");
-// Keep the submitted form visible until the matching backend state arrives.
-routingCard._els.ringingControls = Object.fromEntries(
-  ["enabled","seconds","action","destination","secondsRow","actionRow","destinationRow","save"].map(key => [key, {{}}])
-);
-const ringingEntries = [
-  {{name:"Kitchen",metadata:{{device_id:"device-kitchen",endpoint_id:"kitchen"}}}},
-  {{name:"Renamed bedroom",metadata:{{endpoint_id:"bedroom"}}}},
-];
-routingCard._renderRingingControls("device-kitchen", {{}}, ringingEntries);
-assert.equal(routingCard._els.ringingControls.seconds.value, "25");
-assert.equal(routingCard._els.ringingControls.enabled.checked, true);
-routingCard._renderRingingControls("device-kitchen", {{ringing_timeout:25,no_answer:{{kind:"contact",target:"bedroom"}}}}, ringingEntries);
-assert.equal(routingCard._ringingDraft, null);
-
-routingCard._ringingDraft = {{ deviceId: "device-kitchen", enabled: false,
-  seconds: "25", action: "forward", destination: "Renamed bedroom" }};
-await routingCard._saveRingingPolicy();
-assert.deepEqual(JSON.parse(JSON.stringify(routingRequests.at(-1))), [
-  "voip_stack", "set_phone_settings", {{ device_id: "device-kitchen", ringing_timeout: null,
-    no_answer_action: "forward", no_answer_to: "Renamed bedroom" }},
-]);
-// Zero must survive the public action and must not clear the saved fallback.
-routingCard._ringingDraft = {{ deviceId: "device-kitchen", enabled: true,
-  seconds: "0", action: "forward", destination: "Renamed bedroom" }};
-await routingCard._saveRingingPolicy();
-assert.deepEqual(JSON.parse(JSON.stringify(routingRequests.at(-1))), [
-  "voip_stack", "set_phone_settings", {{device_id: "device-kitchen", ringing_timeout: 0,
-    no_answer_action: "forward", no_answer_to: "Renamed bedroom"}},
-]);
 const antiAliasPreference = makeCard();
-// Mailbox timeout controls use the same public settings action, including
-// the ordinary own-mailbox default without a manually entered endpoint ID.
-routingCard._ringingDraft = {{ deviceId: "device-kitchen", enabled: true,
-  seconds: "30", action: "voicemail", destination: "" }};
-await routingCard._saveRingingPolicy();
-assert.deepEqual(JSON.parse(JSON.stringify(routingRequests.at(-1))), [
-  "voip_stack", "set_phone_settings", {{device_id: "device-kitchen",
-    ringing_timeout: 30, no_answer_action: "voicemail", no_answer_to: ""}},
-]);
-routingCard._renderRingingControls("device-kitchen", {{ringing_timeout:10,no_answer:{{kind:"voicemail",target:"kitchen"}}}}, ringingEntries);
-assert.equal(routingCard._els.ringingControls.seconds.value, "30");
-routingCard._renderRingingControls("device-kitchen", {{ringing_timeout:30,no_answer:{{kind:"voicemail",target:"kitchen"}}}}, ringingEntries);
-assert.equal(routingCard._ringingDraft, null);
 routingCard._loadAccountState = async () => {{}};
 await routingCard._setMailboxEnabled(true);
 assert.deepEqual(JSON.parse(JSON.stringify(routingRequests.at(-1))), [

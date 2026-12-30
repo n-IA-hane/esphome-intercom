@@ -11,7 +11,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from ...pbx.account.phone_policy import DestinationKind, PhoneDestination
 from ..configuration.const import DOMAIN
 from ..configuration.entry import config_entry
-from ..configuration.mobile import mobile_route_choices, selected_mobile
+from ..configuration.linked_numbers import linked_numbers, selected_number
 from ..configuration.phone_config import persisted_phone_policy, update_phone_policy
 from ..runtime import phonebook
 from ..runtime.entry import runtime_data
@@ -55,26 +55,29 @@ async def self_mobile(hass, context, device_id, condition: str, enabled: bool) -
             return {"error": "mobile_conflict"}
         if existing is None and not enabled:
             return result
-        choices = mobile_route_choices(entry, runtime, record.subentry_id)
+        numbers = linked_numbers(entry, runtime, record.subentry_id)
+        mobiles = [item for item in numbers.values() if item.kind == "mobile"]
         if existing is not None:
             # An explicit choice survives a second mobile, never an unlink.
-            if "mobile:" + existing.target not in choices:
+            if existing.target not in numbers:
                 return {"error": "mobile_missing"}
+            if numbers[existing.target].kind != "mobile":
+                return {"error": "mobile_conflict"}
             if enabled:
                 return result
             destination = None
         else:
-            if not choices:
+            if not mobiles:
                 return {"error": "mobile_missing"}
-            if len(choices) != 1:
+            if len(mobiles) != 1:
                 return {"error": "mobile_ambiguous"}
-            destination = PhoneDestination(DestinationKind.MOBILE, next(iter(choices)).removeprefix("mobile:"))
+            destination = PhoneDestination(DestinationKind.MOBILE, mobiles[0].number_id)
         update_phone_policy(hass, entry, endpoint.endpoint_id, {condition: destination})
         await phonebook.async_refresh_directory(hass)
         # A concurrent account edit during delivery must not get a stale confirmation.
         if getattr(current_account().policy, condition) != destination:
             return failed
-        if destination and not selected_mobile(entry, runtime, endpoint.endpoint_id, destination.target):
+        if destination and not selected_number(entry, runtime, endpoint.endpoint_id, destination.target):
             return {"error": "mobile_missing"}
         return result
     except (HomeAssistantError, ValueError):

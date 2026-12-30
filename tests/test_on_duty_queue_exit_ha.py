@@ -14,7 +14,7 @@ from custom_components.voip_stack.ha.configuration.account_records import phone_
 from custom_components.voip_stack.ha.configuration.contact_devices import (
     async_sync_automation_contact_devices, automation_contact_device_identifier, automation_contact_records,
 )
-from custom_components.voip_stack.ha.sip.mobile import mobile_resolver
+from custom_components.voip_stack.ha.sip.linked_number import linked_number_resolver
 from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
 from custom_components.voip_stack.pbx.plan.routing import RouteAction
 
@@ -83,7 +83,7 @@ async def duty_lab(book_lab, queue_lab, custom_integration_path, tmp_path):
         **desk.data, "voicemail": {"enabled": True, "max_seconds": 10}})
     _, person = link(book_lab)
     mobile = {"kind": "mobile", "target": person.numbers[1].number_id}
-    resolve_mobile = mobile_resolver(hass, "home")
+    resolve_mobile = linked_number_resolver(hass, "home")
     assert resolve_mobile(lab.runtime.endpoints.require(SOFTPHONE), mobile["target"]).action is RouteAction.TRUNK
     for identity, diversion in ((DESK, {"kind": "contact", "target": "External"}), (SOFTPHONE, mobile)):
         lab.runtime.endpoints.update(identity, policy=PhonePolicy.from_data({

@@ -1322,7 +1322,7 @@ async def test_linked_favorite_switches_between_public_mobile_and_sip_without_se
     restored = ContactStore(hass, ws.entry.entry_id)
     await restored.async_load()
     assert restored.quick.snapshot() == ws.store.quick.snapshot()
-    assert [n.raw for n in restored.manual_contact(updated["id"]).mobile_numbers()] == [first, second]
+    assert [n.raw for n in restored.manual_contact(updated["id"]).numbers if n.label == "cell"] == [first, second]
     assert not restored.quick.layout(excluded.subentry_id).resolve([sip["key"]])
     assert restored.quick.layout(desk.subentry_id).order == (sip["key"], destination_key(other.subentry_id), b["key"])
 

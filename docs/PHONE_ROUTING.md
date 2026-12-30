@@ -13,14 +13,32 @@ A call offered to an enabled popup receiver keeps its original no-answer deadlin
 while a native HA notification opens the frontend and prepares its media. See
 [accounts and clients](ACCOUNTS_AND_CLIENTS.md).
 
-In the SIP account configuration, open **Incoming calls**. Each rule has one
-menu: **No rule**, **Voicemail**, **End the call**, or a directory destination.
-Selecting a destination forwards the call there; you can also enter a number
-or SIP address. The four rules cover all incoming calls, busy, unavailable and
-unanswered calls. Existing saved rules keep their meaning when reopened.
+Open the phone card's **Options > Call routing** and tap a rule. The four rules
+cover all incoming calls, busy, unavailable and unanswered calls. The choice is
+saved at once and applies from the next call. The cross removes the rule.
 
-Open the phone card's **Options > Call routing**, or choose the native action
-**VoIP Stack: Configure phone routing** and select the phone in the device picker.
+| Call routing | Choosing a destination |
+| --- | --- |
+| <img src="images/phone-cards/softphone-routing.png" width="330" alt="Four forwarding rules of the Office phone: no rule, voicemail, the person's mobile and the Laptop extension"> | <img src="images/phone-cards/route-picker.png" width="330" alt="Searchable list with voicemail and End the call first, then SIP accounts with their status and the person's own numbers"> |
+
+Search by name or number, or narrow the list to one category:
+
+| Category | What it lists |
+| --- | --- |
+| **SIP accounts** | Every phone, group, queue and automation in the directory, including those outside this phone's favorites. An entry hidden from the directory stays hidden. |
+| **My numbers** | The mobile, home, work, fax and other numbers of the contact linked to this account. |
+| **Phonebook** | Every number and SIP address of the saved contacts. |
+| **Voicemail** | This phone's own mailbox first, then the other enabled mailboxes. |
+
+To use a destination that is not listed, type its number or SIP address and
+choose **Use this number or address**. Spaces, dots, hyphens and parentheses
+in a number are fine: an outside line receives only the digits.
+
+An administrator finds the same choices in the SIP account settings, under
+**Incoming calls**. **Action** holds the current rule, **No rule**,
+**Voicemail** and **End the call**. Existing saved rules keep their meaning.
+In an automation, use the native action **VoIP Stack: Configure phone routing**
+and select the phone in the device picker.
 
 | Setting | Behavior |
 | --- | --- |
@@ -53,27 +71,30 @@ In [Contacts](CONTACT_SOURCES.md#link-sip-accounts-to-one-contact), link the
 person's SIP account and give one of their numbers the **Mobile** label.
 Choose **Save and configure SIP account** beside the account, or **Configure
 SIP account** if nothing changed. Open **Incoming calls**.
-Under **If unavailable**, choose **Mobile** followed by the number. To forward
-missed calls too, select the same mobile under **If unanswered**. Use **Always**
-only to bypass ringing.
+Under **If unavailable**, open **My numbers** and choose **Mobile** followed by
+the number. To forward missed calls too, select the same mobile under **If
+unanswered**. Use **Always** only to bypass ringing. The same choice is in the
+phone card under **Options > Call routing**.
 
 Here Alex wants calls to go straight to the mobile when the extension is
 unavailable. Otherwise, the extension can ring for **20 seconds** before
 forwarding an unanswered call. Turn off **Use system ringing time** to set
 that time for this account.
 
-<img src="images/phone-mobile-routing.png" width="430" alt="Incoming calls with Alex's mobile selected for If unavailable and If unanswered and a ringing time of 20 seconds">
+<img src="images/phone-mobile-routing.png" width="480" alt="Incoming calls with Alex's mobile selected for If unavailable and If unanswered and a ringing time of 20 seconds">
 
-All four menus accept a mobile. Each selection follows that specific number
-through edits. A work number marked as preferred has no effect on it. If the
-contact is disabled, unlinked or a number is deleted, select a new number
+All four rules accept any number of the linked contact, so an unanswered call
+can go to the person's home as easily as to the mobile. Each selection follows
+that specific number through edits. A work number marked as preferred has no
+effect on it. If the contact is disabled, unlinked or a number is deleted, select a new number
 explicitly. A missing choice never silently forwards to a different person.
 The [outgoing line and external call permissions](SIP_TRUNK.md) still apply.
 The mobile network handles any unanswered forwarded call, including carrier
 voicemail. A forwarded call can incur the provider's normal charges.
 
-You can keep the number private. The public phonebook and cards only need to
-know that the destination is a mobile. Edit the number from the account's
+You can keep the number private. Administrators see it in full. Everyone else
+sees its type and the last three digits, and can still choose it for a phone
+they control. Edit the number from the account's
 Contacts link. Each account keeps its own policy, even when two accounts
 belong to one person. Individual forwarding rules apply to direct calls.
 Queues and ring groups have their own exits.
@@ -81,9 +102,9 @@ Queues and ring groups have their own exits.
 ## Choose a simple default first
 
 For a kitchen phone, enable a 20-second ringing timeout and choose **voicemail**.
-Leave the destination empty to use the kitchen's mailbox. Enable that mailbox
-separately in the phone configuration. To ring another phone instead, choose
-**forward** and enter its name or extension.
+This uses the kitchen's own mailbox. Enable that mailbox separately in the
+phone configuration. To ring another phone instead, choose its extension from
+the list.
 
 To set the same policy in an automation, add **VoIP Stack: Configure phone
 routing**, select Kitchen in **Phone**, set **Ringing timeout** to 20 and choose

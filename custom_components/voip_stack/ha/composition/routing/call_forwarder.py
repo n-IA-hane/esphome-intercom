@@ -535,13 +535,13 @@ class _ForwardAdmission:
             application.route_resolved(destination)
 
         def resolve_destination(target, selected=None):
-            from ...sip.mobile import mobile_resolver
+            from ...sip.linked_number import linked_number_resolver
             from ....pbx.plan.targets import resolve_phone_target, phone_refusal
             from ....pbx.account.phone_endpoint import ha_client_endpoint
 
             selected = selected or self.request.resolved_decision or route_resolver.route(target, roster_entries)
             resolution = resolve_phone_target(
-                mobile_resolver=mobile_resolver(hass, route_resolver.trunk_id),
+                linked_number_resolver=linked_number_resolver(hass, route_resolver.trunk_id),
                 decision=selected, endpoint_registry=endpoint_directory(hass),
                 roster_entries=roster_entries, route_resolver=route_resolver.route,
                 call_id=call_id,

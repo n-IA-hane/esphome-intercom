@@ -12,38 +12,6 @@ FRONTEND = ROOT / "custom_components/voip_stack/frontend"
 pytestmark = [pytest.mark.js_runtime, pytest.mark.browser_real]
 
 
-def test_mobile_timer_edit_cannot_rewrite_or_invent_the_saved_destination(card_page):
-    page = card_page
-    page.evaluate("""() => {
-      window.sent = [];
-      card._hass.services = {voip_stack:{set_phone_settings:{}}};
-      card._hass.callService = async (domain, name, data) => sent.push(data);
-      window.policy = {no_answer:{kind:'mobile'}, ringing_timeout:17};
-      card._rosterEntries = [
-        {id:'desk',name:'Desk',metadata:{endpoint_id:'desk',device_id:'desk-device',call_policy:policy}},
-        {id:'kitchen',name:'Kitchen',metadata:{endpoint_id:'kitchen'}},
-        {id:'alex',name:'Alex',number:'00441000',metadata:{endpoint_id:''}},
-      ];
-      card._settingsOpen = true;
-      card._render();
-      window.controls = card._els.ringingControls;
-      window.edit = (key, value) => {
-        controls[key].value = value;
-        controls[key].dispatchEvent(new Event('input',{bubbles:true}));
-      };
-    }""")
-    assert page.evaluate("controls.action.value") == "mobile"
-    assert page.evaluate("controls.destination.value") == ""
-    page.evaluate("() => edit('seconds', '42')")
-    page.evaluate("() => {policy.no_answer={kind:'contact',target:'kitchen'};card._render()}")
-    assert page.evaluate("controls.action.value") == "forward"
-    assert page.evaluate("controls.destination.value") == "Kitchen"
-    page.evaluate("() => card._saveRingingPolicy()")
-    assert page.evaluate("sent") == [{"device_id": "desk-device", "ringing_timeout": 42}]
-    page.evaluate("() => {policy.ringing_timeout=42;card._render()}")
-    assert page.evaluate("card._ringingDraft") is None
-
-
 @pytest.fixture
 def card_page():
     playwright = pytest.importorskip("playwright.sync_api")
@@ -542,7 +510,7 @@ def test_phonebook_only_group_survives_another_membership_change(card_page, fiel
           ...(kind==='paging'?{virtual_endpoint:kind,paging_group_id:name.toLowerCase()}
             :kind==='queue'?{virtual_endpoint:kind}:{group_type:kind,group_id:name.toLowerCase()})}
       }));
-      card._sharedEntityIds={phonebook:'sensor.contacts'};
+      card._sharedEntityIds.phonebook='sensor.contacts';
       card._hass.states['sensor.contacts']={attributes:{roster_json:JSON.stringify({contacts})}};
       card._loadSharedRoster();
       card._hass.services={voip_stack:{set_phone_memberships:{},set_phone_queues:{}}};
@@ -589,7 +557,7 @@ def test_incomplete_account_directory_cannot_replace_saved_memberships(card_page
         ? new Promise(resolve=>{window.finish=()=>resolve({account_directory:'A',contacts:[
           {id:'queue:support',name:'Support',metadata:{virtual_endpoint:'queue',quick_dial:false}}]})})
         : send(req);
-      card._sharedEntityIds={phonebook:'sensor.contacts'};
+      card._sharedEntityIds.phonebook='sensor.contacts';
       card._hass.states['sensor.contacts']={attributes:{roster_json:JSON.stringify({account_directory:'A',
         contacts:[{id:'queue:sales',name:'Sales',metadata:{virtual_endpoint:'queue'}}]})}};
       card._loadSharedRoster();
@@ -913,7 +881,7 @@ def test_destination_picker_migrates_contacts_and_dials_only_public_addresses(ca
         {id:'record-four', sip_uri:'sip:door@example.test'},
         {id:'record-five'},
       ];
-      card._sharedEntityIds = {phonebook:'sensor.roster'};
+      card._sharedEntityIds.phonebook='sensor.roster';
       window.updateRoster = entries => {
         card._hass.states['sensor.roster'] = {attributes:{roster_json:JSON.stringify(entries)}};
         card._loadSharedRoster();
@@ -1370,80 +1338,231 @@ def test_cold_incoming_card_honors_chromium_autoplay_policy(card_page):
     assert page.evaluate("engine._ringtonePlaybacks.size") == 1
 
 
-@pytest.mark.parametrize("dashboard", [False, True])
-def test_forwarding_distinguishes_mailboxes_services_and_phones(card_page, dashboard):
+# Only the parts of Home Assistant's searchable list that the card uses.
+ROUTES = """async () => {
+  customElements.define('ha-generic-picker', class extends HTMLElement {
+    refreshItems() { this.search(this.query || '', this.section); }
+    search(query, section) {
+      this.query = query; this.section = section;
+      this.rows = this.getItems(query, section);
+    }
+    open(section) { this.search('', section); this.dispatchEvent(new CustomEvent('picker-opened')); }
+    close() { this.dispatchEvent(new CustomEvent('picker-closed')); }
+    pick(value) {
+      this.dispatchEvent(new CustomEvent('value-changed', {detail:{value}, bubbles:true}));
+      this.close();
+    }
+  });
+  const route = (kind, target) => 'voip_stack:route:' + JSON.stringify([kind, target]);
+  const account = (id, name, detail, kind='sip_account') => ({id:route('contact', id), section:'accounts', kind, name,
+    detail, action:'forward', target:id, ...(kind === 'sip_account' ? {endpoint_id:id} : {})});
+  window.route = route;
+  window.sent = [];
+  window.asked = [];
+  window.answer = {endpoint_id:'desk', ringing_timeout:17, rules:{forward:null, busy:null, unavailable:null,
+    no_answer:{id:route('mobile', 'n1'), kind:'mobile', name:'', detail:'··· 101'}}, choices:[
+    account('office', 'Ufficio', '102'), account('670', 'Benvenuto', '670', 'automation'),
+    {id:route('mobile', 'n1'), section:'numbers', kind:'mobile', name:'', detail:'··· 101', action:'number', target:'n1'},
+    {id:route('mobile', 'n2'), section:'numbers', kind:'home', name:'', detail:'+39 055 555 0102', action:'number', target:'n2'},
+    {id:'voip_stack:route:voicemail', section:'voicemail', kind:'voicemail', name:'', detail:'', action:'voicemail', target:'', own:true},
+    {id:route('voicemail', 'office'), section:'voicemail', kind:'voicemail', name:'Ufficio', detail:'102', action:'voicemail', target:'office'},
+  ]};
+  window.contacts = [{id:'c1', name:'Studio Verdi', number:'+390555550114', sip_uri:'sip:verdi@example.org',
+    metadata:{contact_source:'manual', contact_numbers:['+390555550114', '+393335550115'],
+      number_labels:{'+390555550114':'work', '+393335550115':'cell'}}},
+    {id:'office', name:'Ufficio', extension:'102', metadata:{contact_source:'internal'}}];
+  card._hass.services = {voip_stack:{set_phone_settings:{}}};
+  card._hass.callWS = async request => {
+    if (!request.type.startsWith('voip_stack/phonebook/')) return {children:[]};
+    asked.push(request);
+    if (request.type === 'voip_stack/phonebook/route_choices') return structuredClone(answer);
+    if (request.type === 'voip_stack/phonebook/search') {
+      const items = contacts.filter(row => row.name.toLowerCase().includes(request.query.toLowerCase()));
+      return {items, total:items.length + (request.query ? 0 : 60)};
+    }
+    throw Error('Unexpected request ' + request.type);
+  };
+  // The integration answers with the saved rule, as a later request would see it.
+  card._hass.callService = async (domain, name, data) => {
+    sent.push(data);
+    if ('ringing_timeout' in data) answer.ringing_timeout = data.ringing_timeout;
+    for (const field of Object.keys(answer.rules)) {
+      const action = data[field + '_action'], to = data[field + '_to'];
+      if (!action) continue;
+      const choice = answer.choices.find(item => item.action === action && item.target === (to || ''));
+      answer.rules[field] = action === 'none' ? null : choice ? {...choice} :
+        action === 'hangup' ? {id:'voip_stack:route:hangup', kind:'hangup', name:'', detail:''} :
+        {id:route('contact', to), kind:'manual', name:to, detail:''};
+    }
+  };
+  card._rosterEntries = [{id:'desk', name:'Casa', extension:'101',
+    metadata:{device_id:'desk-device', endpoint_id:'desk', endpoint_kind:'sip_account', call_policy:{}}}];
+  card._settingsOpen = true;
+  card._render();
+  window.panel = card._els.routingPanel;
+  window.rules = card._els.routingControls;
+  window.ringing = card._els.ringingControls;
+  window.shown = field => {
+    const picker = rules[field], box = document.createElement('div');
+    if (picker.value) box.append(picker.valueRenderer(picker.value));
+    return [...box.children].map(node => node.icon || node.textContent);
+  };
+  window.rows = picker => picker.rows.map(item => typeof item === 'string' ? item :
+    [item.icon.slice(4), item.primary, item.secondary].filter(Boolean).join(' | '));
+  window.settled = async () => { for (let i = 0; i < 20; i++) await new Promise(done => setTimeout(done)); };
+  panel.open = true;
+  await settled();
+}"""
+
+
+def test_routing_panel_asks_only_while_open_and_shows_the_saved_rules(card_page):
     page = card_page
-    page.evaluate("""dashboard => {
-      card.setDashboardMode(dashboard);
-      window.sent = [];
-      card._hass.services = {voip_stack:{set_phone_settings:{}}};
-      card._hass.callService = async (domain, name, data) => sent.push(data);
-      card._accountSnapshot.voicemail = {available:true,enabled:true};
-      window.policy = {unavailable:{kind:"voicemail",target:"desk"},busy:{kind:"contact",target:"670"},
-                       no_answer:{kind:"voicemail",target:"desk"}};
-      card._rosterEntries = [
-        {id:"desk",name:"Casa",extension:"101",metadata:{device_id:"desk-device",endpoint_id:"desk",
-          endpoint_kind:"sip_account",call_policy:policy}},
-        {id:"office",name:"Ufficio",extension:"102",metadata:{endpoint_id:"office",endpoint_kind:"sip_account"}},
-        {id:"menu",name:"Benvenuto",extension:"670",metadata:{virtual_endpoint:"automation"}},
-      ];
-      card._settingsOpen = true;
+    page.evaluate(ROUTES.replace("panel.open = true;", ""))
+    assert page.evaluate("asked") == []
+    page.evaluate("async () => {panel.open = true; await settled(); card._render(); await settled()}")
+    assert page.evaluate("asked") == [{"type": "voip_stack/phonebook/route_choices", "device_id": "desk-device"}]
+    assert page.evaluate("Object.keys(rules).map(shown)") == [[], [], [], ["mdi:cellphone", "Cellulare", "··· 101"]]
+    assert page.evaluate("[rules.busy.placeholder, rules.busy.disabled]") == ["Nessuna regola", False]
+    assert page.evaluate("rules.busy.sections.map(item => item.label)") == [
+        "Account SIP", "I miei numeri", "Rubrica", "Segreteria"]
+    # Another editor changes the account while the panel stays open.
+    page.evaluate("""async () => {
+      answer.rules.busy = answer.choices[0];
+      card._rosterEntries[0].metadata.call_policy = {busy:{kind:'contact', target:'office'}};
       card._render();
-      card._els.routingPanel.open = true;
-      window.routes = card._els.routingControls;
-      window.ringing = card._els.ringingControls;
-      window.changeRoute = (key, value) => {
-        routes[key].input.value = value;
-        routes[key].input.dispatchEvent(new Event('change'));
+      await settled();
+    }""")
+    assert page.evaluate("shown('busy')") == ["mdi:phone-classic", "Ufficio", "102"]
+
+
+def test_route_list_groups_searches_and_marks_every_kind_of_destination(card_page):
+    page = card_page
+    page.evaluate(ROUTES)
+    page.evaluate("rules.busy.open()")
+    page.wait_for_function("rules.busy.rows.some(item => item.primary === 'Studio Verdi')")
+    assert page.evaluate("rows(rules.busy)") == [
+        "voicemail | Segreteria", "phone-hangup | Termina la chiamata",
+        "Account SIP", "phone-classic | Ufficio | 102", "robot | Benvenuto | 670 · Automazione",
+        "I miei numeri", "cellphone | Cellulare | ··· 101", "home | Casa | +39 055 555 0102",
+        "Segreteria", "voicemail | Segreteria di Ufficio | 102",
+        "Rubrica", "office-building | Studio Verdi | +390555550114 · Lavoro",
+        "cellphone | Studio Verdi | +393335550115 · Cellulare", "at | Studio Verdi | sip:verdi@example.org",
+        "magnify | Scrivi per cercare altri contatti"]
+    # The phone's own mailbox comes first and a line separates it from the others.
+    page.evaluate("rules.busy.search('', 'voicemail')")
+    assert page.evaluate("rules.busy.rows.map(item => [item.primary, !!item.divider])") == [
+        ["Segreteria", True], ["Segreteria di Ufficio", False]]
+    assert page.evaluate("rules.busy.rowRenderer(rules.busy.rows[0]).children.length") == 2
+    # Spaces in a saved number do not matter, and a name reaches the whole phonebook.
+    page.evaluate("rules.busy.search('0555550102', 'numbers')")
+    assert page.evaluate("rows(rules.busy)") == ["home | Casa | +39 055 555 0102"]
+    page.evaluate("rules.busy.search('verdi', 'phonebook')")
+    assert page.evaluate("rows(rules.busy)") == ["magnify | Caricamento..."]
+    page.wait_for_function("rules.busy.rows.length === 3")
+    assert page.evaluate("asked.at(-1)") == {"type": "voip_stack/phonebook/search", "query": "verdi",
+                                             "offset": 0, "limit": 50, "endpoint_id": "desk"}
+
+
+def test_phonebook_change_during_a_search_does_not_leave_the_list_loading(card_page):
+    page = card_page
+    page.evaluate(ROUTES)
+    page.evaluate("""async () => {
+      const send = card._hass.callWS;
+      card._hass.callWS = async request => {
+        if (request.type === 'voip_stack/phonebook/search' && !window.release) {
+          await new Promise(done => { window.release = done; });
+        }
+        return send(request);
       };
-    }""", dashboard)
-    assert page.evaluate("routes.unavailable_to.input.value") == "Segreteria di Casa (101)"
-    assert page.evaluate("routes.busy_to.input.value") == "Benvenuto (670)"
-    assert page.evaluate("ringing.destination.value") == "Segreteria di Casa (101)"
-    assert page.evaluate("Array.from(routes.forward_to.options.options, item=>item.value)") == [
-        "Segreteria di Casa (101)", "Ufficio (102)", "Benvenuto (670)"]
-    page.evaluate("changeRoute('unavailable_to', 'Segreteria di Casa (101)')")
-    page.evaluate("changeRoute('busy_to', 'Benvenuto (670)')")
-    page.evaluate("changeRoute('forward_to', 'Ufficio (102)')")
-    assert page.evaluate("sent") == [
-        {"device_id": "desk-device", "unavailable_mailbox": "desk"},
-        {"device_id": "desk-device", "busy_to": "670"},
-        {"device_id": "desk-device", "forward_to": "office"}]
-    page.evaluate("""() => {
-      ringing.action.value = 'forward';
-      ringing.action.dispatchEvent(new Event('input'));
-      ringing.destination.value = 'Casa';
-      ringing.destination.dispatchEvent(new Event('input'));
-      ringing.save.click();
-    }""")
-    assert page.evaluate("sent.length") == 3
-    assert "sé stesso" in page.evaluate("card._els.err.textContent")
-    page.evaluate("""() => {
-      ringing.destination.value = 'Segreteria di Casa (101)';
-      ringing.destination.dispatchEvent(new Event('input'));
-      ringing.save.click();
-    }""")
-    assert page.evaluate("sent.at(-1)") == {"device_id": "desk-device", "ringing_timeout": None,
-        "no_answer_action": "voicemail", "no_answer_to": "desk"}
-    page.evaluate("""() => {
-      ringing.enabled.checked = true;
-      ringing.enabled.dispatchEvent(new Event('input'));
-      ringing.seconds.value = '15';
-      ringing.seconds.dispatchEvent(new Event('input'));
-      ringing.save.click();
-    }""")
-    assert page.evaluate("sent.at(-1)") == {"device_id": "desk-device", "ringing_timeout": 15}
-    page.evaluate("""() => {
-      ringing.action.value = 'forward';
-      ringing.action.dispatchEvent(new Event('input'));
-      ringing.destination.value = 'Benvenuto (670)';
-      ringing.destination.dispatchEvent(new Event('input'));
-      card._rosterEntries.pop();
+      rules.forward.open('phonebook');
+      while (!window.release) await settled();
+      card._rosterEntries[0].metadata.call_policy = {changed:true};
       card._render();
-      ringing.save.click();
+      await settled();
+      release();
     }""")
-    assert page.evaluate("sent.length") == 5
-    assert "elenco aggiornato" in page.evaluate("card._els.err.textContent")
+    page.wait_for_function("rules.forward.rows.length === 4", timeout=3000)
+
+
+@pytest.mark.parametrize("dashboard", [False, True])
+def test_every_rule_saves_the_chosen_destination_at_once(card_page, dashboard):
+    page = card_page
+    page.evaluate(ROUTES)
+    page.evaluate("dashboard => card.setDashboardMode(dashboard)", dashboard)
+    for field, value, saved, shown in (
+        ("forward", "answer.choices[0].id", {"action": "forward", "to": "office"}, ["mdi:phone-classic", "Ufficio", "102"]),
+        ("busy", "answer.choices[3].id", {"action": "number", "to": "n2"}, ["mdi:home", "Casa", "+39 055 555 0102"]),
+        ("unavailable", "answer.choices[4].id", {"action": "voicemail"}, ["mdi:voicemail", "Segreteria"]),
+        ("no_answer", "answer.choices[5].id", {"action": "voicemail", "to": "office"},
+         ["mdi:voicemail", "Segreteria di Ufficio", "102"]),
+        ("forward", "'voip_stack:route:hangup'", {"action": "hangup"}, ["mdi:phone-hangup", "Termina la chiamata"]),
+        ("busy", "' +39 055 555 0199 '", {"action": "forward", "to": "+39 055 555 0199"},
+         ["mdi:dialpad", "+39 055 555 0199"]),
+        ("no_answer", "undefined", {"action": "none"}, []),
+    ):
+        page.evaluate(f"async () => {{rules.{field}.open(); rules.{field}.pick({value}); await settled()}}")
+        assert page.evaluate("sent.at(-1)") == {
+            "device_id": "desk-device", **{f"{field}_{key}": item for key, item in saved.items()}}
+        assert page.evaluate(f"shown('{field}')") == shown
+    count = page.evaluate("sent.length")
+    page.evaluate("async () => {rules.no_answer.pick(''); await settled()}")
+    assert page.evaluate("sent.length") == count
+
+
+def test_a_refused_rule_shows_the_translated_reason_and_the_saved_value(card_page):
+    page = card_page
+    page.evaluate(ROUTES)
+    page.evaluate("""async () => {
+      card._hass.localize = (key, values) => key + ' ' + values.name;
+      card._hass.callService = async () => { throw {message:'English', translation_domain:'voip_stack',
+        translation_key:'phone_forward_loop', translation_placeholders:{name:'Casa'}}; };
+      rules.no_answer.pick(answer.choices[0].id);
+      await settled();
+    }""")
+    assert page.evaluate("card._els.err.textContent") == "component.voip_stack.exceptions.phone_forward_loop.message Casa"
+    assert page.evaluate("shown('no_answer')") == ["mdi:cellphone", "Cellulare", "··· 101"]
+    assert page.evaluate("rules.no_answer.disabled") is False
+
+
+def test_a_failed_list_offers_retry_without_hiding_the_panel(card_page):
+    page = card_page
+    page.evaluate(ROUTES.replace("asked.push(request);", "asked.push(request); if (window.down) throw {message:'offline'};")
+                  .replace("panel.open = true;", "window.down = true; panel.open = true;"))
+    assert page.evaluate("Object.values(rules).map(item => [item.loadError, item.disabled])") == [
+        ["offline", True], [None, True], [None, True], [None, True]]
+    page.evaluate("async () => {window.down = false; rules.forward.dispatchEvent(new CustomEvent('picker-retry')); await settled()}")
+    assert page.evaluate("[rules.forward.loadError, rules.forward.disabled]") == [None, False]
+
+
+def test_ringing_limit_saves_alone_and_never_rewrites_the_destination(card_page):
+    page = card_page
+    page.evaluate(ROUTES)
+    page.evaluate("""() => {
+      window.edit = (key, value) => {
+        ringing[key][key === 'enabled' ? 'checked' : 'value'] = value;
+        ringing[key].dispatchEvent(new Event('input', {bubbles:true}));
+      };
+    }""")
+    assert page.evaluate("[ringing.enabled.checked, ringing.seconds.value, ringing.save.disabled]") == [True, "17", True]
+    page.evaluate("() => edit('seconds', '42')")
+    # Another editor changes the destination before this timer is saved.
+    page.evaluate("""async () => {
+      answer.rules.no_answer = answer.choices[0];
+      card._rosterEntries[0].metadata.call_policy = {no_answer:{kind:'contact', target:'office'}};
+      card._render();
+      await settled();
+    }""")
+    assert page.evaluate("[ringing.seconds.value, ...shown('no_answer')]") == ["42", "mdi:phone-classic", "Ufficio", "102"]
+    page.evaluate("async () => {ringing.save.click(); await settled()}")
+    assert page.evaluate("sent") == [{"device_id": "desk-device", "ringing_timeout": 42}]
+    assert page.evaluate("[card._ringingDraft, ringing.seconds.value, ringing.save.disabled]") == [None, "42", True]
+    # Zero is unlimited. An empty field is an error, not zero.
+    page.evaluate("async () => {edit('seconds', ''); ringing.save.click(); await settled()}")
+    assert page.evaluate("sent.length") == 1 and page.evaluate("!!card._els.err.textContent")
+    page.evaluate("async () => {edit('seconds', '0'); ringing.save.click(); await settled()}")
+    assert page.evaluate("sent.at(-1)") == {"device_id": "desk-device", "ringing_timeout": 0}
+    page.evaluate("async () => {edit('enabled', false); ringing.save.click(); await settled()}")
+    assert page.evaluate("sent.at(-1)") == {"device_id": "desk-device", "ringing_timeout": None}
 
 
 def test_transfer_requires_fresh_selection_and_excludes_both_participants(card_page):
@@ -1616,3 +1735,71 @@ def test_call_status_follows_the_answering_mailbox_and_respects_card_diagnostics
     }""")
     assert status.inner_text().strip() == "Segreteria di Studio $&"
     assert stats.text_content() == "Sent 123"
+
+
+def test_a_page_opened_before_an_update_asks_to_be_refreshed_only_while_idle(card_page):
+    page = card_page
+    page.goto("http://cold.test/")
+    page.evaluate("""async () => {
+      await import('/voip-stack-card.js?v=2027.1.0-1700000000');
+      const ready=[]; window.build='2027.1.0-1700000000';
+      window.reconnect=build=>{window.build=build;ready.forEach(done=>done());card.hass={...card._hass};};
+      const card=window.card=document.createElement('voip-stack-card');
+      card.style.cssText='display:block;width:340px;height:420px';
+      card.config={mode:'sip_account',device_id:'desk-device',name:'Ingresso'};
+      card._activeDeviceInfo={device_id:'desk-device',endpoint_id:'desk',name:'Ingresso'};
+      window.show=state=>{card._accountSnapshot={state,enabled:true,call_id:state==='idle'?'':'one',
+        device_id:'desk-device',endpoint_id:'desk',can_control:true};card._accountStateLoaded=true;card._render();};
+      const connection={addEventListener:(name,done)=>{if(name==='ready')ready.push(done)},
+        removeEventListener(){},subscribeMessage:async()=>()=>{},subscribeEvents:async()=>()=>{},
+        sendMessagePromise:async request=>request.type==='voip_stack/list_devices'
+          ? {devices:[],entity_ids:{phonebook:null},frontend_build:window.build} : {}};
+      document.body.append(card);
+      card.hass={language:'it',user:{is_admin:true},config:{},states:{},entities:{},connection,
+        callWS:async()=>({}),callService:async()=>{}};
+      await card._sharedEntityIds._pending; show('idle');
+    }""")
+    notice = page.locator(".outdated")
+    assert notice.is_hidden()
+    page.evaluate("reconnect('2027.1.0-1800000000')")
+    page.wait_for_function("card._sharedEntityIds.build.endsWith('1800000000')")
+    page.evaluate("show('idle')")
+    assert notice.inner_text() == "Stai usando una versione precedente della card. Aggiorna la pagina o svuota la cache."
+    box, outer = notice.bounding_box(), page.locator("ha-card").bounding_box()
+    assert box["y"] + box["height"] <= outer["y"] + outer["height"]
+    for state in ("calling", "ringing", "in_call", "held"):
+        page.evaluate(f"show('{state}')")
+        assert notice.is_hidden(), state
+    page.evaluate("show('idle')")
+    assert notice.is_visible()
+    # A hand-written resource address carries no build, so it never asks for a refresh.
+    assert page.evaluate("['dev','1','2027.1.0'].every(build=>!card._sharedEntityIds.outdated(build))")
+
+
+def test_a_phonebook_that_changes_during_a_search_is_read_again_and_a_failure_is_named(card_page):
+    page = card_page
+    page.evaluate(ROUTES)
+    page.evaluate("""() => {
+      const ask = card._hass.callWS; window.errors = [];
+      card._hass.callWS = async request => {
+        if (request.type === 'voip_stack/phonebook/search' && errors.length) {
+          asked.push(request); throw {code: errors.shift()};
+        }
+        return ask(request);
+      };
+      window.look = async query => { rules.busy.search(query, 'phonebook'); await new Promise(done => setTimeout(done, 300)); await settled(); return rows(rules.busy); };
+      rules.busy.open('phonebook');
+    }""")
+    page.evaluate("settled()")
+    page.evaluate("errors.push('phonebook_changed')")
+    assert page.evaluate("look('verdi')")[0].startswith("office-building | Studio Verdi")
+    assert page.evaluate("asked.filter(request => request.query === 'verdi').length") == 2
+    page.evaluate("errors.push('phonebook_changed', 'phonebook_changed')")
+    assert page.evaluate("look('studio')") == ["alert-circle-outline | Impossibile caricare i contatti."]
+    page.evaluate("errors.push('unknown_error')")
+    assert page.evaluate("look('stud')") == ["alert-circle-outline | Impossibile caricare i contatti."]
+    # Opening the list again starts from a clean answer.
+    page.evaluate("rules.busy.close()")
+    page.evaluate("rules.busy.open('phonebook')")
+    page.evaluate("settled()")
+    assert page.evaluate("look('studio')")[0].startswith("office-building | Studio Verdi")

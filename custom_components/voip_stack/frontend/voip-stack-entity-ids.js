@@ -31,6 +31,7 @@ export class VoipEntityIds {
   constructor() {
     this.phonebook = null;
     this.devices = [];
+    this.build = "";
     this.loaded = false;
     this.error = "";
     this._connection = null;
@@ -39,6 +40,12 @@ export class VoipEntityIds {
     this._request = null;
     this._catalog = null;
     this._wasPresent = false;
+  }
+
+  /** A page left open or cached across an update still runs its older modules. */
+  outdated(build) {
+    // Only an automatic resource carries the build. A manual address proves nothing.
+    return /-\d{9,}$/.test(build) && !!this.build && this.build !== build;
   }
 
   refresh(hass = this._latestHass, changed = this._changed) {
@@ -79,6 +86,7 @@ export class VoipEntityIds {
         this.phonebook = result?.entity_ids
           ? result.entity_ids.phonebook || null : "sensor.voip_phonebook";
         this.devices = result?.devices || [];
+        this.build = result?.frontend_build || "";
         this.loaded = true;
         this.error = "";
         this._changed?.();

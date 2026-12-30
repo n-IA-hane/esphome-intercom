@@ -982,11 +982,14 @@ In Kitchen's **Options > Call routing**, choose the reason for forwarding.
 | A phone rings and nobody picks up | If unanswered |
 
 For example, enable the ringing timeout, set **20 seconds** and choose
-voicemail for unanswered calls. Leave the mailbox destination empty for
-Kitchen's own mailbox, or select another enabled mailbox. Also configure
+**Voicemail** for unanswered calls. The first entry is Kitchen's own mailbox;
+the **Voicemail** category lists the others. Also configure
 **If unavailable** if callers should leave a message when the tablet is off.
 
-<img src="images/phone-cards/softphone-routing.png" width="360" alt="Ringing time and forwarding destinations">
+<img src="images/phone-cards/softphone-routing.png" width="360" alt="Four forwarding rules, each with its destination, and the ringing time">
+
+Tap a rule to open the list. Search for a phone or a contact, choose one of
+your own numbers, or type a number or SIP address.
 
 An unset timeout inherits the PBX limit, initially 120 seconds. Zero lets
 the phone ring indefinitely, so a timeout rule will never run. Check

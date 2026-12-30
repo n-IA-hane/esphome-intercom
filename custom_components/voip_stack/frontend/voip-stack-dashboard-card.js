@@ -10,7 +10,7 @@ const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURI
 const { openPhonebook, stillListed, favoriteOptions } = await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(VERSION)}`);
 const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIComponent(VERSION)}`);
 const { formatCallError, phoneCallPresentation, hasIncomingVideoOffer, publicDialTarget, parkedCalls, stillParked } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
-const { renderMailboxIndicator } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(VERSION)}`);
+const { OUTDATED_CARD, renderMailboxIndicator } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(VERSION)}`);
 const {
   normaliseDashboardConfig, dashboardRoster, ownerDeviceInfo, AccountDirectory,
   dashboardSections, phonePresentation, dashboardCanCall, dashboardPeerName, dashboardPeerDevice,
@@ -454,9 +454,13 @@ class VoipStackDashboardCard extends HTMLElement {
     if (!this._els) return;
     const {video,settings,keypad,transfer,controls,mailbox,reading,mailboxAvailable,mailboxUnread,keypadAvailable,optionsAvailable} = this._owner() ? this._phonePresentation : {};
     if (this._store.ready && !this._error && !this._store.error) {
-      const notice = this._owner() && this._phonePresentation.callNotice || "";
-      this._els.notice.textContent = notice;
-      this._els.notice.hidden = !notice;
+      const owner = this._owner();
+      const callNotice = owner && this._phonePresentation.callNotice || "";
+      // Reloading the page would end a call, so ask only while the phone is idle.
+      const outdated = !callNotice && !(owner && phonePresentation(owner).primary) && this._entityIds.outdated(VERSION);
+      this._els.notice.textContent = outdated ? this._t(OUTDATED_CARD) : callNotice;
+      this._els.notice.hidden = !callNotice && !outdated;
+      this._els.notice.classList.toggle("error", outdated);
     }
     const missed = this._store.ready && !this._error && !this._store.error && this._owner() &&
       this._phonePresentation.missed;

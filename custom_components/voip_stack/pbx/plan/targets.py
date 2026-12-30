@@ -113,7 +113,7 @@ def resolve_phone_target(
     endpoint_registry: EndpointRegistry | None,
     roster_entries: list[RosterEntry],
     route_resolver: Callable[[str, list[RosterEntry]], RouteDecision],
-    mobile_resolver: Callable[[PhoneEndpoint, str], RouteDecision] | None = None,
+    linked_number_resolver: Callable[[PhoneEndpoint, str], RouteDecision] | None = None,
     call_id: str = "",
     apply_policy: bool = True,
 ) -> TargetResolution:
@@ -148,10 +148,10 @@ def resolve_phone_target(
                 return TargetResolution(decision, candidate, TargetRefusal(TerminalReason.BUSY, "phone_policy"))
             if fallback.kind is DestinationKind.MOBILE:
                 visited_endpoint_ids.add(candidate.endpoint_id)
-                selected = mobile_resolver(candidate, fallback.target) if mobile_resolver else None
+                selected = linked_number_resolver(candidate, fallback.target) if linked_number_resolver else None
                 if selected is None or selected.action is not RouteAction.TRUNK:
                     cause = route_rejection_cause(selected) if selected else TerminalReason.UNAVAILABLE
-                    return TargetResolution(decision, None, TargetRefusal(cause, "mobile_unavailable"))
+                    return TargetResolution(decision, None, TargetRefusal(cause, "linked_number_unavailable"))
                 return TargetResolution(selected, None, forwarded_endpoint_ids=tuple(sorted(visited_endpoint_ids)))
             forward_target = (f"voicemail.{fallback.target}"
                               if fallback.kind is DestinationKind.VOICEMAIL else fallback.target)

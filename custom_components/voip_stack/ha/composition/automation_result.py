@@ -54,7 +54,7 @@ def answered_result(call, session, runtime, participant):
     if session.route_kind == "voicemail":
         kind, party = "voicemail", session.callee
     elif participant.trunk_id:
-        kind = "mobile" if participant.selection and participant.selection.configured_mobile else "trunk"
+        kind = (participant.selection.number_kind if participant.selection else "") or "trunk"
     else:
         kind = "extension"
         endpoint = runtime.endpoints.get(participant.endpoint_id)

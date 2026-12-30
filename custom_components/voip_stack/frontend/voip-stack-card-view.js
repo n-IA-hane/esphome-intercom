@@ -10,6 +10,8 @@
  * The style blocks contain no user-controlled data.
  */
 
+export const OUTDATED_CARD = "An older version of this card is open. Refresh the page or clear the frontend cache.";
+
 export function installWheelScrollHandoff(scroller) {
   scroller.addEventListener("wheel", (event) => {
     if (event.ctrlKey || !event.deltaY) return;
@@ -665,6 +667,8 @@ export function buildMainCardSkeleton(cardVersion) {
 
       .stats { font-size: 0.75em; color: #666; margin-top: 8px; text-align: center; }
       .video-active .stats { display: none; }
+      .outdated { color: var(--error-color, #db4437); font-size: 0.75em; text-align: center; margin-top: 8px; }
+      .outdated[hidden] { display: none; }
       .error { color: #f44336; font-size: 0.85em; text-align: center; margin-top: 8px; }
       .settings-btn {
         display: inline-flex;
@@ -1064,6 +1068,7 @@ export function buildMainCardSkeleton(cardVersion) {
         font-size: 0.85em;
         color: var(--secondary-text-color);
       }
+      .routing-rule { display: block; margin-top: 12px; text-align: start; }
       .account-group-row label { min-width: 0; text-align: left; }
       .account-group-row[hidden], .membership-choice[hidden], .queue-states[hidden], .auto-answer-row[hidden], .group-setup[hidden] { display:none; }
       .queue-states, .group-setup { margin-top: 10px; padding: 10px; border-radius: 8px; background: var(--secondary-background-color); text-align: start; }
@@ -1080,6 +1085,7 @@ export function buildMainCardSkeleton(cardVersion) {
       .account-group-row .membership-options input { width: auto; flex: 0 0 auto; margin: 0; }
       .account-group-row input,
       .account-group-row select {
+        box-sizing: border-box;
         width: 100%;
         min-width: 0;
         font-size: 0.95em;
@@ -1646,67 +1652,28 @@ export function buildMainCardSkeleton(cardVersion) {
     routingPanel.appendChild(routingSummary);
     const routingControls = {};
     for (const [field, label] of [
-      ["forward_to", "Always forward to"],
-      ["busy_to", "When busy or Do not disturb"],
-      ["unavailable_to", "When unavailable"],
+      ["forward", "Always forward to"], ["busy", "When busy or Do not disturb"],
+      ["unavailable", "When unavailable"], ["no_answer", "When nobody answers"],
     ]) {
-      const row = document.createElement("label");
-      row.className = "account-group-row";
-      const title = document.createElement("span");
-      title.textContent = translate(label);
-      const input = document.createElement("input");
-      input.type = "text";
-      input.autocomplete = "off";
-      input.placeholder = translate("Disabled");
-      const options = document.createElement("datalist");
-      options.id = `phone-routing-${field}-options`;
-      input.setAttribute("list", options.id);
-      row.appendChild(title);
-      row.appendChild(input);
-      row.appendChild(options);
-      routingPanel.appendChild(row);
-      routingControls[field] = { input, options };
+      const picker = document.createElement("ha-generic-picker");
+      picker.className = "routing-rule";
+      picker.label = translate(label);
+      routingPanel.appendChild(picker);
+      routingControls[field] = picker;
     }
-    const trunkRow = document.createElement("label");
-    trunkRow.className = "account-group-row";
-    const trunkLabel = document.createElement("span");
-    trunkLabel.textContent = translate("Outgoing SIP trunk");
-    const trunkSelect = document.createElement("select");
-    trunkRow.appendChild(trunkLabel);
-    trunkRow.appendChild(trunkSelect);
-    routingPanel.appendChild(trunkRow);
     const ringingControls = {};
     for (const [field, label, type] of [
       ["enabled", "Override PBX ringing limit", "checkbox"],
       ["seconds", "Ringing seconds (0 = unlimited)", "number"],
-      ["action", "When nobody answers", "select"],
-      ["destination", "No-answer destination", "text"],
     ]) {
       const row = document.createElement("label");
       row.className = type === "checkbox" ? "auto-answer-row" : "account-group-row";
       const title = document.createElement("span");
       title.textContent = translate(label);
-      const input = document.createElement(type === "select" ? "select" : "input");
-      if (type === "select") {
-        for (const [value, text] of [["none", "Use default no-answer action"], ["hangup", "Hang up"], ["forward", "Forward"], ["voicemail", "Voicemail"]]) {
-          const option = document.createElement("option");
-          option.value = value;
-          option.textContent = translate(text);
-          input.appendChild(option);
-        }
-      } else {
-        input.type = type;
-      }
+      const input = document.createElement("input");
+      input.type = type;
       if (type === "number") { input.min = "0"; input.max = "3600"; }
-      row.appendChild(title);
-      row.appendChild(input);
-      if (field === "destination") {
-        const options = document.createElement("datalist");
-        options.id = "phone-routing-no-answer-options";
-        input.setAttribute("list", options.id);
-        row.appendChild(options);
-        ringingControls.options = options;
-      }
+      row.append(title, input);
       routingPanel.appendChild(row);
       ringingControls[field] = input;
       ringingControls[`${field}Row`] = row;
@@ -1715,6 +1682,14 @@ export function buildMainCardSkeleton(cardVersion) {
     ringingControls.save.type = "button";
     ringingControls.save.textContent = translate("Save ringing timeout");
     routingPanel.appendChild(ringingControls.save);
+    const trunkRow = document.createElement("label");
+    trunkRow.className = "account-group-row";
+    const trunkLabel = document.createElement("span");
+    trunkLabel.textContent = translate("Outgoing SIP trunk");
+    const trunkSelect = document.createElement("select");
+    trunkRow.appendChild(trunkLabel);
+    trunkRow.appendChild(trunkSelect);
+    routingPanel.appendChild(trunkRow);
     settingsPanel.appendChild(routingPanel);
     card.appendChild(settingsPanel);
 
@@ -1726,6 +1701,13 @@ export function buildMainCardSkeleton(cardVersion) {
     err.className = "error";
     err.setAttribute("role", "alert");
     card.appendChild(err);
+
+    const outdated = document.createElement("div");
+    outdated.className = "outdated";
+    outdated.setAttribute("role", "status");
+    outdated.textContent = translate(OUTDATED_CARD);
+    outdated.hidden = true;
+    card.appendChild(outdated);
 
     const version = document.createElement("div");
     version.className = "version";
@@ -1752,7 +1734,7 @@ export function buildMainCardSkeleton(cardVersion) {
       mediaDeviceViews: [idleMediaDevices],
       accountGroupsPanel, groupSetup, pagingGroupHint, extensionRow, extensionInput, membershipControls, queueStates, quickContacts,
       conferenceRingRow, conferenceRingCheckbox,
-      stats, err,
+      stats, err, outdated,
     };
 
     this._attachEventHandlers();

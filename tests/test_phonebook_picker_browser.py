@@ -159,7 +159,7 @@ def sip_directory(page):
       const {voipStackEngine: engine}=await import('/voip-stack-engine.js?v=dev');
       const {publicDialTarget}=await import('/voip-stack-card-model.js?v=dev');
       card._hass.language='en';
-      card._sharedEntityIds={phonebook:'sensor.contacts'};
+      card._sharedEntityIds.phonebook='sensor.contacts';
       window.publish = rows=>{
         card._hass.states['sensor.contacts']={attributes:{roster_json:JSON.stringify({contacts:rows})}};
         card._loadSharedRoster();
