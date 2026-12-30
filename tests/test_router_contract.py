@@ -12,6 +12,24 @@ from .voip_phase1_support import (
 
 
 class RouterContractTest(unittest.TestCase):
+    def test_a_trunk_receives_only_the_digits_of_a_typed_or_pasted_number(self) -> None:
+        contact = roster.RosterEntry("office", name="Office", number="+39 055 555-0142")
+        for target, dialed in (
+            ("055 555 0142", "0555550142"), ("+39 055 555-0142", "+390555550142"),
+            ("(055) 555.0142", "0555550142"), ("055/5550142", "0555550142"),
+            ("0555550142", "0555550142"), ("*31#0555550142", "*31#0555550142"), ("*42", "*42"),
+        ):
+            with self.subTest(target=target):
+                decision = router.resolve_ha_router(target, [contact], trunk_ready=True)
+                self.assertEqual((decision.action, decision.target), (router.RouteAction.TRUNK, dialed))
+                explicit = router.explicit_trunk_route(target, [contact], "line", trunk_ready=True)
+                self.assertEqual((explicit.action, explicit.target), (router.RouteAction.TRUNK, dialed))
+        named = router.resolve_ha_router("Office", [contact], trunk_ready=True)
+        self.assertEqual(named.target, "+390555550142")
+        # A local name or extension is still matched exactly as it was typed.
+        local = roster.RosterEntry("room", name="101 - 2", extension="1012", sip_uri="sip:room@192.0.2.9")
+        self.assertIs(router.resolve_ha_router("101 - 2", [local], trunk_ready=True).entry, local)
+
     def test_selected_phone_and_literal_names_take_precedence_over_dial_syntax(self) -> None:
         ha = "sip:pbx@192.0.2.12"
         for name, user in (

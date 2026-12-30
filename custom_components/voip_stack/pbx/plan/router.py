@@ -17,7 +17,7 @@ from ...core.sip_contacts import explicit_sip_target as to_sip_uri, local_direct
 from .roster import RosterEntry, RosterError, duplicate_numeric_extensions, entry_matches_extension, find_entry
 
 
-_PUBLIC_NUMBER_RE = re.compile(r"^\+?[0-9][0-9 .()/-]{2,}$")
+_PUBLIC_NUMBER_RE = re.compile(r"^\+?\(?[0-9][0-9 .()/-]{2,}$")
 _NUMERIC_RE = re.compile(r"^[0-9][0-9 .()/-]*$")
 _TRUNK_SERVICE_CODE_RE = re.compile(r"^[*#][0-9*#]+$")
 
@@ -38,6 +38,11 @@ def classify_target(target: str) -> TargetClass:
 
 def looks_public_number(target: str) -> bool:
     return bool(_PUBLIC_NUMBER_RE.match((target or "").strip()))
+
+
+def trunk_number(target: str) -> str:
+    """Drop the spacing people type or paste. A provider expects only the dialed digits."""
+    return re.sub(r"[ .()/-]", "", target) if looks_public_number(target) else target
 
 
 def ha_uri_for(target: str, entries: list[RosterEntry], ha_uri: str = "") -> str:
@@ -135,7 +140,7 @@ def resolve_ha_router(target: str, entries: list[RosterEntry], *, trunk_ready: b
         return RouteDecision(RouteAction.MEDIA, target=media, entry=entry, reason=RouteReason.EXPLICIT_ROUTE)
     if looks_public_number(target):
         if trunk_ready:
-            return RouteDecision(RouteAction.TRUNK, target=target, source="trunk")
+            return RouteDecision(RouteAction.TRUNK, target=trunk_number(target), source="trunk")
         return RouteDecision(RouteAction.REJECT, target=target, reason=RouteReason.TRUNK_UNAVAILABLE)
     return RouteDecision(RouteAction.REJECT, target=target, reason=RouteReason.ROUTE_NOT_FOUND)
 
@@ -155,7 +160,7 @@ def explicit_trunk_route(
             target = route.target
         elif route.reason in {RouteReason.AMBIGUOUS_DESTINATION, RouteReason.TARGET_DISABLED}:
             return route
-    return RouteDecision(RouteAction.TRUNK, target=target, trunk_id=trunk_id,
+    return RouteDecision(RouteAction.TRUNK, target=trunk_number(target), trunk_id=trunk_id,
                          source="trunk", reason=RouteReason.EXPLICIT_ROUTE)
 
 
@@ -183,7 +188,7 @@ def _route_ha_entry(entry: RosterEntry, target: str, *, trunk_ready: bool) -> Ro
     sip_uri = entry.sip_address.request_uri()
     if entry.number and not sip_uri and not matched_extension:
         if trunk_ready:
-            return RouteDecision(RouteAction.TRUNK, target=entry.number, source="trunk", entry=entry)
+            return RouteDecision(RouteAction.TRUNK, target=trunk_number(entry.number), source="trunk", entry=entry)
         return RouteDecision(RouteAction.REJECT, target=entry.number, reason=RouteReason.TRUNK_UNAVAILABLE, entry=entry)
     if not sip_uri and not entry.number:
         return RouteDecision(RouteAction.ANSWER_HA, target=entry.id, reason=RouteReason.NAME_VIA_HA, source="phonebook", entry=entry)
