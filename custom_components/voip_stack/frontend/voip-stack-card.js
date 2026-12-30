@@ -271,6 +271,7 @@ class VoipStackCard extends HTMLElement {
   }
 
   _forgetMailboxContent() {
+    this._mailboxConfirmation?.close();
     this._mailboxRequest++;
     this._mailboxOperation = null;
     this._mailboxBusy = false;
@@ -904,6 +905,8 @@ class VoipStackCard extends HTMLElement {
     const languageChanged = String(oldHass?.language || "") !== String(hass?.language || "");
     if (oldHass?.connection !== hass?.connection) this._closePhonebook();
     if (languageChanged) this._picker?.close();
+    if (languageChanged || oldHass?.connection !== hass?.connection || oldHass?.user?.id !== hass?.user?.id)
+      this._mailboxConfirmation?.close();
     const keypad = languageChanged && this._els?.keypadInput;
     const editing = keypad && this.shadowRoot.activeElement === keypad ? {
       generation: this._lifecycleGeneration, endpoint: this._getAccountEndpointId(),
@@ -3952,10 +3955,52 @@ class VoipStackCard extends HTMLElement {
     return this._availableDevices.find((device) => this._deviceMatchesConfig(device))?.voicemail || {};
   }
 
+  _confirmMailboxDisable() {
+    const dialog = document.createElement("dialog");
+    dialog.setAttribute("aria-label", this._t("Please confirm"));
+    dialog.setAttribute("aria-describedby", "mailbox-warning");
+    dialog.style.cssText = "max-width:min(26rem, 80vw);border:0;border-radius:var(--ha-card-border-radius, 12px);" +
+      "background:var(--card-background-color, Canvas);color:var(--primary-text-color, CanvasText);overflow-wrap:anywhere";
+    const warning = document.createElement("p");
+    warning.id = "mailbox-warning";
+    warning.textContent = this._t(
+      "Disable voicemail for {accounts}? This permanently deletes all messages, settings and PINs for these mailboxes.",
+    ).replace("{accounts}", () => this._cardPeerName() || this._t("Your phone"));
+    const actions = document.createElement("form");
+    actions.method = "dialog";
+    actions.className = "mailbox-reader-tools";
+    const cancel = document.createElement("button");
+    cancel.textContent = this._t("Cancel");
+    const disable = document.createElement("button");
+    disable.className = "mailbox-delete";
+    disable.textContent = this._t("Disable voicemail");
+    disable.value = "disable";
+    actions.append(cancel, disable);
+    dialog.append(warning, actions);
+    this._mailboxConfirmation = dialog;
+    this.shadowRoot.append(dialog);
+    return new Promise(resolve => {
+      dialog.onclose = () => {
+        dialog.remove();
+        this._mailboxConfirmation = null;
+        resolve(dialog.returnValue === "disable");
+      };
+      dialog.showModal();
+    });
+  }
+
   async _setMailboxEnabled(enabled) {
-    if (this._mailboxSettingsBusy) return;
+    if (this._mailboxSettingsBusy || this._mailboxConfirmation) return;
     const deviceId = this._getConfigDeviceId() || this._accountSnapshot?.device_id;
     if (!deviceId) return;
+    if (!enabled) {
+      this._els.mailboxCheckbox.checked = true;
+      const generation = this._lifecycleGeneration;
+      const endpointId = this._getAccountEndpointId();
+      if (!await this._confirmMailboxDisable() || !this.isConnected || generation !== this._lifecycleGeneration ||
+          deviceId !== this._getConfigDeviceId() || endpointId !== this._getAccountEndpointId() ||
+          !this._phoneMailbox().enabled) return;
+    }
     this._mailboxEnabledPending = enabled;
     this._mailboxSettingsBusy = true;
     this._render();

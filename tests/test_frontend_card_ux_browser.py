@@ -261,6 +261,39 @@ def test_keypad_activation_retains_button_focus_and_tab_order(card_page, mode):
     assert page.evaluate("card._manualTarget()") == "sip:cucina@example.test"
 
 
+def test_mailbox_disable_requires_confirmation_before_deleting_messages(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async () => {
+      window.sent=[];
+      const phone={...card._accountSnapshot,name:"Ingresso",voicemail:{available:true,enabled:true,total:2}};
+      card._hass.callService=async(domain,service,data)=>{
+        sent.push([domain,service,data]);
+        phone.voicemail={...phone.voicemail,enabled:data.enabled};
+      };
+      card._loadAccountState=async()=>queryCardState(phone);
+      card._settingsOpen=true;
+      await queryCardState(phone);
+    }""")
+    box = page.get_by_role("checkbox", name="Abilita la segreteria")
+    box.click()
+    dialog = page.get_by_role("dialog", name="Conferma")
+    expect(dialog).to_contain_text(re.compile("Ingresso.*messaggi.*impostazioni.*PIN"))
+    dialog.get_by_role("button", name="Annulla").click()
+    expect(box).to_be_checked()
+    assert page.evaluate("sent") == []
+    box.click()
+    dialog.get_by_role("button", name="Disattiva la segreteria").click()
+    expect(box).not_to_be_checked()
+    box.click()
+    expect(box).to_be_checked()
+    assert page.evaluate("sent") == [
+        ["voip_stack", "set_voicemail_settings", {"device_id": "desk-device", "enabled": enabled}]
+        for enabled in (False, True)
+    ]
+
+
 def test_mailbox_actions_identify_caller_and_localized_date(card_page):
     from playwright.sync_api import expect
 
