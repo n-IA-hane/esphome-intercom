@@ -155,12 +155,26 @@ another managed line also switches the phonebook and shortcuts.
 
 `mailbox+401` plays messages for extension 401 after you enter its PIN from
 another phone. `voicemail+401` lets you leave a new message without making
-Alex's desk ring. Keep using `*97`, `*98` and `*60` or [choose your own
-keypad codes](VOICEMAIL.md#change-the-keypad-codes) under **Advanced**.
+Alex's desk ring. Keep using `*97`, `*98` and `*60` or choose your own
+keypad codes under **Reconfigure > Function codes**. The same page can add
+star codes for queue login and pause. [See every function name](FEATURE_ADDRESSES.md)
+
+<img src="images/feature-keypad-codes.png" width="400" alt="Function codes with the three voicemail codes and two optional queue prefixes">
 
 Phone keys for a queue on 1002 now use `queuelogin+1002` and
 `queuepause+1002`. Installed keys with a hyphen still work. See
 [queue buttons and indicators](GROUPS_AND_QUEUES.md#sip-keys-and-blf).
+
+## Choose where your calls go
+
+Open **Options > Call routing** on the phone card and tap a rule. One
+searchable list shows your SIP accounts, your own numbers, the phonebook and
+voicemail. You can also type a number or a SIP address.
+
+<img src="images/phone-cards/softphone-routing.png" width="340" alt="Four call rules on the phone card, each with its destination">
+
+Each choice is saved at once. The cross removes the rule.
+[Set up forwarding](PHONE_ROUTING.md)
 
 ## Send missed calls to a mobile
 
@@ -268,8 +282,8 @@ Create a SIP account called **SalesMail** on extension **3000**. Leave its
 phones unassigned and choose a greeting and PIN. The mailbox folder appears
 when the first recording starts. You can give each team its own extension.
 
-In the Sales queue, let callers join and set **Keep callers waiting** to
-**At least one online, unpaused operator**. Under **Fallback without operators**, choose
+New queues leave out operators who are signed out, paused, offline or on Do
+Not Disturb. In the Sales queue, under **Fallback without operators**, choose
 the Sales mailbox. A busy operator can finish a call while the next caller
 waits. When the last operator signs out, the caller hears your greeting
 after the configured **Wait without operators** interval.
@@ -280,7 +294,38 @@ after the configured **Wait without operators** interval.
   offer a key to leave the queue. Operators can hear a confirmation when
   they sign in, sign out, pause or resume.
 
+### Tell callers where they stand
+
+Expand **Hold audio** in the queue and add rows under **Caller messages and
+operator confirmations**. Type a sentence for your text-to-speech voice or
+choose a recording. `{position}` and `{queue}` fill in the details.
+
+<img src="images/queue-caller-messages.png" width="390" alt="A welcome, the caller's position and a sign-in confirmation spoken by the selected voice">
+
 [Configure queues](GROUPS_AND_QUEUES.md) · [Set up a department mailbox](VOICEMAIL.md)
+
+## Let a calendar choose who is on call
+
+Add one event per shift to a Home Assistant calendar and use the person's
+phonebook name as the title. When nobody is signed in to the department
+queue, an Automation contact reads the event and forwards the call to that
+person. If their softphone is off, their own rule can send it to the mobile.
+
+<img src="images/calendar-on-call.png" width="760" alt="One evening shift per day for Alex Green, Sam Rivera and Jordan Lee">
+
+[Copy the complete example](AUTOMATION_DIALPLAN.md#send-department-calls-to-the-person-on-call)
+
+## Let Home Assistant ask a question
+
+Add **VoIP Stack: Ask a question** to an automation that handles a call.
+Write the question and the possible answers. The person can speak or press
+a key, and the next step of the automation knows which answer it was.
+
+<img src="images/automation-ask-question.png" width="400" alt="Ask a question with two possible answers and a response variable">
+
+It works on calls handled by an Automation contact and needs an Assist
+pipeline with speech recognition and a voice.
+[Follow the example](AUTOMATION_DIALPLAN.md#ask-for-a-spoken-or-keypad-confirmation)
 
 ## Send the message to a team inbox
 

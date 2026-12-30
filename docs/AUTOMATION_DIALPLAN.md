@@ -1081,6 +1081,8 @@ mobile. If nobody can take it, the caller reaches a colleague or a mailbox.
 | 5. Reach the person away from their phone | Alex's SIP account > **Incoming calls** | **If unavailable**: Alex's [mobile](PHONE_ROUTING.md#forward-direct-calls-to-a-linked-mobile). Select it under **If unanswered** too if the mobile should ring after the softphone |
 | 6. Show the original caller on the mobile | Outgoing trunk > **Outgoing caller identity** | **Caller identity** |
 
+<img src="images/calendar-on-call.png" width="760" alt="One evening shift per day in a Home Assistant calendar, with the name of the person on call as the title">
+
 Then create this automation:
 
 ```yaml
@@ -2473,6 +2475,8 @@ Use the returned `confirmed` value to decide whether to notify the next
 operator. A negative answer is a recognized reply with ID `later`. Silence,
 an unknown reply, a hangup or a busy phone also leave `confirmed` false.
 Confirmation tells you what was said or pressed. It cannot prove who answered.
+
+<img src="images/automation-ask-question.png" width="400" alt="Ask a question with the text to read aloud, two possible answers and a response variable">
 
 For an incoming call to an Automation contact, start with **Ask a question**
 after **VoIP call received**. Leave **Specific call** closed. You can forward

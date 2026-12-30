@@ -90,6 +90,12 @@ slot from the same card or another phone to retrieve its caller. For example,
 after **Park** reports **701**, open the keypad, enter **701** and press **Call**.
 Do not call 700 to retrieve it: 700 is the parking access number.
 
+An idle card or Dashboard that may control its account also shows a button for
+each occupied slot, such as **Resume 701 · Kitchen**. One tap takes the call.
+The name appears when the parked caller is another account you may see.
+
+<img src="images/phone-cards/softphone-resume-parked.png" width="380" alt="An idle phone card with the button Resume 701, Kitchen">
+
 An audio-only SIP phone can retrieve a parked video call. The conversation
 continues on the same call and video stays inactive. If the call is parked
 again and retrieved on a compatible videophone, normal SIP negotiation can

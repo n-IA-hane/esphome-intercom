@@ -447,6 +447,8 @@ The panel is in the sidebar for administrators. It has three tabs.
 - Select several contacts for bulk actions. Edit synced contacts on their
   source server. Service settings open in the integration.
 
+<img src="images/contacts-bulk-edit.png" width="760" alt="Three selected contacts with buttons to change visibility and favorites">
+
 ### Export contacts
 
 Set the filters you want and choose **Export**. Pick a format and choose

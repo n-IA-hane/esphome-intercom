@@ -185,6 +185,9 @@ defaults to off and is also available as `waiting_tone` in `voip_stack.configure
 Under **Hold audio**, add a row in **Caller messages and operator confirmations**.
 Choose an audio file or enter a message and select the text-to-speech provider.
 Speech can include `{queue}` and `{position}`. The first caller is number 1.
+
+<img src="images/queue-caller-messages.png" width="400" alt="Hold audio with a voice, a welcome, the caller's position and an operator confirmation">
+
 For recordings, select **Queue position** and set **Only for position** to
 play a specific recording for that place. An empty position applies to all
 other places. Use only one row for each event or specific position.

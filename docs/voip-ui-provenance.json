@@ -1388,5 +1388,68 @@
         "sha256": "3e69893d20dae1e146976d4863d2857be1541e31dbd2852a9143a6ab284ef4cf"
       }
     ]
+  },
+  "automation_queue_and_parking_editors": {
+    "captured_on": "2026-12-30",
+    "theme": "Frosted Glass Dark",
+    "source": "Home Assistant 2026.12.3 in an isolated network, Chromium, this commit's integration and English text.",
+    "presentation": "Fictional accounts, contacts, shifts and reserved example numbers. A simulated SIP call from Kitchen is parked in slot 701.",
+    "processing": "Browser screenshots cropped to the action, calendar week, queue audio section, function codes, phone card and contact list.",
+    "files": [
+      {
+        "path": "docs/images/automation-ask-question.png",
+        "dimensions": [
+          753,
+          1362
+        ],
+        "bytes": 112073,
+        "sha256": "c4a4159760043e37390ca57be57c18929d568b83a8ee396aa24333162d81b4ff"
+      },
+      {
+        "path": "docs/images/calendar-on-call.png",
+        "dimensions": [
+          1163,
+          232
+        ],
+        "bytes": 32589,
+        "sha256": "19a431fbd778e76df59dd1b85ac24efa83029cbd2c70bc2d5eb41865554a28c5"
+      },
+      {
+        "path": "docs/images/queue-caller-messages.png",
+        "dimensions": [
+          822,
+          1511
+        ],
+        "bytes": 187150,
+        "sha256": "ec49d360102e6315ff93a60b3bd79ea8910d570b30b3e1769298783fa9300282"
+      },
+      {
+        "path": "docs/images/feature-keypad-codes.png",
+        "dimensions": [
+          870,
+          1290
+        ],
+        "bytes": 195531,
+        "sha256": "c53c48062098bfc98f47f04798c300be979aa00ace551534a5587c600f90df24"
+      },
+      {
+        "path": "docs/images/phone-cards/softphone-resume-parked.png",
+        "dimensions": [
+          792,
+          396
+        ],
+        "bytes": 77724,
+        "sha256": "5517fe442bb3bda4b1f7eccf6097236fdb55c99fb695b16d95b6b8201c23abe5"
+      },
+      {
+        "path": "docs/images/contacts-bulk-edit.png",
+        "dimensions": [
+          1389,
+          755
+        ],
+        "bytes": 100829,
+        "sha256": "df406e4e1c0bb44a23116cbad1daad40bee9e01f0f25e75c3eab408ab1f9c55f"
+      }
+    ]
   }
 }
