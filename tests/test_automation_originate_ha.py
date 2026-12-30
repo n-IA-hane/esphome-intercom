@@ -434,13 +434,15 @@ async def lab(hass, monkeypatch, socket_enabled, request):
     if runtime.phonebook is not None:
         await runtime.phonebook.async_close()
     from custom_components.voip_stack.pbx.call.termination import TerminationIntent
-    for session in list(calls.sessions.values()):
-        task = calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
-        if task is not None:
-            await task
-    if runtime.sip is calls:
+    # A listener restart replaces both the Call registry and its SIP services.
+    current = runtime.sip
+    if current is not None:
+        for session in list(current.sessions.values()):
+            task = current.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
+            if task is not None:
+                await task
         await endpoint_runtime.async_stop_sip_endpoint(hass)
-    else:
+    if current is not calls:
         await calls.shutdown()
     for transport in transports:
         transport.close()
