@@ -623,14 +623,23 @@ the provider where to send SIP messages.
 
 - **Automatic** uses the STUN servers configured in Home Assistant to check
   the public address and port of each media socket for a public IPv4 peer.
-  A private destination on your LAN or VPN needs no STUN server. If
-  discovery fails, check the log for the affected stream and verify STUN
-  connectivity or configure a reachable address.
+  A private destination on your LAN or VPN needs no STUN server.
+  If STUN times out on one port of an RTP/RTCP pair, the PBX uses the
+  address it learned on the other port. If neither query succeeds, it
+  tries the public IPv4 address from the line's active UDP registration.
+  It keeps each verified port and uses the local port for each missing
+  mapping. A warning identifies the affected sockets. Without a public
+  address for RTP, the PBX cannot set up that stream.
 - **Manual** uses **Manual audio and video address** for the public IPv4 or
   IPv6 address and keeps the local RTP and RTCP port numbers. Forward those
   ports unchanged and update the setting if your public address changes.
 - **Direct** advertises the local address. Use it when the provider can
   reach the PBX directly, for example on a routed LAN or VPN.
+
+The fallback can keep calls working during a STUN outage if your router
+preserves the media ports. If the router translates those ports or SIP and
+media use different public addresses, check audio in both directions and
+restore STUN connectivity or set a reachable manual media address.
 
 **Check a mobile diversion behind NAT**
 

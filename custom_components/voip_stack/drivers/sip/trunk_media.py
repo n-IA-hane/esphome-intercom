@@ -8,11 +8,12 @@
 from __future__ import annotations
 
 import asyncio
-from ipaddress import ip_address
+from ipaddress import IPv4Address, ip_address
 import logging
 from weakref import ref
 
 from ...core.media_address import MediaDiscoveryError, MediaEndpoint, advertise_local_sdp, apply_media_endpoints
+from .media_address import local_ipv4_mapping
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,14 +40,41 @@ def borrow_pending_media(client, reservation, video_relay=None, *, video_stream=
     client.media_socket_provider = sockets
 
 
-async def discover_pending_media(sockets, get_servers):
+def _registered_host(trunk) -> str:
+    """Only the live public UDP registration can supply a fallback IP."""
+    binding = getattr(trunk, "public_signaling_address", None)
+    if not binding:
+        return ""
+    try:
+        host = IPv4Address(binding[0])
+    except ValueError:
+        return ""
+    return str(host) if host.is_global and not host.is_multicast else ""
+
+
+async def discover_pending_media(sockets, get_servers, *, trunk=None):
+    """Prefer each socket's STUN result, then try port-preserving NAT."""
     from ...core.media_stun import discover_media_endpoints
-    mapped = await discover_media_endpoints(sockets, get_servers() if get_servers else (), timeout=3)
-    if mapped.keys() != sockets.keys():
-        _LOGGER.warning("Trunk media unavailable | STUN failed for %s | Check Home Assistant STUN servers "
-                        "or configure a reachable media address on the SIP line",
-                        ", ".join(sorted(sockets.keys() - mapped.keys())))
-        raise MediaDiscoveryError("Unable to discover public RTP/RTCP destinations for this trunk")
+
+    # Leave room to apply partial results under the 3 s INVITE preparation
+    # deadline. STUN still has time to transmit at 0, 0.5 and 1.5 seconds.
+    discovered = await discover_media_endpoints(sockets, get_servers() if get_servers else (), timeout=2)
+    mapped = {key: pair for key, pair in discovered.items() if not local_ipv4_mapping(pair[0])}
+    if missing := sockets.keys() - mapped.keys():
+        # SIP and media may leave on different public addresses. Prefer the
+        # other member of the same RTP/RTCP pair. Never borrow its port.
+        host = _registered_host(trunk)
+        names = ", ".join(sorted(missing))
+        for key in missing:
+            paired = mapped.get(key.removesuffix("_rtcp") if key.endswith("_rtcp") else key + "_rtcp")
+            address = paired[0] if paired else host
+            if not address:
+                _LOGGER.warning("Trunk media unavailable | STUN failed for %s | Check Home Assistant STUN servers "
+                                "or configure a reachable media address on the SIP line", names)
+                raise MediaDiscoveryError("Unable to discover public RTP/RTCP destinations for this trunk")
+            mapped[key] = (address, sockets[key].getsockname()[1])
+        _LOGGER.warning("STUN failed for %s | Trying local media ports on the known public address. "
+                        "A NAT that changes these ports may prevent incoming media", names)
     return {key: MediaEndpoint(sock.getsockname()[1], *mapped[key]) for key, sock in sockets.items()}
 
 
@@ -59,9 +87,10 @@ def needs_media_discovery(remote_host):
 class InboundTrunkMedia:
     """One advertised media address set for the lifetime of an incoming dialog."""
 
-    def __init__(self, address, servers):
+    def __init__(self, address, servers, *, trunk=None):
         self.address = address
         self.servers = servers
+        self.trunk = trunk
         self.endpoints = {}
         self._video = None
 
@@ -85,7 +114,7 @@ class InboundTrunkMedia:
         if mode == "manual":
             return cls(trunk.config.outbound_media_address, None)
         if mode == "auto" and needs_media_discovery(peer):
-            return cls("", getattr(trunk, "media_stun_urls", None))
+            return cls("", getattr(trunk, "media_stun_urls", None), trunk=trunk)
         return None
 
     async def prepare(self, kind, rtp, rtcp):
@@ -98,7 +127,7 @@ class InboundTrunkMedia:
         sockets = {kind: rtp}
         if rtcp is not None:
             sockets[kind + "_rtcp"] = rtcp
-        self.endpoints.update(await discover_pending_media(sockets, self.servers))
+        self.endpoints.update(await discover_pending_media(sockets, self.servers, trunk=self.trunk))
 
     def describe(self, body, local_ip):
         audio = self.endpoints.get("audio")
@@ -106,7 +135,7 @@ class InboundTrunkMedia:
         return apply_media_endpoints(advertise_local_sdp(body, local_ip, address), self.endpoints)
 
 
-async def prepare_trunk_media(client, config, remote_host: str, get_servers) -> None:
+async def prepare_trunk_media(client, config, remote_host: str, get_servers, *, trunk=None) -> None:
     client.media_endpoints = {}
     mode = media_nat_mode(config)
     if mode == "manual":
@@ -156,4 +185,4 @@ async def prepare_trunk_media(client, config, remote_host: str, get_servers) -> 
             client.video_rtp_socket, client.video_rtcp_socket = media_sockets.bind_sip_video_sockets(client.local_video_rtp_port, dual_stack=dual_stack)
         sockets["video"] = client.video_rtp_socket
         sockets["video_rtcp"] = client.video_rtcp_socket
-    client.media_endpoints = await discover_pending_media(sockets, get_servers)
+    client.media_endpoints = await discover_pending_media(sockets, get_servers, trunk=trunk)

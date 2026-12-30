@@ -39,10 +39,10 @@ def reuse_registered_trunk_flow(
             client.initial_next_hop = (trunk.config.server.strip("[]"), int(trunk.config.port))
         from .trunk_media import discover_pending_media, prepare_trunk_media
         client.prepare_media = lambda host: prepare_trunk_media(
-            client, trunk.config, host, getattr(trunk, "media_stun_urls", None)
+            client, trunk.config, host, getattr(trunk, "media_stun_urls", None), trunk=trunk
         )
         client.discover_media_sockets = lambda sockets: discover_pending_media(
-            sockets, getattr(trunk, "media_stun_urls", None)
+            sockets, getattr(trunk, "media_stun_urls", None), trunk=trunk
         )
         public_gruu = getattr(trunk, "public_gruu", "") if getattr(trunk, "registered", False) else ""
         if public_gruu and not getattr(trunk, "public_signaling_address", None):

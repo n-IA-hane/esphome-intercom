@@ -39,13 +39,35 @@ def test_sdp_mapping_retains_contract_and_rejected_sections():
 
 @pytest.mark.asyncio
 async def test_private_and_direct_routes_do_not_contact_stun():
-    for mode, remote in (("auto", "192.168.99.2"), ("direct", "1.1.1.1")):
+    for mode, remote in (("auto", "192.168.99.2"), ("auto", "10.8.0.2"), ("direct", "1.1.1.1")):
         client = SimpleNamespace(local_ip="192.168.1.2", media_ip="198.51.100.9")
         config = SimpleNamespace(media_nat_mode=mode, outbound_media_address="198.51.100.9")
         def forbidden():
             raise AssertionError("STUN consulted for direct route")
         await trunk_media.prepare_trunk_media(client, config, remote, forbidden)
         assert client.media_ip == "192.168.1.2"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("internal", ["192.168.11.20", "100.64.1.1", "127.0.0.1", "169.254.1.33"])
+async def test_public_trunk_rejects_internal_stun_and_registration_addresses(internal):
+    def reply(server, data, source):
+        server.transport.sendto(_response(data, ip=internal), source)
+
+    stun = _Server(reply)
+    transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+        lambda: stun, local_addr=("127.0.0.1", 0))
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as media:
+            media.bind(("127.0.0.1", 0))
+            media.setblocking(False)
+            trunk = SimpleNamespace(public_signaling_address=(internal, 5060))
+            with pytest.raises(addressing.MediaDiscoveryError):
+                await trunk_media.discover_pending_media({"audio": media}, lambda: (stun.uri,), trunk=trunk)
+            assert stun.requests
+    finally:
+        transport.close()
+        await stun.closed
 
 
 @pytest.mark.asyncio

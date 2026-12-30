@@ -125,6 +125,14 @@ def inbound_media_source(request, invite):
 
 
 _PRIVATE_LANS = tuple(ipaddress.IPv4Network(prefix) for prefix in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+_SHARED_IPV4 = ipaddress.IPv4Network("100.64.0.0/10")
+
+
+def local_ipv4_mapping(host: str) -> bool:
+    """A STUN server inside the LAN or carrier NAT can report an internal address."""
+    address = ipaddress.IPv4Address(host)
+    return (address.is_loopback or address.is_link_local or address in _SHARED_IPV4
+            or any(address in block for block in _PRIVATE_LANS))
 
 
 def paired_phone_rtcp(invite) -> bool:

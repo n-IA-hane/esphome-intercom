@@ -12,6 +12,7 @@ from custom_components.voip_stack.core import rtp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.drivers.sip import trunk_media
 from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_trunk import _UdpBinding
 from custom_components.voip_stack.ha.runtime.entry import sip_trunks
 from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
 
@@ -24,11 +25,12 @@ from .test_trunk_local_port_wire_ha import LOOPBACK, provider as provider
 
 pytestmark = pytest.mark.ha
 _MAPPED_HOST = "198.51.100.23"
+_REGISTERED = ("45.50.60.70", 41023)
 _DID = "00990088"
 
 
 @asynccontextmanager
-async def _incoming_call(provider, fixed_port):
+async def _incoming_call(provider, fixed_port, *, rtcp=False):
     # Both dialogs share the provider's signaling address. The inbound
     # caller and the dialed mobile have separate, independently gated RTP.
     audio, control = bind_media_pair()
@@ -36,7 +38,8 @@ async def _incoming_call(provider, fixed_port):
         target = (LOOPBACK, fixed_port)
         caller = SipCallClient(local_ip=LOOPBACK, local_name="Provider", local_uri_user="555",
             local_sip_port=provider.transport.get_extra_info("sockname")[1],
-            local_rtp_port=audio.getsockname()[1], supported_formats=[AudioFormat(16000, frame_ms=20)])
+            local_rtp_port=audio.getsockname()[1], audio_rtcp_min_interval=5 if rtcp else 0,
+            supported_formats=[AudioFormat(16000, frame_ms=20)])
         caller.use_reused_signaling_flow(send=lambda raw: provider.transport.sendto(raw, target),
             responses=provider.responses, close=lambda: None)
         try:
@@ -94,9 +97,11 @@ async def _duplex(peers):
     ("nat", "nat", "home"), ("nat", "nat", "work"), ("nat", "direct", "work"),
     ("direct", "nat", "work"), ("direct", "direct", "work"), ("lan", "lan", "work"),
     ("manual", "manual", "work"), ("lan", "lan", "home"),
+    ("registration", "rtcp_loss", "work"), ("rtcp_loss", "registration", "work"),
+    ("registration", "rtp_loss", "work"),
 ])
 async def test_offline_extension_forwards_did_to_mobile_on_registered_line(
-    trunks, book_lab, provider, monkeypatch, inbound, outbound, outbound_line,
+    trunks, book_lab, provider, monkeypatch, inbound, outbound, outbound_line, caplog,
 ):
     runtime = book_lab.runtime
     _, person = link(book_lab, "bedroom0")
@@ -112,8 +117,11 @@ async def test_offline_extension_forwards_did_to_mobile_on_registered_line(
     # Keep the actual SIP, STUN and media sockets on loopback. The independent
     # STUN responder records the local side of each advertised translation.
     mappings = {}
+    lost = next((name for name in (inbound, outbound) if name.endswith("_loss")), "")
 
     def reply(server, data, source):
+        if lost and source[1] % 2 == int(lost == "rtcp_loss"):
+            return
         port = mappings.setdefault(source[1], 18011 + 12 * len(mappings))
         server.transport.sendto(_response(data, ip=_MAPPED_HOST, port=port), source)
 
@@ -124,11 +132,18 @@ async def test_offline_extension_forwards_did_to_mobile_on_registered_line(
     try:
         for path, client in ((inbound, incoming), (outbound, outgoing)):
             monkeypatch.setattr(client, "media_stun_urls", lambda: (stun.uri,))
+            if path == "registration":
+                monkeypatch.setattr(client, "media_stun_urls", lambda: ())
+            if path in {"registration", "rtp_loss"}:
+                # The registration has a different egress from the media pair.
+                monkeypatch.setattr(client, "_udp_binding", _UdpBinding(
+                    client.transport, client.active_registrar_target, client.contact_uri, _REGISTERED))
+                assert client.public_signaling_address == _REGISTERED
             if path in {"direct", "manual"}:
                 monkeypatch.setattr(client, "config", replace(client.config, media_nat_mode=path,
                     outbound_media_address=_MAPPED_HOST if path == "manual" else ""))
 
-        async with _incoming_call(provider, incoming.config.fixed_sip_port) as (caller, audio):
+        async with _incoming_call(provider, incoming.config.fixed_sip_port, rtcp=bool(lost)) as (caller, audio):
             session = await wait_for_bridge(trunks, caller.dialog_ids.call_id)
             assert session.routing_origin.inbound_trunk_id == "home"
             assert session.metadata["called_number"] == _DID
@@ -143,21 +158,31 @@ async def test_offline_extension_forwards_did_to_mobile_on_registered_line(
             assert f"c=IN IP4 {caller.dialog.remote_rtp_host}".encode() in answer.body
             assert sip.parse_sip_uri(invite.uri).user == "+393331234567"
             offered = int(re.search(rb"m=audio (\d+)", invite.body)[1])
-            assert caller.dialog.remote_rtp_host == (_MAPPED_HOST if inbound in {"manual", "nat"} else LOOPBACK)
-            advertised = _MAPPED_HOST if outbound in {"manual", "nat"} else LOOPBACK
-            assert f"c=IN IP4 {advertised}".encode() in invite.body
+            hosts = {"manual": _MAPPED_HOST, "nat": _MAPPED_HOST,
+                     "rtp_loss": _MAPPED_HOST, "rtcp_loss": _MAPPED_HOST, "registration": _REGISTERED[0]}
+            assert caller.dialog.remote_rtp_host == hosts.get(inbound, LOOPBACK)
+            assert f"c=IN IP4 {hosts.get(outbound, LOOPBACK)}".encode() in invite.body
             reverse = {mapped: local for local, mapped in mappings.items()}
-            assert bool(stun.requests) == ("nat" in (inbound, outbound))
+            assert bool(stun.requests) == (bool(lost) or "nat" in (inbound, outbound))
+            if lost:
+                missing = "audio_rtcp" if lost == "rtcp_loss" else "audio"
+                assert f"STUN failed for {missing} |" in caplog.text
+                assert "STUN failed for audio, audio_rtcp" in caplog.text
             peers, expected = [], []
-            for path, sock, port, pt in (
-                (inbound, audio, caller.dialog.remote_rtp_port, caller.dialog.send_format.payload_type),
-                (outbound, provider.rtp_socket, offered, provider.payload_type),
+            for path, sock, port, pt, body in (
+                (inbound, audio, caller.dialog.remote_rtp_port, caller.dialog.send_format.payload_type, answer.body),
+                (outbound, provider.rtp_socket, offered, provider.payload_type, invite.body),
             ):
-                if path != "nat":
+                translated = path in {"nat", "rtcp_loss"}
+                if not translated:
                     assert port not in mappings
-                address = (LOOPBACK, reverse[port] if path == "nat" else port)
+                address = (LOOPBACK, reverse[port] if translated else port)
+                if lost:
+                    assert LOOPBACK.encode() not in body
+                    control = address[1] + 1
+                    assert f"a=rtcp:{mappings.get(control, control)} IN IP4 {hosts[path]}".encode() in body
                 peers.append((sock, address, pt))
-                expected.append(path in {"nat", "manual"})
+                expected.append(path in hosts)
             assert peers[0][1] != peers[1][1]
             assert session.legs[call_id].media.audio.local_port == peers[0][1][1]
             destination = next(leg for leg in session.legs.values()

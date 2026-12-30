@@ -237,7 +237,7 @@ async def test_incoming_offerless_line_keeps_the_mapped_port_after_ack(trunks, p
 
 
 @pytest.mark.parametrize("trunks", ["video"], indirect=True)
-@pytest.mark.parametrize("upgrade", ["initial", "provider", "extension", "refused", "disabled", "stun_failed"])
+@pytest.mark.parametrize("upgrade", ["initial", "provider", "extension", "refused", "omitted", "disabled", "stun_failed"])
 async def test_incoming_line_maps_video_on_its_own_sockets(trunks, provider, monkeypatch, upgrade, caplog):
     from custom_components.voip_stack.drivers.sip import trunk_media
     from dataclasses import replace
@@ -270,6 +270,9 @@ async def test_incoming_line_maps_video_on_its_own_sockets(trunks, provider, mon
         body = sdp.build_answer_directional(LOOPBACK, LOOPBACK, peer.rtp_socket.getsockname()[1],
             audio, audio, remote_sdp=request.body, video_format=video[0] if video else None,
             video_port=video_socket.getsockname()[1] if video else 0)
+        if peer is provider and upgrade == "omitted":
+            assert "m=video " in body
+            body = body.partition("m=video ")[0]
         peer.respond(request, peer.remote, 200, body.encode())
         peer.answered.set()
 
@@ -287,7 +290,7 @@ async def test_incoming_line_maps_video_on_its_own_sockets(trunks, provider, mon
             port = source.getsockname()[1]
             async with provider.call(client.config.fixed_sip_port, with_client=True, video_port=port if upgrade == "initial" else 0) as caller:
                 call_id = caller.dialog_ids.call_id
-                failed_upgrade = upgrade in {"refused", "disabled", "stun_failed"}
+                failed_upgrade = upgrade in {"refused", "omitted", "disabled", "stun_failed"}
                 if upgrade == "stun_failed":
                     servers.clear()
                 if upgrade == "provider":
@@ -308,7 +311,7 @@ async def test_incoming_line_maps_video_on_its_own_sockets(trunks, provider, mon
                         offer=sdp.rewrite_sdp_origin(proposal, 0, 1).encode())
                     if failed_upgrade:
                         assert reply.status_code == 488 or (reply.status_code == 200 and not sdp.offered_video_formats(reply.body))
-                        assert bool(provider.invites) == (upgrade == "refused")
+                        assert bool(provider.invites) == (upgrade in {"refused", "omitted"})
                     else:
                         assert reply.status_code == 200 and sdp.offered_video_formats(reply.body)
                         before = len(stun.requests)
