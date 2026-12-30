@@ -73,15 +73,13 @@ class OutboundInputs:
         config[self.config.CONF_SIP_VIDEO] = global_video
         config[self.config.CONF_VIDEO_CAMERA_SEND] = camera_allowed
         self.runtime.trunk_config["trunk_video_codecs"] = ["H264"] if trunk_video else []
-        self.runtime.trunk.config.video_codecs = ("H264",) if trunk_video else ()
+        self.runtime.services.get("trunk").config.video_codecs = ("H264",) if trunk_video else ()
         target = self.phone.PhoneEndpoint("destination", "Door", kind or "sip_account",
             availability="available", capabilities=frozenset({"audio", "dtmf"} | ({"video"} if peer_video else set())))
         self.runtime.endpoints.upsert(target)
         entry = self.roster.RosterEntry("door", name="Door",
-            metadata=dict(metadata or {}), sip_uri="sip:door@127.0.0.1:5068")
-        self.monkeypatch.setattr(self.module, "logical_endpoint_for_member", lambda *_: target)
-        resolver = SimpleNamespace(hass=self.hass, local_ip="127.0.0.1",
-            sip_port=int(config["sip_port"]), route=lambda *_: None)
+            metadata={"endpoint_id": target.endpoint_id, **(metadata or {})}, sip_uri="sip:door@127.0.0.1:5068")
+        resolver = self.module.EndpointRouteResolver(self.hass, "127.0.0.1", int(config["sip_port"]))
         dialer = self.module.EndpointDialer(self.hass, "127.0.0.1", config, resolver,
             sip_uri_transport=lambda _uri: "UDP", enable_reused_tcp_connection=lambda *_a, **_kw: False)
         captured = {}
@@ -132,45 +130,30 @@ def browser_outbound(monkeypatch):
         helpers = types.ModuleType("homeassistant.helpers")
         helpers.__path__ = []
         monkeypatch.setitem(sys.modules, helpers.__name__, helpers)
-    devices = types.ModuleType("homeassistant.helpers.device_registry")
-    monkeypatch.setitem(sys.modules, devices.__name__, devices)
-    config = {"sip_port": 0, "audio_rtcp_min_interval": 5}
-    registry = _load_intercom_module("pbx.runtime.registry").CallRegistry(allow_dark_sessions=True)
-    runtime = SimpleNamespace(transport_config=config,
-        trunk_config={"trunk_enabled": True, "trunk_server": "provider.example",
-            "trunk_username": "line", "trunk_port": 5060, "trunk_transport": "udp"},
-        trunk_configs={}, default_trunk_id="", sip=registry,
-        trunk=SimpleNamespace(ready=True, config=SimpleNamespace(video_codecs=None)),
-        endpoints=_load_intercom_module("pbx.account.endpoint_registry").EndpointRegistry())
-    runtime.services = _load_intercom_module("ha.runtime.services").RuntimeServices()
-    runtime.services.attach("trunk", runtime.trunk)
-    hass = SimpleNamespace(runtime=runtime)
-    boundaries = {
-        "ha.runtime.entry": {"require_runtime_data": lambda h: h.runtime,
-            "call_runtime_artifacts": lambda h: h.runtime.sip,
-            "runtime_data": lambda h: h.runtime,
-            "endpoint_directory": lambda h: h.runtime.endpoints,
-            "preferred_browser_phone": lambda _h: None,
-            "sip_trunk": lambda h, *_a, **_kw: h.runtime.trunk},
-        "ha.configuration.config": {"transport_config": lambda h: h.runtime.transport_config,
-            "trunk_config": lambda h, *_a, **_kw: h.runtime.trunk_config,
-            "assist_config": lambda _h: {}, "normalized_trunk_config": dict,
-            "trunk_enabled": lambda cfg: cfg.get("trunk_enabled", False)},
-        "ha.runtime.tasks": {"create_runtime_task": lambda _h, coro: asyncio.create_task(coro)},
-        "ha.configuration.store": {"config_entry": lambda _h: None, "manual_roster_entries": lambda _h: []},
-        "ha.configuration.trunk_config": {
-            "trunk_subentries": lambda _entry: [],
-            "trunk_identity": lambda _record: pytest.fail("No trunk subentries are configured in this fixture"),
-        },
-    }
-    for name, values in boundaries.items():
-        boundary = types.ModuleType(f"{PACKAGE}.{name}")
-        vars(boundary).update(values)
-        monkeypatch.setitem(sys.modules, boundary.__name__, boundary)
+    for helper in ("device_registry", "issue_registry"):
+        name = f"homeassistant.helpers.{helper}"
+        if name not in sys.modules:
+            monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
     try:
+        # Use the production configuration and route resolvers. Only the HA
+        # entry lookup and task scheduler need a host in this isolated lane.
+        runtime_module = importlib.import_module(f"{PACKAGE}.ha.runtime.entry")
+        registry = _load_intercom_module("pbx.runtime.registry").CallRegistry(allow_dark_sessions=True)
+        runtime = runtime_module.VoipStackRuntime(
+            transport_config={"sip_port": 0, "audio_rtcp_min_interval": 5},
+            assist_config={},
+            trunk_config={"trunk_enabled": True, "trunk_server": "provider.example",
+                "trunk_username": "line", "trunk_port": 5060, "trunk_transport": "udp"},
+            sip=registry, endpoints=runtime_module.EndpointRegistry(), phones=SimpleNamespace())
+        runtime.services.attach("trunk", SimpleNamespace(ready=True, config=SimpleNamespace(video_codecs=None)))
+        entry = SimpleNamespace(runtime_data=runtime, data={}, subentries={})
+        hass = SimpleNamespace(
+            config_entries=SimpleNamespace(async_entries=lambda _domain: [entry]),
+            async_create_background_task=lambda coro, name, **_kw: asyncio.create_task(coro, name=name),
+        )
         module = importlib.import_module(f"{PACKAGE}.ha.composition.routing.endpoint_dialing")
         yield OutboundInputs(module, runtime, hass, monkeypatch)
     finally:
         for name in tuple(sys.modules):
-            if name.startswith(PACKAGE + ".") and name not in {f"{PACKAGE}.{key}" for key in boundaries}:
+            if name.startswith(PACKAGE + "."):
                 sys.modules.pop(name, None)
