@@ -22,6 +22,7 @@ from tests.test_sip_phone_transfers_ha import registered_phones as registered_ph
 from tests.test_browser_logical_availability_ha import resources
 from tests.support.native_authenticated_browser import NativeCard, native_browser_server
 from tools import browser_phone_matrix
+from tools.ssh_pcap_capture import tcpdump_statistics
 
 pytestmark = [pytest.mark.ha, pytest.mark.browser_real, pytest.mark.timeout(60)]
 
@@ -164,9 +165,12 @@ async def test_real_duplex_media_survives_renderer_stall_and_retires_its_generat
             # The isolated lane is already root in its user/network namespace.
             # Host sudo configuration has unmapped owners in that namespace.
             capture_command = 'tcpdump' if os.geteuid() == 0 else 'sudo -n tcpdump'
+        # Immediate capture reserves space per packet. The default 256 KiB
+        # snapshot leaves too few slots for duplex RTP during a scheduler stall.
+        # 8 KiB fits the complete SIP, RTCP and G.711 datagrams in this call.
         capture = subprocess.Popen([
             *shlex.split(capture_command),
-            '-i', 'lo', '-U', '--immediate-mode', '-Z', pwd.getpwuid(os.getuid()).pw_name,
+            '-i', 'lo', '-U', '--immediate-mode', '-s', '8192', '-Z', pwd.getpwuid(os.getuid()).pw_name,
             '-w', str(tmp_path / 'wire.pcap'), 'udp'],
             stdout=subprocess.DEVNULL, stderr=(tmp_path / 'tcpdump.log').open('wb'))
         await start_card(card, monkeypatch, client, tmp_path / 'chromium',
@@ -259,15 +263,18 @@ async def test_real_duplex_media_survives_renderer_stall_and_retires_its_generat
         assert report['cleanup']['call_scoped_quiescent']
         if (tmp_path / 'wire.pcap').exists():
             accepted = subprocess.run(['capinfos', '-c', '-M', str(tmp_path / 'wire.pcap')], capture_output=True, text=True)
+            counts, _, _ = tcpdump_statistics((tmp_path / 'tcpdump.log').read_text(errors='replace').splitlines())
             report['pcap'] = {'sha256': sha256((tmp_path / 'wire.pcap').read_bytes()).hexdigest(),
-                'capinfos_exit': accepted.returncode}
+                'capinfos_exit': accepted.returncode, 'counts': counts}
             assert accepted.returncode == 0
         (tmp_path / 'MAIN-STALL.json').write_text(json.dumps(report, indent=2) + '\n')
 
     # Baresip finalizes its independent decoder's WAV on BYE, not on a poll.
     if failure is None:
-        report['failed_gate'] = 'independent Baresip WAV must retain each transmitted tone quantum'
+        report['failed_gate'] = 'the packet capture must be lossless'
         try:
+            assert report['pcap']['counts']['dropped_by_kernel'] == 0, report['pcap']
+            report['failed_gate'] = 'independent Baresip WAV must retain each transmitted tone quantum'
             waves = list((tmp_path / 'transfer_a').glob('*-dec.wav'))
             assert waves
             decoded = max(waves, key=lambda path: path.stat().st_size)
