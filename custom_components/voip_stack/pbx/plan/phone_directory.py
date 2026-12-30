@@ -7,9 +7,10 @@
 
 from collections.abc import Callable, Iterable, Iterator
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import logging
 from typing import TYPE_CHECKING, overload
+from urllib.parse import unquote
 
 from .directory import DirectoryService, GroupKind
 from .directory_aliases import contact_key_reference, directory_account_username
@@ -22,6 +23,12 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 _PRIVATE_FIELDS = {"password", "auth_password", "secret", "token", "pin", "pin_hash", "authorization"}
+
+
+def _caller_alias(value: str) -> str:
+    """Keep control digits literal, while accepting familiar number formatting."""
+    text = unquote(value).strip().casefold()
+    return text if any(mark in text for mark in "*#;,") else normalize_roster_key(value)
 
 
 def directory_destination_kind(row: RosterEntry) -> str:
@@ -62,6 +69,27 @@ def public_metadata(value: object) -> object:
     return deepcopy(value)
 
 
+@dataclass(frozen=True, slots=True)
+class CallerReference:
+    """Private, non-routable facts from a single admitted directory lookup."""
+
+    number: str
+    name: str
+    key: tuple[str, str]
+    has_photo: bool
+    ringtone_id: str
+    revision: object
+
+    def current(self, directory: "PhoneDirectory | None") -> bool:
+        if directory is None or directory.closed:
+            return False
+        if self.revision is directory.caller_revision:
+            return True
+        # A refresh may revoke the original match, never substitute a namesake.
+        name, contact = directory.caller_match(self.number)
+        return name == self.name and contact is not None and (contact.source_id, contact.id) == self.key
+
+
 class PhoneDirectory:
     """A derived runtime snapshot, never another account or persistence store."""
 
@@ -71,6 +99,7 @@ class PhoneDirectory:
         self._subscribers: set[Callable[[], None]] = set()
         self.generation = 0
         self.contact_generation = 0
+        self.caller_revision = object()
         self._contact_book: "ContactBook | None" = None
         self._refresh_generation = 0
         self.closed = False
@@ -172,23 +201,39 @@ class PhoneDirectory:
         """Return a name only for a unique published caller number or SIP user."""
         return self.caller_match(user)[0]
 
+    def identify_caller(self, user: str) -> tuple[str, CallerReference | None]:
+        """Bind the contact for later local presentation without retaining its private fields."""
+        name, contact = self.caller_match(user)
+        if contact is None:
+            return name, None
+        return name, CallerReference(user, name, (contact.source_id, contact.id),
+                                     bool(contact.photo), contact.ringtone_id, self.caller_revision)
+
     def caller_match(self, user: str) -> "tuple[str, Contact | None]":
         """Keep the contact supplying a ringtone consistent with the selected name."""
-        key = normalize_roster_key(user)
+        key = _caller_alias(user)
         matches = [
-            row for row in self._matching_rows(key)
-            if row.enabled and not row.addressing.application
-            and any(normalize_roster_key(value) == key for value in (row.id, row.extension, row.number) if value)
+            row for row in self._matching_rows(normalize_roster_key(user))
+            if row.enabled and not row.addressing.application and self.listing_current(row)
+            and any(_caller_alias(value) == key for value in (row.id, row.extension, row.number) if value)
         ]
         literal = matches[0] if len(matches) == 1 and matches[0].name else None
         if literal is not None and not literal.metadata.get("contact_source"):
             return literal.name, None
         book = self._contact_book
-        contact = book.caller_contact(user) if book is not None else None
+        candidates = book.caller_candidates(user) if book is not None else ()
+        if len(candidates) > 1:
+            return "", None
+        contact = candidates[0] if candidates else None
         if literal is not None:
-            if contact and (literal.id, literal.metadata["contact_source"]) != (contact.id, contact.source_id):
-                contact = None
-            return literal.name, contact
+            if _caller_alias(literal.number) != key:
+                return literal.name, None
+            if not contact:
+                # Never turn an explicit international number into a domestic
+                # contact by dropping the plus in the roster's alias index.
+                if user.strip().startswith("+") and not literal.number.strip().startswith("+"):
+                    return "", None
+                return literal.name, None
         return (contact.display_name(), contact) if contact is not None else ("", None)
 
     @property
@@ -201,8 +246,16 @@ class PhoneDirectory:
         ``generation`` stays put: LDAP record caching keys on it, and a book
         change must not invalidate routing or directory projections.
         """
-        self._contact_book = book
+        self._contact_book = self._with_lines(book)
         self.contact_generation += 1
+        self.caller_revision = object()
+
+    def _with_lines(self, book):
+        if book is None:
+            return None
+        return book.with_lines((row.linked_contact_id, row.account_username, row.extension)
+                               for row in self._entries.values()
+                               if row.linked_contact_id and row.addressing.managed_account)
 
     def begin_refresh(self) -> int:
         self._refresh_generation += 1
@@ -257,6 +310,11 @@ class PhoneDirectory:
 
     def _changed(self) -> None:
         self._public_aliases = None
+        self.caller_revision = object()
+        book = self._with_lines(self._contact_book)
+        if book is not self._contact_book:
+            self._contact_book = book
+            self.contact_generation += 1
         self.generation += 1
         for subscriber in tuple(self._subscribers):
             try:

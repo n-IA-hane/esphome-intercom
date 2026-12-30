@@ -5,7 +5,7 @@ from homeassistant.helpers import device_registry as dr
 from ...core import sip
 from ..configuration.account_records import phone_subentry_by_endpoint_id
 from ..contacts.call_photo import account_photo_id, call_photo_id
-from ..contacts.photo_http import offered_photo, photo_path
+from ..contacts.photo_http import photo_path
 from ..runtime.esphome_inventory import device_info, runtime_for_entry
 
 
@@ -65,10 +65,7 @@ def monitor_peer(hass, entry, owner, call, peer_readable):
             return {}
         dial = session.artifacts.dial_attempt
         offer = dial.incoming_presentation if dial else None
-        fallback = ""
-        if call["direction"] == "recipient" and offer and offer.caller_photo_ref:
-            fallback = offered_photo(hass, owner, offer.caller_photo_ref)
-        pid = call_photo_id(hass, runtime, session, call["direction"], owner, offer, fallback)
+        pid = call_photo_id(hass, runtime, session, call["direction"], owner, offer, "")
         return {"peer_photo": path} if (path := _photo(runtime, pid)) else {}
     result = {}
     if call["direction"] == "initiator" and call["state"] == "confirmed":

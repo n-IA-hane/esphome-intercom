@@ -195,6 +195,103 @@ async def test_combined_contact_search_preserves_both_account_routes_and_a_publi
     assert SECRET not in json.dumps(recovered)
 
 
+@pytest.mark.parametrize("imported", [True, False])
+async def test_tel_matching_a_linked_line_is_one_choice_on_card_esp_and_assist(ws, imported):
+    from dataclasses import replace
+
+    from custom_components.voip_stack.ha.assist.contact_choices import contact_choice
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.device.ldap_server import LdapDirectoryServer
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.ha.web.phonebook_search import directory_page
+    from custom_components.voip_stack.pbx.contacts.model import AccountLink, ContactNumber
+
+    links = (account(ws, "lab-a", "205", "Alex Studio"), account(ws, "lab-b", "206", "Portable"))
+    sync_registry_from_entry(ws.hass, ws.entry)
+    mobile = "+9613222222"
+    saved = replace(manual("alex", "Alex"), directory_only=imported,
+        account_links=tuple(AccountLink(**link) for link in links), numbers=(
+            ContactNumber("205", label="work", preferred=imported),
+            ContactNumber(mobile, label="cell", preferred=not imported),
+            ContactNumber("+9613333333", label="cell", private=True)))
+    ws.store.upsert_manual([saved])
+    snapshot = await async_refresh_directory(ws.hass, peers=[])
+    directory = ws.runtime.directory
+    book = directory.contact_book
+    server = LdapDirectoryServer(directory, lambda *_: None, contact_book=lambda: directory.contact_book)
+    viewer = "other"
+    visible = directory.listed_destinations(viewer)
+    page = directory_page(book, "Alex", 0, 10, viewer, visible)
+    row, = page["items"]
+    assert {line["extension"] for line in row["metadata"]["linked_accounts"]} == {"205", "206"}
+    assert row["number"] == mobile
+    assert row["metadata"]["contact_numbers"] == [mobile]
+    assert row["metadata"]["number_labels"] == {mobile: "cell"}
+    published, = [r for r in ws.runtime.phonebook._published_rows(snapshot) if r.name == "Alex"]
+    assert published.number == mobile
+    assert published.metadata.get("contact_numbers", [mobile]) == [mobile]
+    assert published.metadata["number_labels"] == {mobile: "cell"}
+    line = directory.resolve("205")
+    for own in ("", line.reference.endpoint_id):
+        merged, = [attrs for _, attrs, _ in server.browse_records(viewer, own=own, labels=True)
+                   if attrs.get("cn") == (b"Alex",)]
+        assert merged["voipnumberlabel"] == (b"cell " + mobile.encode(),)
+        assert merged.get("voippreferrednumber") == (None if imported else (mobile.encode(),))
+        assert merged["telephonenumber"] == (mobile.encode(),)
+        assert set(merged["voipsipaccount"]) == ({b"lab-b 206"} if own else {b"lab-a 205", b"lab-b 206"})
+    assert {attrs["cn"] for _, attrs, _ in server.ranked_records(viewer) if "cn" in attrs} >= {
+        (b"Alex",), (b"Alex Studio",), (b"Portable",)}
+    choice = contact_choice(directory, directory.snapshot(), "Alex", "work", viewer=viewer, allowed=lambda _: True)
+    assert choice.error == "contact_number_missing"
+    assert [n.raw for n in ws.store.manual_contact("alex").numbers] == ["205", mobile, "+9613333333"]
+    ws.store.set_destination_visibility(links[0]["subentry_id"], "hidden")
+    await async_refresh_directory(ws.hass, peers=[])
+    page = directory_page(directory.contact_book, "Alex", 0, 10, viewer, directory.listed_destinations(viewer))
+    assert "205" not in json.dumps(page)
+    assert "lab-a" not in json.dumps(page)
+    merged, = [attrs for _, attrs, _ in server.browse_records(viewer, labels=True) if attrs.get("cn") == (b"Alex",)]
+    assert merged["telephonenumber"] == (mobile.encode(),)
+    assert merged["voipsipaccount"] == (b"lab-b 206",)
+
+
+async def test_only_tel_is_a_linked_line_and_the_contact_name_keeps_its_own_audience(ws):
+    from dataclasses import replace
+
+    from custom_components.voip_stack.ha.assist.contact_choices import contact_choice
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.contacts.photo_http import offered_photo
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.pbx.contacts.model import AccountLink, ContactNumber
+
+    link = account(ws, "lab-a", "205", "Desk")
+    viewer = account(ws, "source", "206")["subentry_id"]
+    sync_registry_from_entry(ws.hass, ws.entry)
+    card = replace(manual("chiara", "Chiara Example"), directory_only=True, share_override="share",
+        visible_to=(viewer,), account_links=(AccountLink(**link),), photo="a" * 40,
+        numbers=(ContactNumber("205", label="work", preferred=True), ContactNumber("+9613333333", private=True)))
+    ws.store.upsert_manual([card])
+    await async_refresh_directory(ws.hass, peers=[])
+    directory = ws.runtime.directory
+
+    def lookup(who):
+        return contact_choice(directory, directory.snapshot(), "Chiara", viewer=who, allowed=lambda _: True)
+
+    assert lookup(viewer).destination == "lab-a"
+    assert lookup("") is None
+    reference = (card.source_id, card.id)
+    endpoint = directory.resolve("206").reference.endpoint_id
+    assert offered_photo(ws.hass, endpoint, reference) == card.photo
+    ws.store.set_destination_visibility(link["subentry_id"], "hidden")
+    await async_refresh_directory(ws.hass, peers=[])
+    assert lookup(viewer) is None
+    assert not offered_photo(ws.hass, endpoint, reference)
+    ws.store.set_destination_visibility(link["subentry_id"], "quick")
+    ws.store.upsert_manual([replace(card, visible_to=(), share_override="hide")])
+    await async_refresh_directory(ws.hass, peers=[])
+    assert lookup(viewer) is None
+    assert not offered_photo(ws.hass, endpoint, reference)
+
+
 async def test_private_number_filter_reaches_the_sensor_and_both_ldap_views(ws):
     from custom_components.voip_stack.ha.device.ldap_server import LdapDirectoryServer
     from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory

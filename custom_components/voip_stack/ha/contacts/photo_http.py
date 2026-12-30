@@ -63,7 +63,7 @@ def phone_photo_url(hass: HomeAssistant, runtime: Any, pid: str, *, png: bool = 
     return str(url)
 
 
-def offered_photo(hass, viewer_endpoint: str, reference: tuple[str, str]) -> str:
+def offered_photo(hass, viewer_endpoint: str, reference: tuple[str, str], *, caller=None) -> str:
     """Resolve the existing caller match against the answering account's current directory."""
     from ..configuration.destination_visibility import viewer_id
     from ..configuration.entry import config_entry
@@ -71,7 +71,7 @@ def offered_photo(hass, viewer_endpoint: str, reference: tuple[str, str]) -> str
 
     entry = config_entry(hass)
     viewer = viewer_id(entry, viewer_endpoint)
-    if not viewer:
+    if not viewer or (caller and (caller.key != reference or not caller.current(entry.runtime_data.directory))):
         return ""
     source, identity = reference
     if source == "sip_account":
@@ -86,7 +86,15 @@ def offered_photo(hass, viewer_endpoint: str, reference: tuple[str, str]) -> str
     if book is None:
         return ""
     keys = (reference, ("imported", identity)) if source == "manual" else (reference,)
-    return next((row.photo for _, row in book.listed_contacts(viewer, keys)), "")
+    for _, row in book.listed_contacts(viewer, keys):
+        return row.photo
+    if source == "manual" and book.linked_listing(identity) is not None:
+        # A TEL absorbed by a SIP line no longer publishes a separate card.
+        # Both that line and the original contact must be visible to this viewer.
+        visible = (r.linked_contact_id for r in entry.runtime_data.directory.listed_destinations(viewer)
+                   if r.addressing.managed_account and r.linked_contact_id == identity)
+        return next((row.photo for row in book.line_contacts(viewer, visible)), "")
+    return ""
 
 
 def person_photo_url(hass: HomeAssistant, endpoint_id: str, *, png: bool = False) -> str:

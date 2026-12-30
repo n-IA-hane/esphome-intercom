@@ -37,6 +37,7 @@ def incoming_presentation(hass, invite, source_endpoint_id, decision, queue_offe
         name = f"{name} - {label}" if group.get("caller_label_position") == "after" else f"{label} - {name}"
 
     contact = None
+    admitted = None
     phone = None
     trunk = {}
     # A retained media source can carry caller details without SIP ingress.
@@ -45,10 +46,16 @@ def incoming_presentation(hass, invite, source_endpoint_id, decision, queue_offe
         # The admitted URI already respects Privacy. A raw provider header
         # can contain a withheld number or a different person's display name.
         directory = runtime.directory
-        if directory is not None and not directory.closed:
-            matched_name, matched_contact = directory.caller_match(number)
+        if hasattr(invite, "caller_contact"):
+            admitted = invite.caller_contact
+            if admitted and (admitted.number != number or admitted.name != invite.caller
+                             or not admitted.current(directory)):
+                admitted = None
+        elif directory is not None and not directory.closed:
+            # A retained outbound dialog has no incoming INVITE admission.
+            matched_name, candidate = directory.identify_caller(number)
             if matched_name == invite.caller:
-                contact = matched_contact
+                admitted = candidate
         # A retained outbound trunk dialog has no incoming provider policy.
         if getattr(invite, "caller_uri", None) is not None:
             trunk = runtime.trunk_configs.get(invite.trunk_id, {}) if invite.trunk_id else runtime.trunk_config
@@ -66,15 +73,18 @@ def incoming_presentation(hass, invite, source_endpoint_id, decision, queue_offe
     # Keep the private SIP hint independent of each account's directory visibility.
     same_source = source_endpoint_id and source_endpoint_id == getattr(invite, "identified_source_endpoint_id", "")
     icon = getattr(invite, "caller_icon_uri", "") if same_source or getattr(invite, "received_via_trunk", False) else ""
-    photo_ref = None
+    photo_ref = admitted.key if admitted and admitted.has_photo else None
     if contact and contact.enabled and contact.photo:
         if phone and not contact.has_directory_target():
             photo_ref = ("sip_account", phone.subentry_id)
         else:
             photo_ref = (contact.source_id, contact.id)
-    for identity in (contact.ringtone_id if contact and contact.enabled else "",
-                     group.get("ringtone_id"), trunk.get("ringtone_id")):
+    ringtone_id = admitted.ringtone_id if admitted else ""
+    if contact and contact.enabled:
+        ringtone_id = contact.ringtone_id
+    for identity in (ringtone_id, group.get("ringtone_id"), trunk.get("ringtone_id")):
         if profile := ringtone_profile(entry, identity):
             ringtone = audio_reference(hass, profile["media"])
-            return IncomingPresentation(name, number, ringtone, profile["alert_info"], photo_ref, caller_icon_uri=icon)
-    return IncomingPresentation(name, number, caller_photo_ref=photo_ref, caller_icon_uri=icon)
+            return IncomingPresentation(name, number, ringtone, profile["alert_info"], photo_ref, caller_icon_uri=icon,
+                                        caller_contact=admitted)
+    return IncomingPresentation(name, number, caller_photo_ref=photo_ref, caller_icon_uri=icon, caller_contact=admitted)

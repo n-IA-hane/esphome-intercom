@@ -37,33 +37,29 @@ class _Matcher:
     """Find the stored manual contact an incoming one updates."""
 
     def __init__(self, existing: Iterable[Contact]) -> None:
-        self._by_id: dict[str, Contact] = {}
-        self._by_uid: dict[str, Contact] = {}
-        self._by_name: dict[str, list[Contact]] = {}
+        self._by_id: dict[str, list[Contact]] = {}
+        self._by_uid: dict[str, list[Contact]] = {}
+        self._by_name_number: dict[tuple[str, str], list[Contact]] = {}
         for contact in existing:
-            self._by_id.setdefault(contact.id.casefold(), contact)
+            self._by_id.setdefault(contact.id.casefold(), []).append(contact)
             if contact.remote_uid:
-                self._by_uid.setdefault(contact.remote_uid, contact)
+                self._by_uid.setdefault(contact.remote_uid, []).append(contact)
             name = contact.name.casefold().strip()
             if name:
-                self._by_name.setdefault(name, []).append(contact)
+                for key in number_keys(contact):
+                    self._by_name_number.setdefault((name, key), []).append(contact)
 
-    def find(self, incoming: Contact) -> Contact | None:
+    def candidates(self, incoming: Contact) -> list[Contact]:
         # A suffix added while reading duplicate card UIDs isn't an identity.
         original = incoming.remote_uid or incoming.id
         derived = incoming.id.startswith(original + "~") and incoming.id[len(original) + 1:].isdigit()
-        found = None if derived else self._by_id.get(incoming.id.casefold())
-        if found is None and incoming.remote_uid:
-            found = self._by_uid.get(incoming.remote_uid)
-        if found is not None:
-            return found
+        by_id = () if derived else self._by_id.get(incoming.id.casefold(), ())
+        by_uid = self._by_uid.get(incoming.remote_uid, ())
+        if by_id or by_uid:
+            return list({c.id: c for c in (*by_id, *by_uid)}.values())
         name = incoming.name.casefold().strip()
-        keys = number_keys(incoming)
-        if name and keys:
-            for candidate in self._by_name.get(name, ()):
-                if keys & number_keys(candidate):
-                    return candidate
-        return None
+        return list({c.id: c for key in number_keys(incoming)
+                     for c in self._by_name_number.get((name, key), ())}.values())
 
 
 def _merge(existing: Contact, incoming: Contact) -> Contact:
@@ -123,7 +119,14 @@ def plan_import(
                                        "field": "id", "with": seen_uids[item.remote_uid]})
                 continue
             seen_uids[item.remote_uid] = item.display_name()
-        match = matcher.find(item)
+        candidates = matcher.candidates(item)
+        if len(candidates) > 1:
+            # Do not let import order choose whose private settings and SIP
+            # assignments the incoming fields would inherit.
+            plan.conflicts.append({"incoming": item.id, "name": item.name, "field": "id",
+                                   "with": f"{item.display_name()} ({len(candidates)})"})
+            continue
+        match = candidates[0] if candidates else None
         if match:
             plan.matches.append((item, match))
         if merge and match:

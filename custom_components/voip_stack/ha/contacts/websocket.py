@@ -366,7 +366,7 @@ def _assignments(store, row, active, book=None):
         if not (row.shared or viewers and contact.share_override == "share"):
             return []
         favorite = None
-        published = ContactBook._published(contact)
+        published = ContactBook._published(book.projected_contact(contact) if book else contact)
         choices = [(r["key"], r["label"], not i and published.quick_dial)
                    for i, r in enumerate(recipients(contact, published))]
     allowed = (active.intersection(viewers) if viewers else active) - {row.subentry_id}

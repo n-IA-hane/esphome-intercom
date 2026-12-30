@@ -9,22 +9,27 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import replace
+import re
 
 import phonenumbers
 from phonenumbers import NumberParseException
 
 from .model import ContactNumber
 
-_NON_NUMERIC = frozenset({"anonymous", "restricted", "unavailable"})
+_NUMBER = re.compile(r"[\s(]*\+?[\d\s().-]+")
 
 
 def normalize_number(raw: str, region: str) -> str:
     """Return the E.164 form of ``raw`` or an empty string."""
+    # libphonenumber accepts service codes and discards post-dial digits.
+    # Such addresses can still be dialed literally, but are not caller IDs.
+    if not raw or not _NUMBER.fullmatch(raw):
+        return ""
     try:
         parsed = phonenumbers.parse(raw, (region or "").strip().upper() or None)
     except NumberParseException:
         return ""
-    if not phonenumbers.is_possible_number(parsed):
+    if parsed.extension or not phonenumbers.is_possible_number(parsed):
         return ""
     return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
 
@@ -32,8 +37,6 @@ def normalize_number(raw: str, region: str) -> str:
 def caller_keys(raw: str, region: str) -> tuple[str, ...]:
     """Ordered unique E.164 candidates for a caller-ID string."""
     text = (raw or "").strip()
-    if not text or text.casefold() in _NON_NUMERIC or any(ch.isalpha() for ch in text):
-        return ()
     keys: list[str] = []
     primary = normalize_number(text, region)
     if primary:

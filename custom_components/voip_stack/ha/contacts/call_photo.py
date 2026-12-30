@@ -112,7 +112,7 @@ def call_photo_id(hass, runtime, session, direction, viewer, offer, fallback):
     if direction == "recipient":
         if not caller_photo_visible(hass, runtime, session, viewer):
             return ""
-        if session.caller_icon_endpoint_id:
+        if session.caller_icon_endpoint_id or (not fallback and offer and offer.caller_photo_ref):
             fallback = _recipient_fallback(hass, session, viewer, offer)
     uri = current_icon_uri(session, direction, offer)
     if not icon_url_allowed(hass, uri) or runtime.contact_photos is None or runtime.contacts is None:
@@ -151,7 +151,7 @@ def _recipient_fallback(hass, session, viewer, offer):
             return ""
         return account_photo_id(hass, entry, source, viewer=viewer)
     if offer and offer.caller_photo_ref:
-        return offered_photo(hass, viewer, offer.caller_photo_ref)
+        return offered_photo(hass, viewer, offer.caller_photo_ref, caller=offer.caller_contact)
     return ""
 
 

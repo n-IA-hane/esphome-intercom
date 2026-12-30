@@ -18,6 +18,7 @@ from ..call.termination import TerminationIntent
 
 
 if TYPE_CHECKING:
+    from ..plan.phone_directory import CallerReference
     from ..call.route_selection import RouteChoice
     from ..call.session import CallSession
     from ..call.termination import TerminationPreparation
@@ -161,6 +162,7 @@ class IncomingPresentation:
     alert_info: str = ""
     caller_photo_ref: tuple[str, str] | None = None
     caller_icon_uri: str = field(default="", repr=False)
+    caller_contact: CallerReference | None = field(default=None, repr=False, kw_only=True)
 
 
 class AccountOfferObserver(Protocol):

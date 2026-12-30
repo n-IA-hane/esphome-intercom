@@ -107,7 +107,10 @@ class SipIngressPolicy:
         except ValueError:
             return initial
 
+        contact = None
+
         def display_name(endpoint_id: str, user: str) -> str:
+            nonlocal contact
             runtime = runtime_data(self.hass)
             if runtime is None:
                 return ""
@@ -115,7 +118,8 @@ class SipIngressPolicy:
             if source is not None and source.name:
                 return source.name
             if runtime.directory is not None and not runtime.directory.closed:
-                return runtime.directory.caller_display_name(user)
+                name, contact = runtime.directory.identify_caller(user)
+                return name
             return ""
 
         result = ingress.apply_caller_identity(request, classified, display_name=display_name,
@@ -125,6 +129,7 @@ class SipIngressPolicy:
         if result.received_via_trunk:
             from ...drivers.sip.trunk_media import InboundTrunkMedia
             from ..runtime.entry import sip_trunk
+            result = replace(result, caller_contact=contact)
             trunk = sip_trunk(self.hass, result.trunk_id or None)
             if trunk is not None:
                 result = replace(result, inbound_media=InboundTrunkMedia.for_peer(trunk, result.source_host))

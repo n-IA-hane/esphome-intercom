@@ -366,6 +366,7 @@ class LdapDirectoryServer:
         current = True
         if self._record_generation == key:
             return self.record_faults
+        from ..contacts.projection import listed_row, public_number_choices
         from ..contacts.runtime import is_ranked_row
 
         book = self.contact_book() if self.contact_book is not None else None
@@ -379,6 +380,9 @@ class LdapDirectoryServer:
                 current = False
                 continue
             if not entry.enabled or (not entry.visible_to and not entry.metadata.get("directory_shared", True)):
+                continue
+            entry = listed_row(entry, book)
+            if entry is None:
                 continue
             try:
                 record = self._record(entry)
@@ -398,8 +402,6 @@ class LdapDirectoryServer:
             records.append((*record, rank, entry.visible_to, entry.metadata.get("quick_dial", True),
                             (bool(entry.metadata.get("contact_source")), entry.id)))
         if book is not None:
-            from ..contacts.projection import number_labels
-
             records.extend(self._remote_records(book))
             for contact, _ in book.directory_contacts():
                 if contact.source_id == MANUAL_SOURCE:
@@ -408,9 +410,9 @@ class LdapDirectoryServer:
                     dn = f"uid={ldap_contact_uid(contact)},ou=contact,{self.base_dn}"
                 if dn and contact.numbers:
                     # Only explicit, public preferences may cause a one-touch call.
-                    choices = {dialable(n.raw) for n in contact.numbers if n.preferred and not n.private}
-                    preferred = choices.pop().encode() if len(choices) == 1 else b""
-                    self._labels[dn] = number_labels(contact), preferred
+                    choices = public_number_choices(contact)
+                    preferred = next((value.encode() for value, _, selected in choices if selected), b"")
+                    self._labels[dn] = {value: kind for value, kind, _ in choices}, preferred
         self._directory_records = tuple(records)
         self._record_generation = key if current else None
         self.record_faults = faults

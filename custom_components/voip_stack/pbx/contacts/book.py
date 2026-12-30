@@ -10,10 +10,11 @@ from __future__ import annotations
 import hashlib
 import unicodedata
 from collections.abc import Iterable, Mapping
+from copy import copy
 from dataclasses import dataclass, replace
 
 from .model import MANUAL_SOURCE, Contact, ShareMode
-from .numbers import caller_keys
+from .numbers import caller_keys, dialable
 
 ESP_MAX_CONTACTS = 64
 DEFAULT_ESP_RESERVE = 8
@@ -81,7 +82,6 @@ class ContactBook:
             key=lambda p: (p.source_id != MANUAL_SOURCE, p.precedence, p.source_id),
         )
         self._tier_of = {p.source_id: i for i, p in enumerate(order)}
-        self._tier_count = len(order)
 
         kept = [c for c in contacts if c.enabled and c.source_id in effective]
         kept.sort(
@@ -92,20 +92,92 @@ class ContactBook:
             )
         )
         self._all: tuple[Contact, ...] = tuple(kept)
+        self._linked = {c.id: c for c in kept if c.source_id == MANUAL_SOURCE and c.account_links}
+        self._projected: dict[str, Contact] = {}
+        self._preferred_lines: dict[str, str] = {}
+        self._publish()
+
+        # e164 -> tier -> distinct contacts
+        index: dict[str, dict[int, dict[tuple[str, str], Contact]]] = {}
+        for c in kept:
+            tier = self._tier_of[c.source_id]
+            for number in c.numbers:
+                if number.e164:
+                    index.setdefault(number.e164, {}).setdefault(tier, {})[
+                        (c.source_id, c.id)
+                    ] = c
+        self._index = index
+
+    def with_lines(self, lines: Iterable[tuple[str, str, str]]) -> ContactBook:
+        """Publish a linked SIP address once, even if a vCard repeats it as TEL.
+
+        All linked lines reserve their own aliases. Each viewer still needs
+        permission to see the line. Never alter the original number, favorite
+        key, forwarding reference or an in-flight reader's snapshot.
+        """
+        if not self._linked:
+            return self
+        aliases: dict[str, dict[str, set[str]]] = {}
+        for identity, username, extension in lines:
+            if identity in self._linked and username:
+                targets = aliases.setdefault(identity, {})
+                for address in (username, extension):
+                    if address:
+                        targets.setdefault(address, set()).add(username)
+        projected = {}
+        preferred = {}
+        for identity, targets in aliases.items():
+            owner = self._linked[identity]
+            numbers = tuple(n for n in owner.numbers if n.private or dialable(n.raw) not in targets)
+            if len(numbers) == len(owner.numbers):
+                continue
+            selected = {dialable(n.raw) for n in owner.numbers if n.preferred and not n.private}
+            match = targets.get(next(iter(selected))) if len(selected) == 1 else None
+            if match and len(match) == 1:
+                preferred[identity] = next(iter(match))
+            projected[identity] = replace(owner, numbers=numbers,
+                                          quick_dial=owner.quick_dial and not match)
+        if projected == self._projected and preferred == self._preferred_lines:
+            return self
+        result = copy(self)
+        result._projected = projected
+        result._preferred_lines = preferred
+        result._publish()
+        return result
+
+    def preferred_line(self, contact_id: str) -> str:
+        """A TEL preference is usable only among the viewer's authorized lines."""
+        return self._preferred_lines.get(contact_id, "")
+
+    def projected_contact(self, contact: Contact) -> Contact:
+        if contact.source_id == MANUAL_SOURCE:
+            return self._projected.get(contact.id, contact)
+        return contact
+
+    def linked_listing(self, identity: str) -> Contact | None:
+        """Only manual routing rows whose listed numbers differ from their stored fields."""
+        contact = self._projected.get(identity)
+        return self._published(contact) if contact is not None else None
+
+    def _publish(self) -> None:
         # Project each published row once, retaining source order across audiences.
         # No public route means no public contact, even for an account-only
         # card. Only group independently visible lines, within its audience.
-        self._line_groups = {
-            c.id: c.visible_to for c in kept
-            if c.source_id == MANUAL_SOURCE and len(c.account_links) > 1 and not c.has_directory_target()
+        manual_share_mode = self._policies[MANUAL_SOURCE].share_mode
+        self._line_audiences = {
+            c.id: c.visible_to for c in self._linked.values()
+            if not self.projected_contact(c).has_directory_target()
             and (c.share_override == "share" or
                  (c.share_override == "inherit" and not c.visible_to and manual_share_mode == "all"))
         }
+        self._line_groups = {identity for identity in self._line_audiences
+                             if len(self._linked[identity].account_links) > 1}
         self._published_by_id = {}
-        for original in kept:
-            scoped = original.visible_to and original.share_override == "share" and original.has_directory_target()
+        for original in self._all:
+            projected = self.projected_contact(original)
+            scoped = original.visible_to and original.share_override == "share" and projected.has_directory_target()
             if scoped or self.is_shared(original):
-                public = self._published(original)
+                public = self._published(projected)
                 self._published_by_id[public.source_id, original.id] = (original, public)
         # A SIP shortcut inherits the card's audience only where the account itself
         # is listed. Never guess which account to call on a multi-account card.
@@ -122,17 +194,6 @@ class ContactBook:
         self._rank_by_id: dict[str, int] = {}
         for i, c in enumerate(self._shared):
             self._rank_by_id.setdefault(c.id, i)
-
-        # e164 -> tier -> distinct contacts
-        index: dict[str, dict[int, dict[tuple[str, str], Contact]]] = {}
-        for c in kept:
-            tier = self._tier_of[c.source_id]
-            for number in c.numbers:
-                if number.e164:
-                    index.setdefault(number.e164, {}).setdefault(tier, {})[
-                        (c.source_id, c.id)
-                    ] = c
-        self._index = index
 
     def all(self) -> tuple[Contact, ...]:
         return self._all
@@ -158,8 +219,17 @@ class ContactBook:
 
     def group_lines(self, contact_id: str, viewer: str) -> bool:
         """Allow grouping without exposing the underlying contact or its key."""
-        audience = self._line_groups.get(contact_id)
-        return audience is not None and (not audience or viewer in audience)
+        audience = self._line_audiences.get(contact_id)
+        return contact_id in self._line_groups and (not audience or viewer in audience)
+
+    def line_contacts(self, viewer: str, visible: Iterable[str]) -> Iterable[Contact]:
+        """A contact whose only public TEL is an extension keeps its authorized name."""
+        if not self._projected or not self._line_audiences:
+            return
+        for identity in dict.fromkeys(visible):
+            audience = self._line_audiences.get(identity)
+            if identity in self._projected and audience is not None and (not audience or viewer in audience):
+                yield self._published(self._projected[identity])
 
     def linked_row_id(self, contact_id: str, viewer: str) -> str:
         """Resolve an account's local link to the row already published to this viewer."""
@@ -175,6 +245,7 @@ class ContactBook:
         return bool(self._personal)
 
     def is_shared(self, contact: Contact) -> bool:
+        contact = self.projected_contact(contact)
         if contact.visible_to:
             return False
         if not contact.has_directory_target() and (
@@ -218,37 +289,39 @@ class ContactBook:
         contact = self.caller_contact(caller)
         return contact.display_name() if contact else ""
 
+    def _number_key(self, number: str) -> str:
+        """Choose the number before applying source priority or viewer permissions.
+
+        A national match, even a hidden or ambiguous one, rules out guessing a
+        different country from the same digits. Explicit country codes stand alone.
+        """
+        return next((key for key in caller_keys(number, self._region) if key in self._index), "")
+
     def listed_number(self, number: str, viewer: str) -> tuple[Contact, str] | None:
         """Return the unique visible contact and its original spelling of this number."""
-        keys = caller_keys(number, self._region)
-        candidates = {identity for key in keys for tier in self._index.get(key, {}).values()
-                      for identity in tier}
+        key = self._number_key(number)
+        candidates = {identity for tier in self._index.get(key, {}).values() for identity in tier}
         # A manual directory-only card is published under the imported source.
         candidates.update(("imported", identity) for source, identity in tuple(candidates)
                           if source == MANUAL_SOURCE)
         match = None
         for _, contact in self.listed_contacts(viewer, candidates):
-            raw = next((item.raw for item in contact.numbers if item.e164 in keys), "")
+            raw = next((item.raw for item in contact.numbers if item.e164 == key), "")
             if raw:
                 if match is not None:
                     return None
                 match = contact, raw
         return match
 
+    def caller_candidates(self, caller: str) -> tuple[Contact, ...]:
+        """Return the matching owners in the highest priority source only."""
+        tiers = self._index.get(self._number_key(caller))
+        return tuple(tiers[min(tiers)].values()) if tiers else ()
+
     def caller_contact(self, caller: str) -> Contact | None:
         """Use the same unambiguous match for the name and the ringtone."""
-        keys = caller_keys(caller, self._region)
-        if not keys:
-            return None
-        for tier in range(self._tier_count):
-            for key in keys:
-                hits = self._index.get(key, {}).get(tier)
-                if not hits:
-                    continue
-                if len(hits) == 1:
-                    return next(iter(hits.values()))
-                return None
-        return None
+        hits = self.caller_candidates(caller)
+        return hits[0] if len(hits) == 1 else None
 
     def search(
         self,
@@ -268,7 +341,7 @@ class ContactBook:
             if shared is not None and ((c.source_id, c.id) in self._shared_keys) != shared:
                 continue
             if shared:
-                c = self._published(c)
+                c = self._published(self.projected_contact(c))
             if text and not self._matches(c, text, digits):
                 continue
             matched.append(c)

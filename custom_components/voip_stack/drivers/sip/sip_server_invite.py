@@ -177,6 +177,7 @@ class SipIncomingInvites:
             if invite is not None:
                 invite = replace(invite, **identity_fields(pending.identity),
                                  received_via_trunk=pending.identity.received_via_trunk,
+                                 caller_contact=pending.identity.caller_contact,
                                  caller_icon_uri=pending.identity.caller_icon_uri, icon_updates=pending.identity.icon_updates,
                                  trunk_id=pending.identity.trunk_id,
                                  outbound_trunk_id=pending.identity.outbound_trunk_id,
@@ -185,6 +186,7 @@ class SipIncomingInvites:
             if initial_invite is not None:
                 initial_invite = replace(initial_invite, **identity_fields(pending.identity),
                                          received_via_trunk=pending.identity.received_via_trunk,
+                                         caller_contact=pending.identity.caller_contact,
                                          caller_icon_uri=pending.identity.caller_icon_uri, icon_updates=pending.identity.icon_updates,
                                          trunk_id=pending.identity.trunk_id,
                                          outbound_trunk_id=pending.identity.outbound_trunk_id,
@@ -1042,6 +1044,7 @@ class SipIncomingInvites:
                                   inbound_media=original.inbound_media,
                                   caller_uri=original.caller_uri, caller_route=original.caller_route,
                                   received_via_trunk=original.received_via_trunk,
+                                  caller_contact=original.caller_contact,
                                   caller_icon_uri=original.caller_icon_uri, icon_updates=original.icon_updates,
                                   trunk_id=original.trunk_id,
                                   outbound_trunk_id=original.outbound_trunk_id,
@@ -1282,6 +1285,7 @@ class SipIncomingInvites:
                 signaling_transport=initial.signaling_transport,
                 received_via_trunk=initial.received_via_trunk,
                 inbound_media=initial.inbound_media,
+                caller_contact=initial.caller_contact,
                 caller_icon_uri=initial.caller_icon_uri, icon_updates=initial.icon_updates,
                 trunk_id=initial.trunk_id,
                 outbound_trunk_id=initial.outbound_trunk_id,

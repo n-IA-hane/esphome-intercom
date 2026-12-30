@@ -69,6 +69,11 @@ cannot shadow a phone, an extension or a short number, and it is not offered in
 the destination pickers. A rename or delete on the server therefore cannot break
 saved routing.
 
+One person can have several contact records. A vCard carries the details
+selected for transfer. CardDAV keeps each server's records separate and LDAP
+gives each phone a read-only view. Linking an account to a local contact
+keeps its SIP login, extension and forwarding rules on that account.
+
 ## Keep favorites short
 
 You have 900 customers. You want to see their names when they call, look up
@@ -185,6 +190,13 @@ recreating an account with the same login does not restore it.
 If a contact has just a linked account and no other number, look under
 **Extensions and services** for **Linked SIP account**. The account owns the
 extension. An additional number on the contact has its own visibility.
+
+Suppose Alex has extensions **205** and **206**. An imported file also lists
+**205** as a work number. Once you link those accounts, the phonebook and
+Assist offer **205** once, as an extension. Hiding that line also hides its
+duplicate number. Both the original file details and your private forwarding
+numbers stay on the contact. Standard LDAP phones still get separate rows for
+the available accounts and the contact's other public numbers.
 
 **Unlink from this contact** leaves the phone, extension and mailbox intact.
 Save to confirm. If that would leave an empty contact, add a number or link
@@ -354,14 +366,15 @@ overrides that source and survives the next sync.
 The common list is available to Home Assistant users through the
 `sensor.voip_phonebook` attributes and the standalone phonebook card.
 Account-specific entries are requested separately by the phone using that
-account. They are excluded from the common sensor. Assist uses the common
-directory. Administrators manage all entries in **Contacts**.
+account. They are excluded from the common sensor. Assist can offer the
+caller's own entries when it knows which account is calling. Otherwise it
+uses the common directory. Administrators manage all entries in **Contacts**.
 
 ### Precedence
 
-When two contacts share a number, the more specific source names the caller.
-Exact directory matches take priority, followed by normalized matches on panel
-contacts and then address books in the order shown on the **Sources** tab. Use the
+Exact SIP accounts and extensions take priority. For a matching phone number,
+caller identification checks panel contacts first, then address books in
+the order shown on the **Sources** tab. Use the
 arrow buttons to change that order. If two different contacts in the same tier
 have the same number, the lookup stops without selecting either contact.
 
@@ -371,6 +384,12 @@ you see the original SIP display name or, if absent, the original number.
 Withheld numbers remain private. Local authenticated phones keep their own
 explicit display names.
 
+The caller's photo and ringtone follow the contact identified when the call
+arrived. A refresh during ringing cannot give that call another person's
+photo, even if the name and number are identical. The answering account must
+still have permission to see the picture. For an outgoing call, the name
+and photo require one visible match for the number you dialed.
+
 ## Phone numbers and the home region
 
 Numbers are compared in international form. The **home region** tells VoIP Stack
@@ -379,9 +398,17 @@ Italy. It defaults to your Home Assistant country and is a setting at the bottom
 of the panel's **Sources** tab. Enter a two-letter region code such as `IT` or
 `US`. Changing it takes effect at once without a new sync.
 
-A number that cannot be read keeps only literal matching. Caller lookup also
-tries the digits of an incoming caller as an international number when the
-caller has no leading zero.
+With **IT** selected, a saved Italian mobile beginning with **327** takes
+priority over a Belgian number starting with **+32** and the same remaining
+digits. An explicit international prefix selects the country directly.
+Only when the national form has no match does VoIP Stack try a bare string
+of digits without a leading zero as an international number. A hidden or
+ambiguous national match prevents that fallback.
+
+Matching uses the complete number. Searching by the last few digits can
+find contacts, but those digits alone never identify a longer number.
+Service codes and post-dial digits are excluded from international number
+matching. Comparing numbers leaves the dialed form unchanged.
 
 ## The ESP contact limit
 
@@ -501,7 +528,10 @@ small square JPEG, and removes logos, sounds, keys and photos given as a URL.
 Files can contain up to 5,000 entries and 3 MiB of data. When only the photos make the file larger,
 they are left out and the panel says so. Split the file to keep them.
 
-**Merge** matches by ID, card UID, or name plus a common phone number. It
+**Merge** uses the contact ID or card UID first. Without a matching identifier,
+the name and a common phone number must point to a single contact. If two
+people named Alex share an office number, the preview reports a conflict.
+Use the intended contact's identifier to update that record. **Merge**
 keeps the existing sharing preference, enabled setting, photo and person link
 when the file supplies no replacement photo. An unchanged row is a duplicate.
 
@@ -554,12 +584,16 @@ document for service calls.
 
 ## Contact photos
 
-On an incoming call to a supported ESP display, VoIP Stack sends the picture
-of the **person linked to the calling SIP account**. Choose **Home Assistant person**
-in that account's editor. The picture link travels with the SIP call, even
-without LDAP or the optional `contact_photos` feature. If the person's picture
-is unavailable, the call carries no picture link. A matching name, phone
-number or folder image cannot supply this link.
+On an incoming call, a supported ESP display can receive a picture link
+with the SIP call, even without LDAP or the optional `contact_photos`
+feature. An internal caller can use the picture of the **person linked to
+the calling SIP account**. Choose **Home Assistant person** in the account's
+editor. Only an explicit link assigns a person to that account.
+
+An incoming trunk call can use the matching contact's picture if the
+answering account can see it. Anonymous calls carry no picture. See
+[Contact photos on phones](LDAP_PHONES.md#contact-photos) for SIP photos
+and the checks that apply to images supplied by another phone or provider.
 
 For the Contacts panel and the optional LDAP photos, the first available
 picture wins.

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 from itertools import chain
 import json
@@ -14,7 +15,7 @@ from typing import Any
 
 from ...core.sip import parse_sip_uri
 from ...pbx.contacts.book import ContactBook, ldap_contact_uid
-from ...pbx.contacts.model import Contact
+from ...pbx.contacts.model import MANUAL_SOURCE, Contact
 from ...pbx.contacts.numbers import dialable
 
 
@@ -78,6 +79,25 @@ def remote_numbers(contact: Contact) -> tuple[str, ...]:
         n for n in contact.numbers if n is not preferred
     ]
     return tuple(dict.fromkeys(d for d in (dialable(n.raw) for n in ordered) if d))
+
+
+def listed_row(row, book: ContactBook | None):
+    """Apply the same public alternatives to manual roster rows as to file contacts.
+
+    The PBX keeps its original routes. Only the sensor, card and LDAP views
+    drop TEL fields that already belong to an explicitly linked SIP line.
+    """
+    if book is None or row.metadata.get("contact_source") != MANUAL_SOURCE:
+        return row
+    contact = book.linked_listing(row.id)
+    if contact is None:
+        return row
+    if not contact.has_directory_target():
+        return None
+    metadata = {**row.metadata, "contact_numbers": [n.raw for n in contact.numbers],
+                "number_labels": number_labels(contact), "quick_dial": contact.quick_dial}
+    preferred = contact.preferred_number()
+    return replace(row, metadata=metadata, number=preferred.raw if preferred else "")
 
 
 def remote_roster_entry(contact: Contact, target=None) -> dict[str, Any]:

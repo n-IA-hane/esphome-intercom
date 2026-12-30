@@ -53,6 +53,61 @@ def test_called_number_accepts_country_prefix_changes_but_never_only_a_suffix(re
         assert book.caller_name(other) == ""
 
 
+def test_national_match_precedes_inferred_international_across_sources_and_visibility():
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
+    # Both are valid: an Italian mobile and a Belgian landline.
+    def row(source, name, value, **fields):
+        return Contact(name, source, name, numbers=with_e164([ContactNumber(value)], "IT"), **fields)
+
+    domestic = row("dav", "Italy", "+393271550103")
+    foreign = row(MANUAL_SOURCE, "Belgium", "+3271550103")
+    policies = {"dav": SourcePolicy("dav", 1, "all")}
+    book = ContactBook([domestic, foreign], policies, "IT")
+    directory = PhoneDirectory([RosterEntry(foreign.id, name=foreign.name, number="+3271550103",
+                                            metadata={"contact_source": MANUAL_SOURCE})])
+    directory.set_contact_book(book)
+    assert directory.caller_match("3271550103") == ("Italy", domestic)
+    assert directory.caller_match("+3271550103") == ("Belgium", foreign)
+    directory.replace([RosterEntry("mobile", name="Italy", number="3271550103",
+                                   metadata={"contact_source": MANUAL_SOURCE})])
+    directory.set_contact_book(ContactBook([domestic], policies, "IT"))
+    assert directory.caller_match("+3271550103") == ("", None)
+    assert directory.caller_match("3271550103") == ("Italy", domestic)
+    for dialed in ("3271550103", "00393271550103", "+39 327 155 0103"):
+        assert book.caller_contact(dialed) == domestic
+        assert book.listed_number(dialed, "desk") == (domestic, "+393271550103")
+    assert book.caller_contact("+3271550103") == foreign
+    assert book.listed_number("003271550103", "desk") == (foreign, "+3271550103")
+    private = row("dav", "Italy", "+393271550103", share_override="share", visible_to=("owner",))
+    book = ContactBook([private, foreign], policies, "IT")
+    assert book.listed_number("3271550103", "desk") is None
+    assert book.listed_number("3271550103", "owner")[0].name == "Italy"
+    other = row("dav", "Other", "3271550103")
+    book = ContactBook([domestic, other, foreign], policies, "IT")
+    assert book.caller_contact("3271550103") is None
+    assert book.listed_number("3271550103", "desk") is None
+    book = ContactBook([foreign], policies, "IT")
+    assert book.caller_contact("3271550103") == foreign
+    assert book.listed_number("3271550103", "desk") == (foreign, "+3271550103")
+
+
+@pytest.mark.parametrize("value", ["*3271550103", "3271550103#123", "3271550103,123", "3271550103;ext=123"])
+def test_features_and_post_dial_digits_are_not_subscriber_numbers(value):
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
+    contact = Contact("shop", MANUAL_SOURCE, "Shop", numbers=with_e164([ContactNumber("3271550103")], "IT"))
+    book = ContactBook([contact], {}, "IT")
+    directory = PhoneDirectory([RosterEntry("shop", name="Shop", number="3271550103",
+                                            metadata={"contact_source": MANUAL_SOURCE})])
+    directory.set_contact_book(book)
+    assert directory.caller_match(value) == ("", None)
+    assert book.listed_number(value, "desk") is None
+    assert not with_e164([ContactNumber(value)], "IT")[0].e164
+
+
 def mk(cid, source, name, *raws, **kw):
     numbers = with_e164([ContactNumber(raw=r) for r in raws], REGION)
     return Contact(id=cid, source_id=source, name=name, numbers=numbers, **kw)

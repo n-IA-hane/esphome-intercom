@@ -41,7 +41,9 @@ def visible_references(published, rows, book, viewer="", *, codes=FeatureCodes()
     """Detach group members and routing metadata only at the publication boundary."""
     # Resolve links only against rows actually being delivered to this audience.
     from ...pbx.contacts.model import MANUAL_SOURCE
+    from ..contacts.projection import listed_row
 
+    published = [item for row in published if (item := listed_row(row, book)) is not None]
     listed = {row.id for row in published if row.enabled and row.metadata.get("contact_source") in (MANUAL_SOURCE, "imported")}
     first_line = {}
 

@@ -128,9 +128,10 @@ def contact_choice(directory, entries, spoken, requested="", *, viewer, allowed,
         return None
     base, suffix = (name, "") if literal else _qualified(name)
     book = directory.contact_book
-    cards = chain(book.shared(), book.personal(viewer)) if book else ()
     visible = [row for row in entries if row.enabled and directory.listing_current(row)
                and (viewer in row.visible_to if row.visible_to else row.metadata.get("directory_shared", True))]
+    visible_links = (r.linked_contact_id for r in visible if r.linked_contact_id and _public_line(directory, r))
+    cards = chain(book.shared(), book.personal(viewer), book.line_contacts(viewer, visible_links)) if book else ()
     named = [row for row in visible if _matches(row.display_name, base)
              or _normalized(row.account_username or "") == base]
     owners = {row.linked_contact_id for row in named if row.linked_contact_id and _public_line(directory, row)}
@@ -165,18 +166,12 @@ def contact_choice(directory, entries, spoken, requested="", *, viewer, allowed,
             user, line = matched[0]
             return ContactChoice(line.display_name, user, "extension")
     destinations = dict.fromkeys(lines, "extension")
-    preferred = ""
+    preferred = book.preferred_line(linked_id) if linked_id and book else ""
+    if preferred not in lines:
+        preferred = ""
     labels = set()
     mobiles = []
     for number, label, explicit in public_number_choices(contact) if contact else ():
-        # A duplicate TEL field from an import cannot turn an extension into
-        # a work or mobile number. Keep an explicit preference for the line.
-        local = [r for r in entries if linked_id and r.linked_contact_id == linked_id
-                 and number in (r.extension, r.account_username)]
-        if local:
-            if explicit and len(local) == 1 and local[0].account_username in lines:
-                preferred = local[0].account_username
-            continue
         kind = _KIND.get(label, label)
         labels.add(kind)
         if kind == "mobile":

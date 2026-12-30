@@ -167,6 +167,7 @@ async def test_unique_private_number_names_peer_without_rewriting_original_from(
     from custom_components.voip_stack.core import sip
     from custom_components.voip_stack.core.sip import parse_sip_uri
     from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
+    from custom_components.voip_stack.ha.contacts.photo_http import offered_photo
     from custom_components.voip_stack.ha.sip.ingress import SipIngressPolicy
     from custom_components.voip_stack.drivers.sip.sip_server_state import SipInitialInvite
 
@@ -215,6 +216,25 @@ async def test_unique_private_number_names_peer_without_rewriting_original_from(
         remote(book_lab.source_id, "u2", "Dad", MOM)])
     assert admitted(f'"Provider Name" <sip:{MOM}@peer.example>').caller == "Provider Name"
     assert policy.identity_for_invite(request, anonymous).caller == MOM
+
+    original = remote(book_lab.source_id, "a", "Mom", MOM, share_override="share", photo="a" * 40)
+    book_lab.store.replace_partition(book_lab.source_id, [original])
+    named = policy.identity_for_invite(request, anonymous)
+    offer = incoming_presentation(hass, named, "", destination, None)
+    assert offer.caller_photo_ref == (original.source_id, original.id)
+    # A refresh between admission and a later dial attempt cannot substitute
+    # a namesake, even if both the display name and the number are unchanged.
+    replacement = remote(book_lab.source_id, "b", "Mom", MOM, share_override="share", photo="b" * 40)
+    book_lab.store.replace_partition(book_lab.source_id, [replacement])
+    assert incoming_presentation(hass, named, "", destination, None).caller_photo_ref is None
+    assert incoming_presentation(hass, private, "", destination, None).caller_photo_ref is None
+    fresh = policy.identity_for_invite(request, anonymous)
+    renewed = incoming_presentation(hass, fresh, "", destination, None)
+    assert offered_photo(hass, "bedroom1", renewed.caller_photo_ref, caller=renewed.caller_contact) == replacement.photo
+    # Keep the UID and photo but move the number after the offer was created.
+    moved = replace(replacement, numbers=(replace(replacement.numbers[0], raw="+9613222222"),))
+    book_lab.store.replace_partition(book_lab.source_id, [moved])
+    assert not offered_photo(hass, "bedroom1", renewed.caller_photo_ref, caller=renewed.caller_contact)
 
 
 async def test_assist_resolves_number_less_remote_contact_to_its_sip_uri(hass, book_lab, monkeypatch):

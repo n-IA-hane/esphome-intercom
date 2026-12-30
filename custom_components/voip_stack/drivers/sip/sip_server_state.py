@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from ...pbx.plan.phone_directory import CallerReference
     from ...pbx.plan.roster import RosterEntry
     from .trunk_media import InboundTrunkMedia
 
@@ -160,6 +161,7 @@ class SipInvite:
     audio_offer_plan: OfferPlan | None = field(default=None, repr=False)
     audio_compatibility: MediaCompatibility | None = field(default=None, repr=False)
     audio_evidence: PeerEvidence | None = field(default=None, repr=False)
+    caller_contact: CallerReference | None = field(default=None, repr=False, kw_only=True)
     caller_icon_uri: str = field(default="", repr=False, kw_only=True)
     icon_updates: IconUpdates | None = field(default=None, repr=False, compare=False, kw_only=True)
     inbound_media: InboundTrunkMedia | None = field(default=None, repr=False, compare=False, kw_only=True)
@@ -306,6 +308,7 @@ class SipInitialInvite:
     audio_offer_plan: OfferPlan | None = field(default=None, repr=False)
     audio_compatibility: MediaCompatibility | None = field(default=None, repr=False)
     audio_evidence: PeerEvidence | None = field(default=None, repr=False)
+    caller_contact: CallerReference | None = field(default=None, repr=False, kw_only=True)
     caller_icon_uri: str = field(default="", repr=False, kw_only=True)
     icon_updates: IconUpdates | None = field(default=None, repr=False, compare=False, kw_only=True)
     inbound_media: InboundTrunkMedia | None = field(default=None, repr=False, compare=False, kw_only=True)

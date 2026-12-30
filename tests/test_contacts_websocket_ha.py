@@ -724,6 +724,27 @@ async def test_import_numbers_shared_in_file_and_with_existing(hass, ws):
     assert [c["incoming"] for c in replace_preview["conflicts"]] == ["b"]
 
 
+@pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
+async def test_merge_requires_one_owner_for_a_shared_name_and_number(ws, order):
+    from dataclasses import replace
+
+    stored = [replace(manual(key, "Alex", "+9613123456"), directory_only=True, organization=key.upper())
+              for key in order]
+    ws.store.upsert_manual(stored)
+    original = ws.store.contacts("manual")
+    card = "BEGIN:VCARD\nVERSION:3.0\nUID:z\nFN:Alex\nORG:Updated\nTEL:03123456\nEND:VCARD\n"
+    preview = ok(await ws.call("import_preview", format="vcf", content=card))
+    assert [row["incoming"] for row in preview["conflicts"]] == ["z"]
+    assert not preview["duplicates"]
+    failed(await ws.call("import_commit", mode="merge", contacts=preview["contacts"],
+                         revision=preview["revision"]), "namespace_conflict")
+    assert ws.store.contacts("manual") == original
+    # An explicit identifier still resolves a single record.
+    direct = ok(await ws.call("import_preview", format="vcf", content=card.replace("UID:z", "UID:b")))
+    assert not direct["conflicts"]
+    assert [row["existing_id"] for row in direct["duplicates"]] == ["b"]
+
+
 async def test_import_same_name_twice_in_one_batch(hass, ws):
     content = vcf(("t1", "Twin", "+9613111111"), ("t2", "twin", "+9613222222"), ("t3", "Solo", "+9613333333"))
     preview = ok(await ws.call("import_preview", format="vcf", content=content))
