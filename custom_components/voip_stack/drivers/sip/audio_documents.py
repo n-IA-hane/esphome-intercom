@@ -38,8 +38,17 @@ class DocumentLink(ApplicationPcmAttachment):
         self.wait_output = WaitingOutput()
 
     def select_wait(self, document, kind, country):
+        previous = self.wait_output.target
         self.wait_output.stop()
-        self.direction(self.gate)
+        if not kind and previous is None:
+            return
+        if (kind == "ringback" and not document
+                and self.wait_output.defer_for_voice(self.playout, lambda: self.select_wait(document, kind, country))):
+            return
+        if document or not kind and previous is self:
+            self.documents.reset(self.key)
+        else:
+            self.direction(self.gate)
         if not kind:
             return
         def current():
@@ -120,6 +129,7 @@ class DocumentLink(ApplicationPcmAttachment):
                 self.port.recording.document(frame, self.playout.audio_format)
 
     def _emit_tick(self, fmt, ready):
+        self.wait_output.on_playout_tick()
         if self.wait_output.target is self.audio_leg:
             return False
         if self.encoded:

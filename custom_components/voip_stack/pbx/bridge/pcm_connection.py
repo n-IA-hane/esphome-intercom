@@ -151,12 +151,18 @@ class PcmDuplexConnection:
             if not prepared.attachment.current:
                 continue
             if port is target and port.can_send:
-                self._discontinuity(port)
-                port.reset_pcm_input()
+                if (kind == "ringback" and (playout := self._playout.get(port)) is not None
+                        and self.wait_output.defer_for_voice(playout, partial(self._select_wait, target, kind, country))):
+                    return
+                send = getattr(port, "send_waiting_frame", None)
+                if send is None:
+                    self._discontinuity(port)
+                    port.reset_pcm_input()
+                    send = port.send_pcm
                 selected, token = port, prepared.attachment
                 self.wait_output.start(selected, kind, country,
                     current=lambda: token.current and not self._stopped,
-                    output_format=lambda: selected.output_format, send=selected.send_pcm)
+                    output_format=lambda: selected.output_format, send=send)
         for port, prepared in zip(ports, self.prepared_attachments[:2]):
             if prepared.attachment.current and (sync := getattr(port, "sync_direct", None)) is not None:
                 sync()
@@ -349,6 +355,7 @@ class PcmDuplexConnection:
                 if now < deadlines[index]:
                     continue
                 port.tick_pcm()
+                self.wait_output.on_playout_tick()
                 format = port.output_format
                 if self.wait_output.target is port:
                     deadlines[index] = now + format.frame_ms / 1000

@@ -309,8 +309,13 @@ class FrameAudioPort(MediaPort[None, bytes]):
         return len(self._tx_frames)
 
     def reset_pcm_input(self):
+        from ...core.transactions import preserve
+
+        # A tentative handoff must be able to return the preceding caller's
+        # complete frames and any unconsumed microphone fragment together.
+        preserve(self, "_output_converter", "_tx_frames")
         self._output_converter = None
-        self._tx_frames.clear()
+        self._tx_frames = deque()
 
     def queue_pcm(self, pcm: bytes, source_format: AudioFormat) -> int:
         if self.closed or self.quiesced:
@@ -333,7 +338,17 @@ class FrameAudioPort(MediaPort[None, bytes]):
     def send_queued_pcm(self) -> int:
         if not self._tx_frames:
             return 0
-        frame = self._tx_frames.popleft()
+        return self._send_frame(self._tx_frames.popleft())
+
+    def send_waiting_frame(self, frame: bytes, fmt: AudioFormat) -> int:
+        """Play an already-clocked frame without replacing the live speech converter."""
+        if self._tx_frames:
+            return self.send_queued_pcm()
+        if fmt != self.output_format or len(frame) != fmt.nominal_frame_bytes:
+            return 0
+        return self._send_frame(frame)
+
+    def _send_frame(self, frame: bytes) -> int:
         lease = self.document
         if not self.can_send:
             self.tx_suppressed += 1

@@ -16,6 +16,7 @@ from ..audio_format import LOCAL_PCM_FORMAT, AudioFormat, PcmFormat
 from ..audio_pcm import PcmFrameConverter
 from ..task_runtime import create_deferred_task
 from ..utilities.queue_utils import put_drop_oldest
+from .pcm_playout import PcmPlayout
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,8 +53,24 @@ class WaitingOutput:
         self.target: object | None = None
         self.progress: ProgressFrames | None = None
         self._tasks: set[asyncio.Task[None]] = set()
+        self._pending: tuple[PcmPlayout, Callable[[], None]] | None = None
+
+    def defer_for_voice(self, playout: PcmPlayout, start: Callable[[], None]) -> bool:
+        """Keep the live microphone's playout clock until its last audible frame."""
+        if any(audible(frame, playout.audio_format) for frame in playout.frames):
+            self._pending = (playout, start)
+            return True
+        return False
+
+    def on_playout_tick(self) -> None:
+        if self._pending is not None:
+            playout, start = self._pending
+            if not any(audible(frame, playout.audio_format) for frame in playout.frames):
+                self._pending = None
+                start()
 
     def stop(self) -> None:
+        self._pending = None
         self.target = None
         self.progress = None
         for task in self._tasks:
@@ -89,6 +106,11 @@ class WaitingOutput:
             loop = asyncio.get_running_loop()
             converter = None
             deadline = loop.time()
+            if kind == "ringback":
+                # Wait until the next complete playout interval. Live speech
+                # arriving on the existing bridge then wins before the first
+                # local frame, including a one-turn 180 followed by a 200.
+                deadline += max(LOCAL_PCM_FORMAT.frame_ms, output_format().frame_ms) / 1000
             audio = (progress.stream() if progress is not None else
                      hold_tone_audio() if kind == "hold" else ringback_audio(country))
             async with aclosing(audio) as source:

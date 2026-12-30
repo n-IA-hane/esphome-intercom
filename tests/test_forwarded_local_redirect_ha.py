@@ -40,8 +40,15 @@ def _add_group(lab, members):
 
 
 @pytest.mark.parametrize("group", [False, True], ids=["account", "group"])
-@pytest.mark.parametrize("answered", [False, True], ids=["ringing-source", "answered-source"])
-async def test_forward_to_redirecting_account_preserves_the_source_and_pcm(lab, monkeypatch, group, answered):
+@pytest.mark.parametrize(("answered", "delayed"), [(False, False), (True, False), (True, True)],
+                         ids=["ringing-source", "answered-source", "answered-source-delayed"])
+async def test_forward_to_redirecting_account_preserves_the_source_and_pcm(lab, monkeypatch, group, answered, delayed):
+    from custom_components.voip_stack.core import rtp
+    from .support.answered_ringback import assert_italian_ringback, check_sip_progress
+
+    lab.hass.config.country = "IT"
+    target = lab.phones[1]
+    target.auto_answer = not delayed
     initial = await initial_ha_account(lab)
     port = lab.runtime.transport_config["sip_port"]
     _redirect_phone(monkeypatch, lab.phones[0], [f"<sip:bedroom1@127.0.0.1:{port}>"])
@@ -61,6 +68,16 @@ async def test_forward_to_redirecting_account_preserves_the_source_and_pcm(lab, 
             assert source_leg.media is lab.calls.get_leg_media(call_id, caller.dialog_ids.call_id)
         task = await lab.runtime.forwarding.forward(call_id=call_id,
             destination="Redirect team" if group else "bedroom0", on_failure="terminate")
+        if delayed:
+            await asyncio.wait_for(target.invited.wait(), 2)
+            async with asyncio.timeout(1):
+                while True:
+                    payload = rtp.parse_packet(await lab.hass.loop.sock_recv(audio, 4096)).payload
+                    if any(payload):
+                        assert_italian_ringback(payload, network=True)
+                        break
+            assert not task.done() and not target.answered.is_set()
+            target.answer()
         await task
         if not answered:
             assert await caller.wait_for_final(timeout=3) == "in_call"
@@ -69,7 +86,9 @@ async def test_forward_to_redirecting_account_preserves_the_source_and_pcm(lab, 
         assert len(lab.phones[0].invites) == len(lab.phones[1].invites) == 1
         assert not lab.runtime.endpoints.require("bedroom0").active_call_id
         assert lab.runtime.endpoints.require("bedroom1").active_call_id == call_id
-        await _sip_pcm(lab, caller, lab.phones[1], audio)
+        if answered:
+            await check_sip_progress(target, audio)
+        await _sip_pcm(lab, caller, target, audio)
         assert caller.bye()
         async with asyncio.timeout(3):
             while lab.calls.sessions:

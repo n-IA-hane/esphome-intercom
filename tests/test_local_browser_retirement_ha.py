@@ -102,7 +102,10 @@ async def test_outgoing_browser_redirect_fault_preserves_exact_sip_receiver_and_
     from custom_components.voip_stack.pbx.bridge import connection as membership
     from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 
+    from .support.answered_ringback import check_document_progress
+
     lab = browser_lab
+    lab.hass.config.country = "IT"
     original_peer = lab.phones[0]
     original_peer.auto_answer = False
     original_peer.answer_on_cancel = failure == "after_publication"
@@ -237,6 +240,7 @@ async def test_outgoing_browser_redirect_fault_preserves_exact_sip_receiver_and_
         # same protocol with an encoded output queue for the PCM witness.
         from .test_local_source_runtime import microphone
         caller_document = lab.documents["browser"]
+        check_document_progress(caller_document)
         pcm = b"\x3c\x00" * (port.output_format.nominal_frame_bytes // 2)
         microphone(caller_document, pcm)
         async with asyncio.timeout(2):

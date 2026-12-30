@@ -277,3 +277,64 @@ async def test_retained_browser_hears_ringing_after_referrer_bye(trunks, worker,
             await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(
                 lab.calls.terminate_call_wait, "test_done"))
         await drain_tasks(lab.browser_tasks)
+
+
+@pytest.mark.parametrize("worker", [False, True], indirect=True)
+async def test_connected_transfer_finishes_buffered_document_speech_before_ringback(lab, worker, hass_admin_user):
+    """Preserve sixteen 10 ms microphone blocks across the first 180 and the RTP clock."""
+    from types import SimpleNamespace
+    from aiohttp import WSMsgType
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from .native_document_test_inputs import begin_call, drain_tasks, register_documents
+    from .support.answered_ringback import assert_italian_ringback
+
+    lab.hass.config.country = "IT"
+    desk = PhoneEndpoint("desk", "Desk", username="desk", kind=EndpointKind.BROWSER,
+        device_id="device-desk", availability="available", capabilities=frozenset({"audio"}))
+    context = await register_documents(lab, (desk,), hass_admin_user, ("desk-doc",))
+    tasks = []
+    waiting, target = lab.phones
+    target.auto_answer = False
+    try:
+        session, document, command = await begin_call(lab, desk, "bedroom0",
+            "desk-doc", context, tasks, receive_video=False)
+        await command
+        await until(lambda: session.state == "in_call")
+
+        async def receive():
+            raw, _ = await asyncio.wait_for(waiting.audio.get(), 1)
+            samples = struct.unpack(">320h", rtp.parse_packet(raw).payload)
+            # Sample each 10 ms block away from the resampler transitions.
+            return samples[80], samples[240]
+
+        for index in range(16):
+            frame = struct.pack("<h", 4000 + 100 * index) * 480
+            document.socket.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY,
+                data=audio_ws.encode_audio_frame(frame)))
+        async with asyncio.timeout(1):
+            while (block := await receive()) == (0, 0):
+                pass
+        samples = list(block)
+        transfer = asyncio.create_task(lab.hass.services.async_call("voip_stack", "transfer", {
+            "device_id": desk.device_id, "call_id": session.call_id, "destination": "bedroom1"},
+            blocking=True, return_response=True, context=context))
+        tasks.append(transfer)
+        await asyncio.wait_for(target.invited.wait(), 2)
+        while len(samples) < 16:
+            samples.extend(await receive())
+        assert all(abs(n - (4000 + 100 * i)) <= 1 for i, n in enumerate(samples)), samples
+        async with asyncio.timeout(1):
+            while True:
+                raw, _ = await waiting.audio.get()
+                frame = rtp.parse_packet(raw).payload
+                if any(frame):
+                    assert_italian_ringback(frame, network=True)
+                    break
+        target.final_status = 486
+        target.answer()
+        assert not (await transfer)["success"]
+    finally:
+        for active in list(lab.calls.sessions.values()):
+            await lab.calls.terminate_call_wait(active.call_id, intent=legacy_intent_for(
+                lab.calls.terminate_call_wait, "test_done"))
+        await drain_tasks(tasks)
