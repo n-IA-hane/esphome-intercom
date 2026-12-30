@@ -8,6 +8,7 @@ from homeassistant.helpers.translation import async_get_translations
 import pytest
 
 from custom_components.voip_stack.core import sip
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 from custom_components.voip_stack.ha.assist import receptionist
 from custom_components.voip_stack.ha.assist.assist_call_tools import current_call_tools
 from custom_components.voip_stack.ha.configuration.assist_profiles import ASSIST_SUBENTRY
@@ -19,6 +20,7 @@ from .test_assist_profiles_ha import (
     provider as provider, queue_lab as queue_lab, trunks as trunks, wait_for_bridge, wait_until,
 )
 from .test_automation_originate_ha import assert_call_resources_released
+from .test_peer_trunk_ingress_ha import bind_peer, peer_client
 
 pytestmark = pytest.mark.ha
 
@@ -105,6 +107,71 @@ async def test_receptionist_may_try_405_without_granting_its_forward_to_401(conv
     assert not other.invites and not lab.queue_events
     assert session.routing_permissions.allowed_routes == {approved, "ring:sales"}
     await caller.terminate()
+    await wait_until(lambda: not lab.calls.sessions)
+    assert_call_resources_released(lab)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize(("edit", "status"), [
+    ("remove_destination", None), ("stop_forwarding", 486), ("delete_profile", 503), ("other_profile", 486),
+])
+async def test_receptionist_rechecks_its_profile_before_a_personal_diversion(conversations, edit, status):
+    """The first phone is already ringing when an administrator edits the profile."""
+    lab = conversations
+    profile = lab.entry.subentries[lab.public.identity]
+    routes = ["phone:" + lab.runtime.endpoints.subentry_ids[name] for name in ("bedroom0", "bedroom1")]
+    lab.hass.config_entries.async_update_subentry(lab.entry, profile, data={**profile.data, "destinations": routes})
+    diversion = PhoneDestination("contact", "bedroom1")
+    lab.runtime.endpoints.update("bedroom0", policy=PhonePolicy(
+        no_answer=diversion, busy=diversion, unavailable=diversion, ringing_timeout=1))
+    desk, other = lab.phones
+    desk.auto_answer = False
+    bind_peer(lab)
+    caller = peer_client("UDP")
+    caller.transport, caller.protocol = await lab.hass.loop.create_datagram_endpoint(
+        lambda: SipDatagramQueueProtocol(caller.queue), local_addr=("127.0.0.7", 0))
+    caller.local_sip_port = caller.transport.get_extra_info("sockname")[1]
+    try:
+        state = await caller.invite(target="404", remote_host="127.0.0.1",
+            remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
+        if state == "ringing":
+            state = await caller.wait_for_final(timeout=3)
+        assert state == "in_call"
+        session = lab.calls.get_session(caller.dialog_ids.call_id)
+        assert session.routing_origin.inbound_trunk_id == "remote" and session.routing_permissions.external_participant
+        application = session.control.application
+        context = call_context(application.conversation.context)
+        api = await llm.async_get_api(lab.hass, receptionist.API_ID, context)
+        tool = next(tool for tool in api.tools if tool.action == "transfer")
+        transfer = asyncio.create_task(tool.async_call(lab.hass, llm.ToolInput(
+            tool.name, {"destination": "bedroom0"}), context))
+        await asyncio.wait_for(desk.invited.wait(), 2)
+        assert not other.invites
+        profile = lab.entry.subentries[lab.public.identity]
+        if edit == "other_profile":
+            lab.hass.config_entries.async_remove_subentry(lab.entry, lab.office.identity)
+        elif edit == "delete_profile":
+            lab.hass.config_entries.async_remove_subentry(lab.entry, profile.subentry_id)
+        else:
+            change = {"destinations": routes[:1]} if edit == "remove_destination" else {"follow_account_forwarding": False}
+            lab.hass.config_entries.async_update_subentry(lab.entry, profile, data={**profile.data, **change})
+        if status:
+            desk.final_status = status
+            desk.answer()
+        result = (await asyncio.wait_for(transfer, 4)).data
+        assert len(desk.invites) == 1
+        if edit == "other_profile":
+            assert result == {"status": "connected"}
+            assert await wait_for_bridge(lab, session.call_id) is session
+            assert [sip.parse_sip_uri(request.uri).user for request in other.invites] == ["bedroom1"]
+        else:
+            assert not other.invites
+            assert result == {"status": "not_answered", "resumed": True}
+            assert session.control.application is application and not application.conversation.detached
+            assert not current_call_tools(lab.hass, context.context, telephone_only=True)
+    finally:
+        await caller.terminate()
+        await caller.close()
     await wait_until(lambda: not lab.calls.sessions)
     assert_call_resources_released(lab)
 

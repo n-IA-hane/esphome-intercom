@@ -565,7 +565,8 @@ class _ForwardAdmission:
         if source.session.routing_permissions.allowed_routes is not None:
             from ...assist.transfer_policy import require_allowed_route
             from ...runtime.entry import require_runtime_data
-            require_allowed_route(require_runtime_data(hass), decision, source.session.routing_permissions)
+            require_allowed_route(require_runtime_data(hass), decision, source.session.routing_permissions,
+                                  application=source.application)
         if self.pickup_claim is not None:
             self.validate_pickup()
         self.check_external_route(decision, *resolution.forwarded_endpoint_ids)

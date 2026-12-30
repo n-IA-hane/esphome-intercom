@@ -226,8 +226,17 @@ def _queue_handoff(runtime, decision, selected):
     return False
 
 
-def require_allowed_route(runtime, decision, permissions):
+def require_allowed_route(runtime, decision, permissions, *, application=None):
     selected = permissions.allowed_routes
+    if selected is not None and application is not None:
+        from .assist_application import AssistCall
+        from ..configuration.assist_profiles import profile_current
+
+        # A failed offer can return to Reception and start another leg
+        # without a new tool call. Its original profile must still be valid.
+        if isinstance(application, AssistCall) and not profile_current(application.hass, application.profile):
+            raise PlanAdmissionError(TerminalReason.FORBIDDEN,
+                "The telephone assistant's permissions have changed", code="destination_not_allowed")
     if (selected and decision.action is RouteAction.VOICEMAIL and decision.entry
             and (mailbox := decision.entry.mailbox) and mailbox.mode is MailboxMode.DEPOSIT):
         owner = runtime.endpoints.subentry_ids.get(mailbox.endpoint_id)
