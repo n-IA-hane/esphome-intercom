@@ -1850,8 +1850,12 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
 
 
     def _advertise_media(self, body: str, endpoints=None) -> str:
-        from ...core.media_address import apply_media_endpoints
-        return apply_media_endpoints(body, self.media_endpoints if endpoints is None else endpoints)
+        from ...core.media_address import advertise_local_sdp, apply_media_endpoints
+        if endpoints is None:
+            endpoints = self.media_endpoints
+        if audio := endpoints.get("audio"):
+            body = advertise_local_sdp(body, self.advertised_ip, audio.host)
+        return apply_media_endpoints(body, endpoints)
 
 
     @property
