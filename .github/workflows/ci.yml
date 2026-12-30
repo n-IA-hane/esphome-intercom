@@ -267,6 +267,41 @@ jobs:
           path: test-results/mipi-sdk${{ matrix.sdk_boundary }}*
           if-no-files-found: error
 
+  # The complete set of transfer paths runs independently of the ordinary
+  # HA tests so waiting for real SIP answers does not delay their results.
+  queue-journeys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        origin: [trunk, extension]
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.14"
+          check-latest: true
+          cache: pip
+      - name: Install native Home Assistant dependencies
+        run: |
+          python -m pip install uv==0.13.7
+          uv pip install --system -r requirements-ha-test.txt
+      - name: Follow callers through queues, automations, groups and the receptionist
+        env:
+          ORIGIN: ${{ matrix.origin }}
+        run: |
+          python -m pytest -q --tb=short --maxfail=0 tests/test_queue_call_paths_ha.py \
+            -k "$ORIGIN" --junitxml="test-results/journeys-$ORIGIN.xml"
+          python scripts/check_test_results.py --expected 301 "test-results/journeys-$ORIGIN.xml"
+      - name: Preserve route results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: queue-journeys-${{ matrix.origin }}
+          path: test-results/journeys-*.xml
+          if-no-files-found: error
+
   home-assistant:
     needs: coordinated-sources
     runs-on: ubuntu-latest
@@ -351,7 +386,7 @@ jobs:
         run: python scripts/check_test_results.py test-results/call-smoke.xml
       - name: Run Home Assistant suite
         env:
-          PYTEST_ADDOPTS: --junitxml=test-results/home-assistant.xml -ra
+          PYTEST_ADDOPTS: --junitxml=test-results/home-assistant.xml -ra --deselect=tests/test_queue_call_paths_ha.py
           VOIP_PHONE_PROFILE_CATALOG_PATH: ${{ github.workspace }}/../voip-stack-phone-profiles
         run: PYTHON=python HA_PYTHON=python scripts/test_suite.sh ha --keep-going
       - name: Require executed Home Assistant tests

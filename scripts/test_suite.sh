@@ -827,6 +827,11 @@ PY
       tests/test_sip_phone_transfers_ha.py::test_attended_transfer_reuses_destination_and_delivers_duplex_audio
       tests/test_shared_account_fork_ha.py::test_source_cancel_stops_both_shared_contacts_and_releases_all_owners
       tests/test_shared_account_fork_ha.py::test_ha_winner_acknowledges_and_retires_late_sip_200_without_losing_claim
+      tests/test_call_wait_audio_ha.py::test_unstaffed_trunk_to_empty_automation_hears_only_the_greeting
+      'tests/test_call_wait_audio_ha.py::test_music_repeats_sample_exactly_until_answer[partial-frame-True]'
+      tests/test_answered_ringing_ha.py
+      tests/test_answered_progress_ha.py::test_one_offer_at_a_time_can_play_and_the_next_can_take_over
+      tests/test_assist_repeat_calls_ha.py::test_empty_transcripts_silently_reopen_the_same_call
       -q --tb=short
     )
     ;;

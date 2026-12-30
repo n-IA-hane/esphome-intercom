@@ -33,11 +33,14 @@ def check_report(path: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--expected", type=int, help="Require this many executed cases per report")
     parser.add_argument("reports", nargs="+", type=Path)
     args = parser.parse_args()
     try:
         for path in args.reports:
             count = check_report(path)
+            if args.expected is not None and count != args.expected:
+                raise ValueError(f"{path}: expected {args.expected} cases, found {count}")
             print(f"{path}: {count} successful test cases, no skipped/error/failure results")
     except (OSError, ET.ParseError, ValueError) as error:
         print(error, file=sys.stderr)

@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 REQUIRED_CI_JOBS = frozenset({
     "source-channel", "coordinated-sources", "software", "home-assistant",
+    "queue-journeys (trunk)", "queue-journeys (extension)",
     "browser-presentation", "assist-media-host", "documentation", "editorial",
     "mipi-driver-host (5)", "mipi-driver-host (6)", "box-v2-firmware",
     "box-v2-voip-only-firmware", "ws3-public-firmware",

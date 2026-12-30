@@ -17,6 +17,7 @@ Assistant API tests use the matching environment in
 ./scripts/test_suite.sh software-full
 ./scripts/test_suite.sh peer
 ./scripts/test_suite.sh coverage
+./scripts/test_suite.sh calls
 ./scripts/test_suite.sh ha
 ./scripts/test_suite.sh js-runtime
 ./scripts/test_suite.sh browser
@@ -26,6 +27,17 @@ Assistant API tests use the matching environment in
 Tests stop at the first failure by default. Use `--keep-going` only when an
 independent failure inventory is useful. Use `--seed N` to reproduce generated
 state-machine cases.
+
+`calls` follows a small set of callers through answer, hold, transfer and
+hangup. For the complete queue journey matrix, run
+`"$HA_PYTHON" -m pytest tests/test_queue_call_paths_ha.py`. CI runs the same
+301 reachable paths for an incoming trunk and for a local extension. Each
+path stops when someone answers. Otherwise the caller reaches a ring group
+directly or through a native HA automation. If nobody in the group answers,
+the receptionist transfers the caller. The test checks the audio reaching
+the caller, the destination, whether the same conversation resumes on
+failure and which resources remain after hangup. The phones and the
+conversation provider are simulated. No live trunk or AI account is needed.
 
 `software-full` runs serially by default. CI splits it into the shards planned
 by `scripts/software_shards.py`: each test file belongs to exactly one shard,

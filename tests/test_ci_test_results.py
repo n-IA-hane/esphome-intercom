@@ -35,3 +35,12 @@ def test_ci_rejects_missing_report(tmp_path):
                             capture_output=True, text=True, timeout=5)
     assert result.returncode == 1
     assert 'missing.xml' in result.stderr
+
+
+@pytest.mark.parametrize("expected,exit_code", [(2, 0), (3, 1)])
+def test_ci_requires_each_origin_to_complete_its_matrix(tmp_path, expected, exit_code):
+    path = tmp_path / "journeys.xml"
+    path.write_text('<testsuite><testcase name="first"/><testcase name="second"/></testsuite>')
+    result = subprocess.run([sys.executable, str(CHECKER), "--expected", str(expected), str(path)],
+                            capture_output=True, text=True, timeout=5)
+    assert result.returncode == exit_code, result.stdout + result.stderr
