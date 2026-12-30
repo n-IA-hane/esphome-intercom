@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping
 from ...pbx.plan.directory import media_destination
 from ...pbx.plan.durations import validate_duration
 from ...pbx.plan.roster import RosterEntry
-from .config_validation import RouteOccupancy, conflicting_route
+from .config_validation import GROUP_ALIAS_FIELDS, RouteOccupancy, conflicting_route, mapping_route_aliases
 
 
 def _entry_mapping(entry: RosterEntry) -> dict[str, object]:
@@ -105,8 +105,6 @@ def bulk_namespace_conflicts(
     later one. ``field`` is the first of id, name, extension, number that
     conflicts and ``owner`` is the display name of whoever holds the route.
     """
-    from .config_validation import RouteOccupancy
-
     occupied = RouteOccupancy([*existing, *(_entry_mapping(item) for item in existing_manual)])
     conflicts: list[tuple[int, str, str]] = []
     for index, entry in enumerate(entries):
@@ -117,7 +115,15 @@ def bulk_namespace_conflicts(
                 conflicts.append((index, field, owner))
                 break
         else:
-            occupied.add(mapping)
+            # Later imports only ask route_conflict about accepted contacts.
+            # Keep the full registration path for rows that also declare groups.
+            if any(field in entry.metadata for field in GROUP_ALIAS_FIELDS):
+                occupied.add(mapping)
+                continue
+            label = entry.display_name.strip()
+            for key in mapping_route_aliases(mapping):
+                occupied.routes.add(key)
+                occupied.owners.setdefault(key, label)
     return conflicts
 
 

@@ -137,7 +137,8 @@ def plan_import(
                 continue
             target = _merge(match, item)
         else:
-            target = replace(item, id=unique_id(item.id, taken))
+            identity = unique_id(item.id, taken)
+            target = item if identity == item.id else replace(item, id=identity)
             if match is not None:
                 # External editors may discard sharing fields. Replacing the list
                 # must never silently publish a previously hidden contact.
