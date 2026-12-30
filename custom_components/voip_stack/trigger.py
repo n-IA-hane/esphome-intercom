@@ -121,7 +121,7 @@ class VoipCallTrigger(Trigger):
         if self._kind == "call_unanswered":
             registration.unanswered_trigger_filters[self] = dict(self._options)
 
-        async def finish(task, execution):
+        async def finish(task, execution, offered_policy):
             try:
                 result = await task
             except asyncio.CancelledError:
@@ -133,6 +133,8 @@ class VoipCallTrigger(Trigger):
                 from .ha.diagnostics.keypad import finish_choice
                 finish_choice(self._hass, execution)
                 execution.active = False
+                if offered_policy is not None:
+                    offered_policy.pending_handlers -= 1
                 if execution.route_window is not None:
                     execution.route_window.complete(execution.route_actor)
             registry = call_registry(self._hass)
@@ -141,10 +143,20 @@ class VoipCallTrigger(Trigger):
             ):
                 return
             application = registry.resource_for(execution.token.call_id, "automation")
-            if application is None or application.controller != execution.controller:
+            if application is None:
+                return
+            if offered_policy is not None and application.policy is not offered_policy:
                 return
             call = application.policy.call
             if not call.current:
+                return
+            if application.controller != execution.controller:
+                # All matching native handlers finished without taking control.
+                # A missing handler still needs the contact's ordinary timer.
+                if (offered_policy is not None and not offered_policy.pending_handlers
+                        and not application.controller and offered_policy.settings.fallback
+                        and not call.outgoing and offered_policy.deadline is not None):
+                    await application.expire()
                 return
             if result is None:
                 await application.expire()
@@ -206,6 +218,12 @@ class VoipCallTrigger(Trigger):
                 and context is not None
             ):
                 execution.ringing_guard = (context.sequence, session.callee)
+            offered_policy = None
+            if (self._kind == "call_received" and automation_event_type(payload) == "automation_requested"
+                    and session is not None):
+                application = registry.resource_for(token.call_id, "automation")
+                if application is not None and not application.controller:
+                    offered_policy = application.policy
             binding = current_execution.set(execution)
             try:
                 task = run_action(
@@ -219,7 +237,10 @@ class VoipCallTrigger(Trigger):
                 raise
             finally:
                 current_execution.reset(binding)
-            observer = self._hass.async_create_task(finish(task, execution))
+            if offered_policy is not None:
+                offered_policy.pending_handlers += 1
+            # Run after dispatch of all listeners, even for an empty HA branch.
+            observer = self._hass.async_create_task(finish(task, execution, offered_policy), eager_start=False)
             runs.add(observer)
             observer.add_done_callback(runs.discard)
 

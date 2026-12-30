@@ -182,6 +182,9 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
         device_refs = selection_device_refs(self.hass, entry, eligible)
         options = destination_options(self.hass, entry)
         values = {**previous.get("policy", {}), **previous}
+        if self._kind == "queue" and self._current is None:
+            from .queue_config import new_queue_defaults
+            values.update(new_queue_defaults())
         errors = {}
         placeholders = {}
         if user_input is not None:

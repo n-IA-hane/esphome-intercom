@@ -573,3 +573,30 @@ def test_invalid_queue_options_preserve_existing_policy(manager, changes):
     with pytest.raises(ValueError):
         manager.configure("1002", changes)
     assert manager.policy("1002") == previous
+
+
+def test_new_queue_presence_and_offer_matrix_preserves_saved_defaults(manager, monkeypatch):
+    """Two agents may justify waiting even when neither can take the call yet."""
+    from itertools import product
+
+    normalize = _load_module("ha.configuration.group_config").normalize_group_data
+    group = dict(kind="queue", name="Support", members=["sip:1", "sip:2"])
+    policy = queues.QueuePolicy.from_data(normalize(group)["policy"])
+    old = queues.QueuePolicy.from_data(normalize(group, identity="existing")["policy"])
+    assert (old.join_when, old.stay_when, old.no_agent_wait) == ("always", "online", 1)
+    assert policy.join_wait == policy.no_agent_wait == 0
+    manager.policies["1002"] = policy
+    endpoints = {}
+    monkeypatch.setattr(manager._ports, "endpoint", endpoints.get)
+    names = ("logged_out", "paused", "offline", "dnd", "available", "busy", "wrap_up", "ringing")
+    for states in product(names, repeat=2):
+        for key, state in zip(group["members"], states, strict=True):
+            manager.agent_states["1002"][key] = state if state in ("logged_out", "paused") else "available"
+            manager.wrap_until[key] = manager.clock() + 3 if state == "wrap_up" else 0
+            endpoints[key] = queue_policy.QueueEndpoint(state != "offline", state == "dnd",
+                "another" if state in ("busy", "ringing") else "", state == "ringing")
+        staffed = any(s in ("available", "busy", "wrap_up", "ringing") for s in states)
+        assert (manager.admission_rejection("1002") is None) is staffed, states
+        assert manager.has_matching_agents("1002", policy.stay_when, policy.stay_exclude) is staffed, states
+        assert manager.eligible("1002") == tuple(
+            k for k, s in zip(group["members"], states, strict=True) if s == "available"), states

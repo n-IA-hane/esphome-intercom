@@ -59,8 +59,10 @@ def normalize_group_data(data, *, identity="", legacy_policy=False):
     enabled = bool(data.get('enabled', policy.get('enabled', True)))
     if kind == "queue":
         from ...apps.queue.policy import QueuePolicy
-        from .queue_config import initial_queue_policy
+        from .queue_config import initial_queue_policy, new_queue_defaults
         from dataclasses import asdict
+        if not (identity or data.get("group_id") or legacy_policy):
+            policy = {**new_queue_defaults(), **policy}
         policy = initial_queue_policy(policy)
         policy = asdict(QueuePolicy.from_data({**policy, 'enabled': enabled, "agent_order": members}))
         policy["agent_levels"] = [row for row in policy["agent_levels"] if row["phone"] in members]

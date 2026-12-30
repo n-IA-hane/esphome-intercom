@@ -120,11 +120,15 @@ inherited values use the PBX setting. See [ringing policy](RINGING_POLICY.md).
 
 ## Decide when callers can enter and stay
 
-Open the queue editor and expand **Queue limits**. For a sales desk, set
-**Allow callers to join** to **Always** and **Keep callers waiting** to
-**At least one online, unpaused operator**. If the last operator is on
-another call, callers keep their place. If that operator signs out, the
-**Wait without operators** timer starts.
+Open the queue editor and expand **Queue limits**. New queues check for a
+logged-in operator before answering or starting music. If everyone is offline,
+paused, signed out or on Do not disturb, the caller goes straight to the
+configured destination. A busy colleague still counts. Callers hear the
+chosen music until someone answers or the configured waiting limit expires.
+
+The example below shows an alternative for a desk that accepts callers
+even before the first operator signs in. Choose **Always** at entry and
+set **Wait without operators** to the time you want to allow.
 
 <img src="images/queue-join-stay.png" width="390" alt="Queue limits with Always selected for entry and at least one online, unpaused operator required for callers to keep waiting">
 
@@ -142,7 +146,10 @@ as staff. The custom choices are `paused`, `offline`, `busy`, `dnd`, `ringing`,
 make the caller lose their place. Eligibility to ring an agent still requires
 a free phone, even when the policy permits waiting for a busy one.
 
-New and existing queues start with `join_when: always` and `stay_when: online`.
+New queues use `custom` for both checks, excluding `paused`, `offline` and
+`dnd`. Both grace periods start at zero. Existing queues retain their settings.
+For an older queue, check **Allow callers to join** and **Keep callers waiting**
+separately. A saved `join_when: always` still allows entry without operators.
 The **Entry grace period** (`join_wait`) defaults to zero. A positive duration
 reserves a place and counts toward the maximum wait. If the condition is
 satisfied during the grace period, normal distribution starts. Once admitted,

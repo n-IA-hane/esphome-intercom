@@ -309,6 +309,11 @@ class QueueCoordinator:
             return True
         ignored = {"logged_in": (), "online": ("paused", "offline"),
                    "ready": QUEUE_EXCLUSIONS}.get(mode, exclusions)
+        return next(self._matching_members(queue, ignored, exclude_endpoint_id, ticket), None) is not None
+
+    def _matching_members(self, queue: QueueDefinition, ignored: tuple[str, ...],
+                          exclude_endpoint_id: str = "", ticket: QueueTicket | None = None) -> Iterator[str]:
+        """Admission, continued waiting and offers differ only in which states exclude an agent."""
         now = self.clock()
         states = self.agent_states.get(queue.queue_id, {})
         for member in queue.members:
@@ -333,23 +338,14 @@ class QueueCoordinator:
                     any(agent == member for agent, _ in reserved.offers.values()))
                 if ("ringing" if ringing else "busy") in ignored:
                     continue
-            return True
-        return False
+            yield member
 
     def eligible(self, ref: str, *, call_id: str = "") -> tuple[str, ...]:
         """Return agents free of presence, intent, reservation, DND and wrap-up exclusions."""
         queue = self.resolve(ref)
         if queue is None or not self.policies[queue.queue_id].enabled:
             return ()
-        now = self.clock()
-        return tuple(member for member in queue.members
-            if self.agent_states[queue.queue_id][member] == "available"
-            and member not in self.reservations
-            and self.wrap_until.get(member, 0) <= now
-            and (endpoint := self._ports.endpoint(member)) is not None
-            and endpoint.online
-            and not endpoint.dnd
-            and not endpoint.active_call_id)
+        return tuple(self._matching_members(queue, QUEUE_EXCLUSIONS))
 
     def admission_rejection(self, ref: str, *, retained_queue: str = "",
                             source_endpoint_id: str = "") -> QueueExit | None:

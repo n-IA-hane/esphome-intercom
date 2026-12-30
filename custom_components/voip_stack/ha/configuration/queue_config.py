@@ -17,6 +17,14 @@ INITIAL_QUEUE_DURATIONS = {
 }
 
 
+def new_queue_defaults() -> dict:
+    """Wait for a busy colleague, skip an unstaffed queue before answering."""
+    excluded = ("paused", "offline", "dnd")
+    return {"join_when": "custom", "stay_when": "custom",
+            "join_exclude": list(excluded), "stay_exclude": list(excluded),
+            "join_wait": 0, "no_agent_wait": 0}
+
+
 def initial_queue_policy(data=None) -> dict:
     """Copy a policy, materialize absent durations, and preserve saved choices."""
     if data is not None and not isinstance(data, Mapping):

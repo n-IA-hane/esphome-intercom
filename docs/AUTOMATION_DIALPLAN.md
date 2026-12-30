@@ -245,7 +245,8 @@ refer to the changed value.
 | A forward succeeds | The same caller is connected to the new destination |
 | The caller hangs up during TTS or keypad input | Call-owned audio or input work is cancelled and released |
 | The caller hangs up during an ordinary HA delay | The call ends; a later VoIP action rejects the ended call instead of selecting a different one |
-| No automation takes control of the contact | Its initial waiting limit expires, then its configured fallback is tried, or the call ends |
+| All matching Call received automations finish without handling the contact | The configured fallback starts immediately, even when no branch matched |
+| No matching automation starts, or an automation is still deciding | The initial waiting limit still applies. At expiry the contact tries its fallback or ends the call |
 | A controlling native automation errors or is cancelled | The configured fallback is tried if it still owns the contact call, or the call ends |
 | A notification-only automation finishes | It does not end an ordinary phone conversation |
 

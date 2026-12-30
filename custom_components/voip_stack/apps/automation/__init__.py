@@ -59,6 +59,7 @@ class Automation:
     services: AutomationServices
     settings: AutomationSettings
     controller: str = ""
+    pending_handlers: int = 0
     deadline: ApplicationDeadline | None = None
     operation: asyncio.Task[object] | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -95,7 +96,7 @@ class Automation:
 
     async def expire(self) -> None:
         """Route an idle incoming Call to its fallback or request terminal timeout."""
-        self.deadline = None
+        self.cancel_deadline()
         self.require_current()
         if self.settings.fallback and not self.call.outgoing:
             try:
