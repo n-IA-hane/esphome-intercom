@@ -129,7 +129,7 @@ class PcmDuplexConnection:
             if source.burst_capture and target.paced_output
         }
         self._dtmf_sequence = 0
-        self.waiting = ConversationWait(left, right, self._select_wait)
+        self.waiting = ConversationWait(left, right, self._select_wait, self._feed_progress)
         self.wait_output = WaitingOutput()
         self._worker_wait: tuple[object, str, str] | None = None
 
@@ -160,6 +160,16 @@ class PcmDuplexConnection:
         for port, prepared in zip(ports, self.prepared_attachments[:2]):
             if prepared.attachment.current and (sync := getattr(port, "sync_direct", None)) is not None:
                 sync()
+
+    def _feed_progress(self, target: object, pcm: bytes) -> None:
+        if not self._stopped and self._committed:
+            if self.connected:
+                for port in (self.left_media, self.right_media):
+                    if (control := getattr(port, "control", None)) is not None:
+                        control.post("waiting_pcm", data=pcm)
+                        return
+            if self.wait_output.target is target:
+                self.wait_output.feed(pcm)
 
     def bind_participants(self, left: LegDriver, right: LegDriver) -> None:
         if self._connection is not None:

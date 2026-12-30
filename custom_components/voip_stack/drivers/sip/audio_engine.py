@@ -290,8 +290,10 @@ class AudioControl:
                 self.playback = _PlaybackWindow(self, owner)
                 settings.update(wait=owner.initial_output_wait(), input=owner._accepting_input)
             else:
+                from .progress import SipOfferProgress
                 role = "pcm"
-                settings.update(native=token.native_pcm, variable=token.variable_pcm,
+                settings.update(progress=isinstance(owner, SipOfferProgress),
+                    native=token.native_pcm, variable=token.variable_pcm,
                     format=pcm_fields(token.pcm_format))
         self.engine.commit(peers, "connect", role, keys, settings)
 

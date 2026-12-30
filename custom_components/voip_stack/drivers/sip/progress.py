@@ -34,6 +34,10 @@ class SipOfferProgress:
         self.closed = False
         self.selection = None
         self.final_contract = None
+        self.answered_progress = None
+        self._progress_input = None
+        self._progress_audio = None
+        self._progress_tag = ""
         self._remove_audio_observer = None
         self._preparations: set[asyncio.Task[PreparedDialogMediaUpdate | None]] = set()
         self.callback = self.prepare
@@ -88,7 +92,7 @@ class SipOfferProgress:
         """
         if self.closed or not self.operation.current:
             return None
-        task = self.operation.spawn(self._prepare(candidate), name="provisional-media")
+        task = self.operation.spawn(self._prepare(candidate), name=f"provisional-media:{id(self):x}")
         self._preparations.add(task)
         try:
             return await task
@@ -100,7 +104,11 @@ class SipOfferProgress:
             self._preparations.discard(task)
 
     async def _prepare(self, candidate):
-        if self.closed or self.session.answer_committed:
+        if self.closed:
+            return None
+        if self.session.answer_committed:
+            if self.answered_progress is not None:
+                return await self._prepare_progress_input(candidate)
             return None
         self.operation.require_current()
         self.destination.require_current()
@@ -203,10 +211,114 @@ class SipOfferProgress:
         return PreparedDialogMediaUpdate(commit, rollback=rollback, validate=validate,
             media_contract=candidate, commit_accepted=commit_accepted)
 
+    def release_progress_input(self):
+        token, self._progress_input = self._progress_input, None
+        self._progress_tag = ""
+        if token is not None:
+            token.detach()
+            self.answered_progress.release(self)
+
+    async def _prepare_progress_input(self, candidate):
+        """Decode only this offered leg. No caller consumer, RTP or keypad is connected."""
+        from ...core.audio_format import LOCAL_PCM_FORMAT
+        from .audio_contract import audio_contract_from_negotiated
+
+        if self._progress_tag and self._progress_tag != candidate.remote_tag:
+            return None
+        allowed = (candidate.local_audio_direction in {"recvonly", "sendrecv"}
+            and candidate.remote_audio_direction in {"sendonly", "sendrecv"}
+            and not candidate.remote_audio_connection_held)
+
+        def validate():
+            self.operation.require_current()
+            self.source.require_current()
+            self.destination.require_current()
+            if (self.closed or self.client.dialog is not None
+                    or self.client.on_provisional_media is not self.callback
+                    or self.client.early_dialogs.get(candidate.remote_tag) is not candidate):
+                raise RuntimeError("The offered progress dialog changed")
+
+        validate()
+        audio = self.destination.acquire_audio(candidate)
+        if audio.attachment is not self._progress_input:
+            return None
+        self._progress_audio = audio
+        await audio.start(reporting=False)
+        validate()
+        update = None
+        if audio.contract != audio_contract_from_negotiated(candidate):
+            update = await prepare_accepted_leg_update(self.destination.registry,
+                self.session.call_id, candidate, candidate, validate_owner=validate,
+                reporting=False, include_video=False)
+
+        def received(pcm, fmt):
+            if (self.closed or self.client.dialog is not None or not self.operation.current
+                    or self._progress_input is None or not self._progress_input.current
+                    or not self.source.current() or not self.destination.current()
+                    or audio.receiver.comfort_noise_active):
+                return
+            self.answered_progress.receive(self, pcm, fmt)
+
+        async def commit():
+            validate()
+            if update is not None:
+                await update.commit()
+
+        def accepted(actual):
+            validate()
+            if actual is not candidate or audio.attachment is not self._progress_input:
+                raise RuntimeError("The provisional receiver changed")
+            if update is not None:
+                update.commit_accepted(actual)
+            else:
+                adopt_sip_media(self.destination, actual)
+            if not allowed:
+                self.release_progress_input()
+            elif self._progress_input is None:
+                prepared = audio.prepare_consumer(self, on_pcm=received,
+                    pcm_format=LOCAL_PCM_FORMAT, on_dtmf=lambda _report: None)
+                self._progress_input = prepared.commit(flush=False)
+                self._progress_tag = actual.remote_tag
+                audio.flush_pending()
+
+        return PreparedDialogMediaUpdate(commit, rollback=update.rollback if update is not None else None,
+            validate=validate, media_contract=candidate, commit_accepted=accepted)
+
+    async def _accept_progress_final(self, candidate):
+        """An answered offer can change its provisional codec, address and direction."""
+        from .audio_contract import audio_contract_from_negotiated
+
+        self.release_progress_input()
+        audio = self._progress_audio
+        if audio is not self.client.audio_media:
+            raise RuntimeError("The provisional receiver has been replaced")
+        if audio.contract == audio_contract_from_negotiated(candidate):
+            return
+
+        def validate():
+            self.operation.require_current()
+            self.destination.require_current()
+            if self.closed or self.client.dialog is not candidate or audio.attachment is not None:
+                raise RuntimeError("The provisional receiver lost ownership")
+
+        validate()
+        update = await prepare_accepted_leg_update(self.destination.registry, self.session.call_id,
+            candidate, candidate, validate_owner=validate, include_video=False)
+        try:
+            await update.commit()
+            update.commit_accepted(candidate)
+        except BaseException:
+            await update.rollback()
+            raise
+
     async def accept_final(self) -> None:
         """Apply the final peer SDP on the already allocated early media leg."""
         self._stop_observing_audio()
         value, candidate = self.selection, self.client.dialog
+        if self._progress_audio is not None and candidate is not None and candidate is not self.final_contract:
+            await self._accept_progress_final(candidate)
+            self.final_contract = candidate
+            return
         if value is None or value.adopted or candidate is self.final_contract:
             return
         admission = await admit_local_offer(self.session)
@@ -246,6 +358,7 @@ class SipOfferProgress:
     async def retire_transaction(self):
         """Drain rejected early media while retaining this Dial, driver and socket."""
         self._stop_observing_audio()
+        self.release_progress_input()
         self.final_contract = None
         preparations = tuple(self._preparations)
         for task in preparations:

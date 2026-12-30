@@ -202,4 +202,9 @@ async def async_dial_outbound_leg(
         ringing_timeout=ringing_timeout, deadline_from_invite=deadline_from_invite,
         answer_mode=answer_mode, audio_direction=audio_direction, on_state=on_state,
         on_progress=progress.indicate if progress is not None else None)
-    return await attempt.dial_attempt.wait()
+    result = await attempt.dial_attempt.wait()
+    if progress is not None:
+        # A losing branch's SIP cleanup can wait for the rest of the fork.
+        # Its provisional audio must stop at this final response.
+        progress.release_progress_input()
+    return result

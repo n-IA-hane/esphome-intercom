@@ -19,7 +19,9 @@ if TYPE_CHECKING:
 class ConversationWait:
     """Keep hold and transfer lifetimes separate on one exact relay."""
 
-    def __init__(self, left: object, right: object, select: Callable[[object | None, str, str], None]) -> None:
+    def __init__(self, left: object, right: object, select: Callable[[object | None, str, str], None],
+                 feed: Callable[[object, bytes], None]) -> None:
+        self._feed = feed
         self._ports = (left, right)
         self._select = select
         self._held_by: object | None = None
@@ -51,9 +53,9 @@ class ConversationWait:
         if self._ringing is None:
             self._restore()
 
-    def ring(self, port: object, country: str) -> Callable[[], None]:
+    def ring(self, port: object, country: str, *, remote: bool = False) -> Callable[[], None]:
         token = self._ringing = object()
-        self._select(port, "ringback", country)
+        self._select(port, "progress" if remote else "ringback", country)
 
         def stop() -> None:
             if self._ringing is token:
@@ -61,6 +63,16 @@ class ConversationWait:
                 self._restore()
 
         return stop
+
+    def progress(self, port: object) -> tuple[Callable[[bytes], None], Callable[[], None]]:
+        stop = self.ring(port, "", remote=True)
+        token = self._ringing
+
+        def feed(pcm: bytes) -> None:
+            if self._ringing is token:
+                self._feed(port, pcm)
+
+        return feed, stop
 
 
 def _conversation(session: CallSession) -> ConversationWait | None:
@@ -92,4 +104,14 @@ def start_transfer_ringback(session: CallSession, source: LegDriver, country: st
         port = waiting.port_of(source.leg)
         if port is not None:
             return waiting.ring(port, country)
+    return None
+
+
+def transfer_progress(session: CallSession, source: LegDriver) -> tuple[Callable[[bytes], None], Callable[[], None]] | None:
+    """Select the offered destination's audio only towards the retained caller."""
+    waiting = _conversation(session)
+    if waiting is not None and source.session is session and source.current():
+        port = waiting.port_of(source.leg)
+        if port is not None:
+            return waiting.progress(port)
     return None

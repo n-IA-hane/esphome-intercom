@@ -9,14 +9,36 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 
 from ..audio_format import LOCAL_PCM_FORMAT, AudioFormat, PcmFormat
 from ..audio_pcm import PcmFrameConverter
 from ..task_runtime import create_deferred_task
+from ..utilities.queue_utils import put_drop_oldest
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class ProgressFrames:
+    """Bound provisional audio to 200 ms on the existing local PCM clock."""
+
+    def __init__(self) -> None:
+        self.frames: asyncio.Queue[bytes] = asyncio.Queue(maxsize=10)
+
+    def feed(self, pcm: bytes) -> None:
+        put_drop_oldest(self.frames, pcm)
+
+    async def stream(self) -> AsyncGenerator[bytes]:
+        while True:
+            yield await self.frames.get()
+
+
+def audible(pcm: bytes, fmt: AudioFormat) -> bool:
+    """Ignore zero PCM and the +/-8 offset of decoded A-law silence."""
+    if fmt.pcm_format == PcmFormat.S16LE:
+        return any(abs(value) > 8 for value in memoryview(pcm).cast("h"))
+    return any(pcm)
 
 
 class WaitingOutput:
@@ -28,10 +50,12 @@ class WaitingOutput:
 
     def __init__(self) -> None:
         self.target: object | None = None
+        self.progress: ProgressFrames | None = None
         self._tasks: set[asyncio.Task[None]] = set()
 
     def stop(self) -> None:
         self.target = None
+        self.progress = None
         for task in self._tasks:
             task.cancel()
 
@@ -44,29 +68,30 @@ class WaitingOutput:
         """Prioritize remote hold music and an operator still speaking during REFER."""
         if self.target is not target:
             return False
-        if comfort:
+        if self.progress is not None or comfort or not audible(pcm, fmt):
             return True
-        # A-law's decoded silence is +/-8. Do not treat it as music.
-        if fmt.pcm_format == PcmFormat.S16LE:
-            audible = any(abs(value) > 8 for value in memoryview(pcm).cast("h"))
-        else:
-            audible = any(pcm)
-        if audible:
-            self.stop()
-        return not audible
+        self.stop()
+        return False
+
+    def feed(self, pcm: bytes) -> None:
+        if self.progress is not None:
+            self.progress.feed(pcm)
 
     def start(self, target: object, kind: str, country: str, *,
               current: Callable[[], bool], output_format: Callable[[], AudioFormat],
               send: Callable[[bytes, AudioFormat], object]) -> None:
         self.stop()
         self.target = target
+        progress = self.progress = ProgressFrames() if kind == "progress" else None
 
         async def run() -> None:
             from ..waiting_tone import hold_tone_audio, ringback_audio
             loop = asyncio.get_running_loop()
             converter = None
             deadline = loop.time()
-            async with aclosing(hold_tone_audio() if kind == "hold" else ringback_audio(country)) as source:
+            audio = (progress.stream() if progress is not None else
+                     hold_tone_audio() if kind == "hold" else ringback_audio(country))
+            async with aclosing(audio) as source:
                 async for pcm in source:
                     if not current():
                         return

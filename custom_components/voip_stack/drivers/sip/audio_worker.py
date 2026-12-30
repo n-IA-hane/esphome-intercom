@@ -231,8 +231,12 @@ class AudioWorker:
         elif role == "conference":
             route = self.conferences.attach(first, settings)
         elif role == "pcm":
+            def progress_pcm(frame, fmt):
+                if not first.leg.receiver.comfort_noise_active:
+                    first.pcm(frame, fmt)
             route = first.leg.prepare_consumer(first,
-                on_pcm=first.pcm, on_dtmf=first.digit, native_pcm=settings["native"],
+                on_pcm=progress_pcm if settings.get("progress") else first.pcm,
+                on_dtmf=first.digit, native_pcm=settings["native"],
                 variable_pcm=settings["variable"], pcm_format=pcm_format(settings["format"]),
                 on_discontinuity=lambda: first.event("gap")).commit()
         elif role == "idle":
@@ -287,6 +291,8 @@ class AudioWorker:
                 route.select_wait(port.leg if kind else None, kind, country)
             elif isinstance(route, DocumentLink):
                 route.select_wait(other, kind, country)
+        elif op == "waiting_pcm" and isinstance(port.route, (SipRtpRelay, DocumentLink)):
+            port.route.wait_output.feed(data)
         elif op == "reports":
             leg.enable_reports()
         elif op == "observe":

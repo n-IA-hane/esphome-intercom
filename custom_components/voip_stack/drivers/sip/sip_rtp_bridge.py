@@ -290,7 +290,7 @@ class SipRtpRelay:
         if left_media is right_media:
             raise ValueError("An audio connection needs two different legs")
         self.left_media, self.right_media = left_media, right_media
-        self.waiting = ConversationWait(left_media, right_media, self.select_wait)
+        self.waiting = ConversationWait(left_media, right_media, self.select_wait, self._feed_progress)
         self.wait_output = WaitingOutput()
         self._peers = {"left": audio_media_peer(left_media), "right": audio_media_peer(right_media)}
         self._contracts = {"left": left_media.contract, "right": right_media.contract}
@@ -359,6 +359,14 @@ class SipRtpRelay:
             self.wait_output.start(target, kind, country,
                 current=lambda: selected.attachment.current and not self._stop_requested,
                 output_format=lambda: target.output_format, send=target.send_pcm)
+
+    def _feed_progress(self, target, pcm):
+        if self._stop_requested or target.attachment is None or target.attachment.owner is not self:
+            return
+        if target.control is not None:
+            target.control.post("waiting_pcm", data=pcm)
+        elif self.wait_output.target is target:
+            self.wait_output.feed(pcm)
 
     def _peer(self, side):
         media = getattr(self, side + "_media")
