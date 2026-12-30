@@ -340,6 +340,27 @@ globalThis.RTCPeerConnection = Peer;
   await close();
 }
 
+{
+  // A busy renderer delivers the second 10 ms slice 8 ms late. Catch up
+  // without bursts or accumulating enough delay to abandon a healthy channel.
+  const {peer, socket} = await active({});
+  const start = now;
+  for (let i = 0; i < 40; i++) {
+    await capture(1, 2);
+    await advance(18);
+    await advance(2);
+    await capture(3, 4);
+    await advance(4);
+    await advance(6);
+    await advance(10);
+  }
+  assert.equal(peer.times.length, 160);
+  assert.equal(peer.times.at(-1), start + 1590);
+  assert.ok(peer.times.slice(1).every((time, i) => time - peer.times[i] >= 6));
+  assert.ok(!socket.sent.some(row => row.type === "rtc_fallback"));
+  await close();
+}
+
 for (const reason of ["timeout", "rejected", "held", "direction", "malformed", "congested", "stale", "blocked"]) {
   const socket = await attach();
   await until(() => socket.sent.some(row => row.type === "rtc_offer"));

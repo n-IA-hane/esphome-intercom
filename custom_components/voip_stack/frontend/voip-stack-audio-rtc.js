@@ -19,7 +19,7 @@ export class BrowserRtcAudio {
     this.activated = activated;
     this.candidates = [];
     this.packets = [];
-    this.deadline = 0;
+    this.deadline = this.earliest = 0;
     this.timer = null;
     this.offered = this.answered = this.ready = this.active = this.closed = false;
   }
@@ -169,7 +169,7 @@ export class BrowserRtcAudio {
     this.timer = null;
     if (this.closed || !this.packets.length) return;
     const now = performance.now();
-    const delay = this.deadline - now;
+    const delay = Math.max(this.deadline, this.earliest) - now;
     if (delay > 0.5) {
       this.timer = setTimeout(() => this._send(), Math.max(1, delay));
       return;
@@ -181,9 +181,11 @@ export class BrowserRtcAudio {
       this.channel.send(buffer);
       this.transport.rtcSent();
     } catch (_) { return this.fail(); }
-    // A worklet may deliver 20 ms at once. Keep absolute deadlines, but
-    // leave at least half a packet between sends even after timer delays.
-    this.deadline = Math.max((this.deadline || now) + PACKET_MS, now + 6);
+    // Keep the 10 ms capture clock independent of the minimum send gap.
+    // A delayed timer must not move all later packets back permanently.
+    if (!this.deadline || now - this.deadline > MAX_BUFFERED_PACKETS * PACKET_MS) this.deadline = now;
+    this.deadline += PACKET_MS;
+    this.earliest = now + 6;
     if (this.packets.length) this._send();
   }
 

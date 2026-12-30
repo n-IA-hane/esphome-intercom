@@ -96,7 +96,7 @@ class Peer:
         self.expected = None
         self.pending = deque(maxlen=6)
         self.capture = bytearray()
-        self.deadline = 0.0
+        self.deadline = self.earliest = 0.0
         self.candidates = 0
         self.remote_set = asyncio.Event()
         self.tasks = set()
@@ -264,7 +264,7 @@ class Peer:
             return
         loop = asyncio.get_running_loop()
         now = loop.time()
-        if now >= self.deadline:
+        if now >= max(self.deadline, self.earliest):
             data = self.pending.popleft()
             if self.channel:
                 if self.channel.readyState != "open" or self.channel.bufferedAmount > 6 * _BYTES:
@@ -278,11 +278,17 @@ class Peer:
                 self.sequence = (self.sequence + 1) & 0xFFFFFFFF
             else:
                 self.playback.write(data)
-            self.deadline = max(self.deadline + .01, now + .005) if self.deadline else now + .01
+            # A late wakeup limits the next send only. Moving the media
+            # clock with it would eventually overflow the six-packet queue.
+            if not self.deadline or now - self.deadline > self.pending.maxlen * .01:
+                self.deadline = now
+            self.deadline += .01
+            self.earliest = now + .005
         if self.pending:
-            self.timer = loop.call_at(self.deadline, self.tick)
+            self.timer = loop.call_at(max(self.deadline, self.earliest), self.tick)
 
     def reset(self):
+        self.deadline = self.earliest = 0.0
         self.capture.clear()
         self.pending.clear()
         if self.timer is not None:

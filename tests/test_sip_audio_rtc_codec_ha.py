@@ -20,6 +20,40 @@ from custom_components.voip_stack.drivers.sip.audio_rtc_codec import RtcAudioCod
 pytestmark = pytest.mark.ha
 
 
+async def test_late_playback_wakeups_never_accumulate_or_discard_pcm():
+    from custom_components.voip_stack.core.audio_format import BROWSER_PLAYBACK_FORMAT as fmt
+    from custom_components.voip_stack.drivers.sip import audio_peer
+
+    # Deliver 20 ms frames on time, but wake the 10 ms output timer 8 ms
+    # late every thirteenth time. Each half carries its own index.
+    now = 1000.0
+    sent = []
+    peer = audio_peer.Peer(None, None, 0, [], fmt, fmt)
+    peer.active = True
+    peer.channel = SimpleNamespace(readyState="open", bufferedAmount=0,
+        send=lambda packet: sent.append((now, int.from_bytes(packet[4:6], "little"))))
+    loop = SimpleNamespace(time=lambda: now, call_at=Mock())
+    try:
+        with patch.object(audio_peer, "asyncio", SimpleNamespace(get_running_loop=lambda: loop)):
+            for step in range(501):
+                arrival = 1000 + step * .02
+                while peer.timer is not None:
+                    deadline, callback = loop.call_at.call_args.args
+                    wake = deadline + (.008 if loop.call_at.call_count % 13 == 0 else .00001)
+                    if wake > arrival:
+                        break
+                    now = wake
+                    callback()
+                if step < 500:
+                    now = arrival
+                    peer.speaker(b"".join(struct.pack("<H", step * 2 + i) * 480 for i in (0, 1)), fmt)
+        assert [index for _, index in sent] == list(range(1000))
+        assert all(t - 1000 - index * .01 <= .0081 for t, index in sent)
+        assert all(b[0] - a[0] >= .00499 for a, b in zip(sent, sent[1:]))
+    finally:
+        await peer.close()
+
+
 class _Track(AudioStreamTrack):
     def __init__(self):
         super().__init__()
