@@ -1201,11 +1201,13 @@ def test_minimized_local_call_uses_the_microphone_owner(popup_page, other_popup)
     mini = page.get_by_role("button", name="Reopen call")
     expect(mini).to_be_hidden()
     page.evaluate("""() => {
-      push({name:phone.name, direction:"outgoing", kind:"sip_account"});
+      push({name:phone.name, direction:"outgoing", kind:"sip_account",
+            owner:"voicemail", callee:"Voicemail: Office", peer_name:"Office"});
       mailboxCard.remove();
       window.dispatchEvent(new Event("location-changed"));
     }""")
     expect(mini).to_be_visible(timeout=2100)
+    expect(mini).to_contain_text("Voicemail for Office")
     mini.click()
     dialog = page.get_by_role("dialog", name="Desk", exact=True)
     expect(dialog).to_be_visible()

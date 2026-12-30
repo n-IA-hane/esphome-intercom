@@ -59,7 +59,7 @@ const [
     targetFromRosterEntry,
     publicDialTarget,
     publicDisplayName,
-    terminalPeerLabel,
+    terminalPeerLabel, voicemailLabel,
   },
   { buildMainCardSkeleton, buildUnconfiguredCardSkeleton, buildMailboxList, buildMailboxReader, renderMailboxIndicator },
   { AccountDirectory, openPhonebook, stillListed, dialableExtension, renderQuickContacts },
@@ -2231,11 +2231,8 @@ class VoipStackCard extends HTMLElement {
           (!this._isSipAccountMode() && this._mirroredConnectedPeer) ||
           caller || destination || this._t("Active")
         }`;
-        if (accountMode && !onHold && this._accountSnapshot?.owner === "voicemail") {
-          const mailbox = (this._accountSnapshot.callee || "").replace(/^Voicemail: /, "");
-          statusText = mailbox && mailbox !== "Voicemail"
-            ? this._t("Voicemail for {name}").replace("{name}", () => mailbox)
-            : this._t("Voicemail");
+        if (accountMode && !onHold) {
+          statusText = voicemailLabel(this._accountSnapshot, text => this._t(text)) || statusText;
         }
         statusClass = "in_call";
         showHangup = true;

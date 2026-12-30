@@ -7,7 +7,7 @@
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
 const [
   { voipStackEngine: engine },
-  { terminalPeerLabel, formatCallDuration, supportsHaClient, phoneCallPresentation, phonePreferences },
+  { terminalPeerLabel, voicemailLabel, formatCallDuration, supportsHaClient, phoneCallPresentation, phonePreferences },
   { voipStackTranslate: translate },
 ] = await Promise.all([
   import(`./voip-stack-engine.js?v=${encodeURIComponent(VERSION)}`),
@@ -479,9 +479,14 @@ export class VoipStackPopup extends HTMLElement {
     if (engine.hasVisibleCallControls(state)) { this._showMini(false); return; }
     this._shown = state;
     this.positionMini();
-    this._caller.textContent = state.incoming_display_name || terminalPeerLabel(state);
+    const t = text => translate(this._hass, text);
+    const name = voicemailLabel(state, t) || state.incoming_display_name || terminalPeerLabel(state);
     const start = Number(state.connected_at || 0);
-    this._duration.textContent = start ? formatCallDuration(start) : translate(this._hass, "Incoming call");
+    const call = phoneCallPresentation(state);
+    const ringing = !start && call.state === "remote_ringing";
+    this._caller.textContent = ringing ? t(`${name} is ringing...`) : name;
+    this._duration.textContent = start ? formatCallDuration(start)
+      : ringing ? "" : t(call.incoming ? "Incoming call" : "Connecting...");
     this._showMini(true);
   }
   positionMini() {

@@ -161,6 +161,14 @@ export function isPagingAutoAnswer(snapshot = {}) {
     snapshot.audio_direction === "recvonly";
 }
 
+export function voicemailLabel(snapshot, translate) {
+  if (snapshot?.owner !== "voicemail") return "";
+  const mailbox = (snapshot.callee || "").replace(/^Voicemail: /, "");
+  return mailbox && mailbox !== "Voicemail"
+    ? translate("Voicemail for {name}").replace("{name}", () => mailbox)
+    : translate("Voicemail");
+}
+
 export function terminalPeerLabel(snapshot = {}) {
   const direction = String(snapshot.direction || "").trim().toLowerCase();
   const dialed = String(snapshot.dialed_target || "").trim();
