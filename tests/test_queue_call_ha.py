@@ -111,6 +111,22 @@ async def queue_lab(trunks, monkeypatch, hass_admin_user):
     await drain_tasks(tasks)
 
 
+def declare_reception_queue(lab, **policy):
+    """Keep the simulated office queue in the HA catalog across directory refreshes."""
+    from homeassistant.config_entries import ConfigSubentry
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
+
+    data = normalize_group_data({
+        "kind": "queue", "name": lab.contact.name, "extension": lab.contact.extension,
+        "members": ["bedroom0", "bedroom1"],
+        "policy": {"max_wait": 5, "ring_timeout": 1, "retry_delay": .1,
+                   "no_agent_wait": 1, "wrap_up": 1, **policy},
+    }, identity=lab.identity)
+    lab.hass.config_entries.async_add_subentry(lab.manager.entry, ConfigSubentry(
+        subentry_type="group", title=data["name"], unique_id="group:" + lab.identity, data=data))
+    lab.manager.refresh()
+
+
 def queue_document(lab, endpoint, document_id=""):
     """Admit an actual HA document without rebuilding this queue's test directory."""
     from homeassistant.helpers import entity_registry as er

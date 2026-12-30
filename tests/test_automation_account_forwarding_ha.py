@@ -1,7 +1,6 @@
 """One Automation contact can ring just the selected account after a queue exit."""
 
 import asyncio
-from dataclasses import replace
 
 import pytest
 from homeassistant.config_entries import ConfigSubentry
@@ -21,7 +20,7 @@ from .test_mobile_forwarding_ha import link
 from .test_native_route_precedence_ha import attach
 from .test_peer_trunk_ingress_ha import bind_peer, peer_client
 from .test_queue_call_ha import (
-    dial_queue, lab as lab, queue_lab as queue_lab, trunks as trunks, wait_for_bridge, wait_until,
+    declare_reception_queue, dial_queue, lab as lab, queue_lab as queue_lab, trunks as trunks, wait_for_bridge, wait_until,
 )
 
 pytestmark = [pytest.mark.ha, pytest.mark.parametrize("trunks", [True], indirect=True)]
@@ -51,9 +50,8 @@ async def test_queue_exit_can_try_only_the_selected_account(
     bind_peer(lab)
     lab.runtime.trunk_configs["remote"]["trunk_did_exceptions"] = [
         {"number": "00990044", "destination": "Reception"}]
+    declare_reception_queue(lab, join_when="logged_in", fallback_join_empty="On call")
     lab.manager.agent_states[lab.identity] = dict.fromkeys(("bedroom0", "bedroom1"), "logged_out")
-    lab.manager.policies[lab.identity] = replace(lab.manager.policy(lab.identity),
-        join_when="logged_in", fallback_join_empty="On call")
     lab.roster.append(RosterEntry("On call", extension="999", metadata={
         "virtual_endpoint": "automation", "automation_timeout": 1, "fallback_destination": "voicemail+bedroom0"}))
     lab.runtime.directory.replace(lab.roster)
@@ -126,9 +124,8 @@ async def test_active_member_cannot_replace_the_queue_or_group_fallback(book_lab
     fallback, agent = lab.phones
     agent.auto_answer = False
     if route == "queue":
+        declare_reception_queue(lab, max_wait=1, ring_timeout=3, fallback_timeout="bedroom0")
         lab.manager.agent_states[lab.identity]["bedroom0"] = "logged_out"
-        lab.manager.policies[lab.identity] = replace(lab.manager.policy(lab.identity),
-            max_wait=1, ring_timeout=3, fallback_timeout="bedroom0")
         target = "401"
     else:
         target = "405"
@@ -161,8 +158,8 @@ async def test_router_override_does_not_change_subsequent_direct_calls(book_lab,
     _, person = link(book_lab)
     lab.runtime.endpoints.update("bedroom1", policy=PhonePolicy.from_data({
         "always": {"kind": "mobile", "target": person.numbers[1].number_id}}))
+    declare_reception_queue(lab, no_agent_wait=5)
     lab.manager.agent_states[lab.identity] = dict.fromkeys(("bedroom0", "bedroom1"), "paused")
-    lab.manager.policies[lab.identity] = replace(lab.manager.policy(lab.identity), no_agent_wait=5)
     provider, desk = lab.phones
     caller, _audio = await dial_queue(lab)
     task = await lab.runtime.forwarding.forward(call_id=caller.dialog_ids.call_id,

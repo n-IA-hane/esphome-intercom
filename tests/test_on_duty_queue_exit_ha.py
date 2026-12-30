@@ -14,7 +14,6 @@ from custom_components.voip_stack.ha.configuration.account_records import phone_
 from custom_components.voip_stack.ha.configuration.contact_devices import (
     async_sync_automation_contact_devices, automation_contact_device_identifier, automation_contact_records,
 )
-from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
 from custom_components.voip_stack.ha.sip.mobile import mobile_resolver
 from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
 from custom_components.voip_stack.pbx.plan.routing import RouteAction
@@ -24,7 +23,9 @@ from .test_contact_book_directory_ha import book_lab as book_lab
 from .test_managed_phones_ha import custom_integration_path as custom_integration_path
 from .test_mobile_forwarding_ha import link
 from .test_peer_trunk_ingress_ha import bind_peer, peer_client
-from .test_queue_call_ha import lab as lab, queue_lab as queue_lab, trunks as trunks, wait_until
+from .test_queue_call_ha import (
+    declare_reception_queue, lab as lab, queue_lab as queue_lab, trunks as trunks, wait_until,
+)
 
 pytestmark = [pytest.mark.ha, pytest.mark.parametrize("trunks", [True], indirect=True)]
 
@@ -109,17 +110,9 @@ async def duty_lab(book_lab, queue_lab, custom_integration_path, tmp_path):
         for key, row in contacts.items()}
     lab.roster.extend(contacts.values())
     lab.runtime.directory.replace(lab.roster)
-    # Directory refreshes rebuild the queue catalog from native declarations.
-    # Keep the same members and fallbacks even if a refresh runs during setup.
-    queue = normalize_group_data({
-        "kind": "queue", "name": "Reception", "extension": "401", "members": [DESK, SOFTPHONE],
-        "policy": {"join_when": "always", "stay_when": "online", "no_agent_wait": .1, "max_wait": 1,
-                   "ring_timeout": 3, "retry_delay": .1, "wrap_up": 1, "fallback_timeout": "Queue exit",
-                   "fallback_no_agents": "Queue exit", "fallback_join_empty": "Queue exit"},
-    }, identity=lab.identity)
-    hass.config_entries.async_add_subentry(entry, ConfigSubentry(
-        subentry_type="group", title=queue["name"], unique_id="group:" + lab.identity, data=queue))
-    lab.manager.refresh()
+    declare_reception_queue(lab, join_when="always", stay_when="online", no_agent_wait=.1,
+        max_wait=1, ring_timeout=3, fallback_timeout="Queue exit", fallback_no_agents="Queue exit",
+        fallback_join_empty="Queue exit")
     for phone in lab.phones:
         phone.auto_answer = False
     lab.events = []
