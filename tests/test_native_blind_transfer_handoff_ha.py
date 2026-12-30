@@ -23,6 +23,7 @@ from custom_components.voip_stack.core.sip_transfer import SipReferTarget
 from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient, SipDatagramQueueProtocol
 from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
+from .test_sip_audio_recording_ha import isolated_audio as isolated_audio
 from .test_udp_outbound_flow_ha import register_phone, PASSWORD
 
 pytestmark = pytest.mark.ha
@@ -120,6 +121,15 @@ async def test_refer_then_immediate_bye_retains_opposite_wire_and_duplex_media(
     trunks, monkeypatch, transferor, video_case, refer_status, tmp_path,
 ):
     await exercise_native_transfer(trunks, monkeypatch, transferor, video_case, refer_status, tmp_path)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("transferor", ["source", "destination"])
+async def test_worker_clocks_the_retained_phone_after_refer_bye(
+    trunks, isolated_audio, monkeypatch, tmp_path, transferor,
+):
+    await exercise_native_transfer(trunks, monkeypatch, transferor, None, 405, tmp_path)
+    assert not isolated_audio.ports
 
 
 async def exercise_native_transfer(
@@ -226,7 +236,14 @@ async def exercise_native_transfer(
         retained_audio = getattr(original_relay, retained_side + "_media")
         retained_audio_state = (retained_audio.receiver, retained_audio.encoder, retained_audio.sender)
         retained_audio_transports = (retained_audio.stream.rtp_transport, retained_audio.stream.rtcp_transport)
-        retained_audio_fds = (retained_audio.stream.rtp_socket.fileno(), retained_audio.stream.rtcp_socket.fileno())
+        # The process-backed runtime passes both sockets to the worker.
+        # Its permanent key and port remain observable in this interpreter.
+        def retained_binding():
+            if (worker := retained_audio.control) is not None:
+                assert worker.live
+                return worker, worker.process, worker.key, retained_audio.local_port
+            return retained_audio.stream.rtp_socket.fileno(), retained_audio.stream.rtcp_socket.fileno()
+        original_binding = retained_binding()
         original_video = original_relay.video_relay
         if video_case:
             from custom_components.voip_stack.drivers.sip.video_media_leg import video_leg
@@ -313,6 +330,26 @@ async def exercise_native_transfer(
         await asyncio.wait_for(target.invited.wait(), 4)
         assert not target.answered.is_set()
         assert any(session.live for session in registry.sessions.values())
+
+        async def retained_packet():
+            if transferor == "source":
+                raw, _ = await lab.phones[0].audio.get()
+            else:
+                raw = await lab.hass.loop.sock_recv(audio, 4096)
+            return rtp.parse_packet(raw)
+
+        # 180 from the new destination must produce audible in-band ringback
+        # on the old dialogue after the operator has already sent BYE.
+        ringing = []
+        if not video_case:
+            async with asyncio.timeout(2):
+                while len(ringing) < 6:
+                    packet = await retained_packet()
+                    if ringing or any(packet.payload):
+                        ringing.append(packet)
+            samples = [v for packet in ringing for v in struct.unpack(">320h", packet.payload)]
+            assert 1600 < max(samples) <= 2100 and min(samples) < -1600
+            assert 44 <= sum(a < 0 <= b for a, b in zip(samples, samples[1:])) <= 60
         target.answer()
         if transferor == "destination":
             # The retained session can publish in_call before its media commit.
@@ -332,7 +369,7 @@ async def exercise_native_transfer(
         assert relay.left_media is retained_audio
         assert (retained_audio.receiver, retained_audio.encoder, retained_audio.sender) == retained_audio_state
         assert (retained_audio.stream.rtp_transport, retained_audio.stream.rtcp_transport) == retained_audio_transports
-        assert (retained_audio.stream.rtp_socket.fileno(), retained_audio.stream.rtcp_socket.fileno()) == retained_audio_fds
+        assert retained_binding() == original_binding
         retained_wire_id = old_destination if transferor == "source" else original.call_id
         assert registry.get_leg_media(current.call_id, retained_wire_id).audio is retained_audio
         if video_case:
@@ -358,6 +395,14 @@ async def exercise_native_transfer(
                 sequence=100, timestamp=32000, ssrc=0x10203040 + (side == "right"), payload=samples))
             await lab.hass.loop.sock_sendto(sock, packet, ("127.0.0.1", getattr(relay, f"{side}_port")))
         await until(lambda: relay.left_tx_packets > 0 and relay.right_tx_packets > 0)
+        if ringing:
+            async with asyncio.timeout(2):
+                while ringing[-1].payload != samples:
+                    ringing.append(await retained_packet())
+            assert len({packet.ssrc for packet in ringing}) == 1
+            for previous, packet in zip(ringing, ringing[1:]):
+                assert packet.sequence == (previous.sequence + 1) % (1 << 16)
+                assert packet.timestamp == (previous.timestamp + 320) % (1 << 32)
         if video_case:
             video = relay.video_relay
             picture = color_bars_jpeg()

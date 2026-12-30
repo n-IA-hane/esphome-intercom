@@ -150,6 +150,37 @@ async def prepare_retained_destination(hass, source_invite, target_client, *, se
             if stream is not None and "video" not in target_client.media_endpoints else None)
 
 
+async def prepare_retained_audio(hass, media):
+    """Undo only a departing document's own hold on this exact SIP participant."""
+    from ...drivers.sip.bridge_signaling import RetainedSourceDescription
+    from ...drivers.ws.hold import DocumentHold
+    from ..runtime.entry import sip_endpoint_manager
+
+    if media.initial_offer:
+        return None
+    calls = require_runtime_data(hass).sip
+    session = calls.get_session(media.session_call_id)
+    if session is None:
+        return None
+    departure = next((leg for leg in session.legs.values()
+        if leg.accepted_media is not None and leg.accepted_media.local_hold_requested), None)
+    held = getattr(departure.driver, "local_hold", None) if departure is not None else None
+    if not isinstance(held, DocumentHold) or held.peer_directions is None:
+        return None
+    relay = calls.resource_for(session.call_id, "relay")
+    if relay is None or not relay.connected or relay.waiting.port_of(departure) is None:
+        return None
+    capture = RetainedSourceDescription.capture(calls, media.owner_leg_id, lambda: sip_endpoint_manager(hass))
+    if (capture is None or capture.session is not session or capture.leg is departure
+            or relay.waiting.port_of(capture.leg) is not media.audio_leg):
+        return None
+    result = PreparedLegNegotiation(calls, partial(compensate_source_media, hass),
+        capture.client, capture.leg.media, session.call_id, capture.contract, capture.contract,
+        media.invite, session, wire_id=capture.wire_id, source=media,
+        endpoint=capture.endpoint, driver=capture.leg.driver)
+    return await _finish_retained_offer(result, apply_to_current=False, resume_audio=held.peer_directions[0])
+
+
 async def prepare_retained_source(hass, media, destination, *, apply_to_current=False,
                                   destination_formats=(), startup=None):
     """Recover a peer's admitted capability when a new consumer needs it.

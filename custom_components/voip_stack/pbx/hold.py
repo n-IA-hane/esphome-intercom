@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+from functools import partial
 from collections.abc import Awaitable, Callable, Iterable
 from typing import TypeVar
 from weakref import ref
 
 from ..core.transactions import after_commit, preserve
+from .bridge.conversation_wait import accepted_hold
 from .call.leg_driver import LegDriver
 from .call.session import SessionHandoff
 from .call.operations import CallOperation, OperationRevoked
@@ -220,6 +222,11 @@ def commit_hold_updates(
         for update in captured:
             update.operation.finish()
             after_commit(update.start_retirement)
+            previous, current = update.previous, update.receipt
+            if previous is not None and current is not None and (
+                    previous.accepted.remotely_held != current.accepted.remotely_held
+                    or previous.accepted.local_hold_requested != current.accepted.local_hold_requested):
+                after_commit(partial(accepted_hold, current))
     return tuple(receipts)
 
 

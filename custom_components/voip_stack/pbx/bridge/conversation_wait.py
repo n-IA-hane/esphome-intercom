@@ -1,0 +1,95 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
+"""Choose one waiting source on a committed two-party conversation."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..call.leg_driver import LegDriver
+    from ..call.media_receipt import HoldReceipt
+    from ..call.session import CallLeg, CallSession
+
+
+class ConversationWait:
+    """Keep hold and transfer lifetimes separate on one exact relay."""
+
+    def __init__(self, left: object, right: object, select: Callable[[object | None, str, str], None]) -> None:
+        self._ports = (left, right)
+        self._select = select
+        self._held_by: object | None = None
+        self._ringing: object | None = None
+
+    def port_of(self, leg: CallLeg) -> object | None:
+        for port in self._ports:
+            if ((leg.media is not None and leg.media.audio is port)
+                    or any(item is port for item in leg.media_ports)):
+                return port
+        return None
+
+    def _restore(self) -> None:
+        if self._held_by is None:
+            self._select(None, "", "")
+        else:
+            left, right = self._ports
+            self._select(right if self._held_by is left else left, "hold", "")
+
+    def hold(self, port: object, enabled: bool) -> None:
+        if enabled:
+            if self._held_by is port:
+                return
+            self._held_by = port
+        elif self._held_by is port:
+            self._held_by = None
+        else:
+            return
+        if self._ringing is None:
+            self._restore()
+
+    def ring(self, port: object, country: str) -> Callable[[], None]:
+        token = self._ringing = object()
+        self._select(port, "ringback", country)
+
+        def stop() -> None:
+            if self._ringing is token:
+                self._ringing = None
+                self._restore()
+
+        return stop
+
+
+def _conversation(session: CallSession) -> ConversationWait | None:
+    registry = session.state_runtime
+    if (registry is None or not session.live or not session.answer_committed
+            or session.control.application is not None):
+        return None
+    relay = registry.resource_for(session.call_id, "relay")
+    waiting = getattr(relay, "waiting", None)
+    if isinstance(waiting, ConversationWait):
+        return waiting
+    return None
+
+
+def accepted_hold(receipt: HoldReceipt) -> None:
+    """Only negotiated changes, never an initial one-way offer, initiate hold."""
+    if not receipt.current:
+        return
+    waiting = _conversation(receipt.session)
+    if waiting is not None and (port := waiting.port_of(receipt.leg)) is not None:
+        accepted = receipt.accepted
+        waiting.hold(port, accepted.local_hold_requested or accepted.remotely_held)
+
+
+def start_transfer_ringback(session: CallSession, source: LegDriver, country: str) -> Callable[[], None] | None:
+    """Only the retained participant of this exact connected call hears ringing."""
+    waiting = _conversation(session)
+    if waiting is not None and source.session is session and source.current():
+        port = waiting.port_of(source.leg)
+        if port is not None:
+            return waiting.ring(port, country)
+    return None

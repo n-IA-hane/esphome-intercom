@@ -17,6 +17,7 @@ from ...core.media.bridge import payload_relay_compatible
 
 from ...core.media.pcm_playout import PcmPlayout
 from ...pbx.bridge.application_pcm import ApplicationPcmAttachment
+from ...core.media.waiting_output import WaitingOutput
 from .audio_wire import pcm_format
 from .dialog_signaling import MediaStrategy
 
@@ -34,6 +35,21 @@ class DocumentLink(ApplicationPcmAttachment):
         self.gate = settings["direction"]
         self.packets = deque(maxlen=6)
         self.encoded = False
+        self.wait_output = WaitingOutput()
+
+    def select_wait(self, document, kind, country):
+        self.wait_output.stop()
+        self.direction(self.gate)
+        if not kind:
+            return
+        def current():
+            return self._attachment.current and not self.closed.is_set()
+        if document:
+            self.wait_output.start(self, kind, country, current=current,
+                output_format=lambda: self.receive_format, send=self._speaker)
+        elif self.audio_leg.can_send:
+            self.wait_output.start(self.audio_leg, kind, country, current=current,
+                output_format=lambda: self.audio_leg.output_format, send=self.audio_leg.send_pcm)
 
     async def prepare(self):
         await super().prepare()
@@ -42,7 +58,7 @@ class DocumentLink(ApplicationPcmAttachment):
 
     def _packet(self, leg, packet, fmt, changed):
         peer = self.documents.active(self.key)
-        if (fmt.encoding != "OPUS" or not peer or not peer.adapter
+        if (self.wait_output.target is self or fmt.encoding != "OPUS" or not peer or not peer.adapter
                 or self.gate not in ("sendonly", "sendrecv")):
             return False
         # The SIP receiver has already validated this exact payload. Its
@@ -52,7 +68,8 @@ class DocumentLink(ApplicationPcmAttachment):
 
     def encoded_input(self, payload, fmt, timestamp):
         target = self.audio_leg.encoder.fmt
-        if (not self._attachment.current or self.gate not in ("recvonly", "sendrecv")
+        if (self.wait_output.target is self.audio_leg
+                or not self._attachment.current or self.gate not in ("recvonly", "sendrecv")
                 or len(payload) > rtp.MAX_RTP_PAYLOAD_BYTES or fmt.frame_ms != target.frame_ms
                 or not payload_relay_compatible(fmt, target, payload_size=len(payload))):
             self.encoded = False
@@ -91,6 +108,8 @@ class DocumentLink(ApplicationPcmAttachment):
         if not direct and self.documents.active(self.key):
             return
         if len(frame) == self.playout.audio_format.nominal_frame_bytes:
+            if self.wait_output.suppress(self.audio_leg, frame, self.playout.audio_format):
+                return
             # A change in the remote WebRTC payload can resume ordinary PCM
             # without a new offer. Never suppress the new decoder's first frame.
             if self.encoded:
@@ -101,6 +120,8 @@ class DocumentLink(ApplicationPcmAttachment):
                 self.port.recording.document(frame, self.playout.audio_format)
 
     def _emit_tick(self, fmt, ready):
+        if self.wait_output.target is self.audio_leg:
+            return False
         if self.encoded:
             if not self.packets:
                 return False
@@ -118,6 +139,11 @@ class DocumentLink(ApplicationPcmAttachment):
         return self.audio_leg.send_queued_pcm()
 
     def _receive_pcm(self, frame, fmt):
+        if self.wait_output.suppress(self, frame, fmt, comfort=self.audio_leg.receiver.comfort_noise_active):
+            return
+        self._speaker(frame, fmt)
+
+    def _speaker(self, frame, fmt):
         if self.gate in ("sendonly", "sendrecv"):
             peer = self.documents.active(self.key)
             if peer:
@@ -132,6 +158,7 @@ class DocumentLink(ApplicationPcmAttachment):
         if self.documents.links.get(self.key) is self:
             self.documents.links.pop(self.key)
             self.documents.reset(self.key)
+        await self.wait_output.close()
         await super().stop()
 
 

@@ -171,6 +171,13 @@ class AudioWorker:
     async def retire(self, route):
         if route is None:
             return
+        # An immediate BYE from the referring party retires only its half
+        # of the call. The other attachment can still clock transfer audio.
+        if (isinstance(route, SipRtpRelay)
+                and (route.left_media.stream.quiesced or route.right_media.stream.quiesced)
+                and any(port.route is route and port.leg.attachment is not None
+                    and port.leg.attachment.owner is route for port in self.ports.values())):
+            return
         for port in self.ports.values():
             if port.route is route:
                 port.route = None
@@ -273,6 +280,13 @@ class AudioWorker:
         leg = port.leg
         if op == "revise":
             leg.prepare_media_update(contract_from(values[0])).commit()
+        elif op == "waiting":
+            other, kind, country = values
+            route = port.route
+            if isinstance(route, SipRtpRelay):
+                route.select_wait(port.leg if kind else None, kind, country)
+            elif isinstance(route, DocumentLink):
+                route.select_wait(other, kind, country)
         elif op == "reports":
             leg.enable_reports()
         elif op == "observe":

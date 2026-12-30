@@ -53,11 +53,12 @@ def _bind_port_signaling(driver, peer, connection, prepared, side, *, has_docume
 class PreparedPcmConnection:
     """Native PCM backend; no participant selection or call lifecycle policy."""
 
-    def __init__(self, session, relay, source_answer=None, destination_answer=None):
+    def __init__(self, session, relay, source_answer=None, destination_answer=None, audio_resume=None):
         self.session, self.relay = session, relay
         self.connection = relay._connection
         self.source_answer = source_answer
         self.destination_answer = destination_answer
+        self.audio_resume = audio_resume
         self.committed = False
 
     def validate(self):
@@ -67,6 +68,8 @@ class PreparedPcmConnection:
             self.source_answer.validate()
         if self.destination_answer is not None:
             self.destination_answer.validate()
+        if self.audio_resume is not None:
+            self.audio_resume.validate()
         self.relay.validate()
 
     def source_answer_sdp(self, local_ip):
@@ -95,6 +98,9 @@ class PreparedPcmConnection:
             preserve(self, "committed")
             on_rollback(self.rollback_activation)
             self.connection.commit(flush=False)
+            if self.audio_resume is not None:
+                self.audio_resume.commit_contract()
+                self.audio_resume.publish_source()
             self.relay.activate()
             if commit_owner is not None:
                 commit_owner(self.relay)
@@ -102,6 +108,8 @@ class PreparedPcmConnection:
             self.committed = True
         from ...drivers.sip.dialog_signaling import publish_connection_identity
         publish_connection_identity(self.relay.prepared_attachments)
+        if self.audio_resume is not None:
+            self.audio_resume.finalize()
         return self.relay
 
     async def rollback(self):
@@ -109,6 +117,8 @@ class PreparedPcmConnection:
             try:
                 await self.relay.rollback()
             finally:
+                if self.audio_resume is not None:
+                    await self.audio_resume.rollback()
                 if self.source_answer is not None:
                     await self.source_answer.rollback()
                 if self.destination_answer is not None:
@@ -138,7 +148,7 @@ def compose_connections(hass, registry):
                 dest_call_id=destination_driver.leg.sip_call_id,
                 source_leg_id=source_driver.leg.sip_call_id,
                 caller=session.caller, callee=session.callee)
-            answer = None
+            answer = audio_resume = None
             try:
                 if packet_side is not None:
                     from ..media.document_sip_video import PreparedInitialDocumentSipAnswer
@@ -146,7 +156,10 @@ def compose_connections(hass, registry):
                     _peer, opposite = packet_side.peer
                     answer = await PreparedInitialDocumentSipAnswer.prepare(endpoint, opposite, driver.advertise_address)
                     relay.video_attachment = answer.hold
-                await relay.prepare()
+                    if not provisional and packet_side.side == "left":
+                        from ..media.connection_negotiation import prepare_retained_audio
+                        audio_resume = await prepare_retained_audio(hass, endpoint)
+                await relay.prepare(audio_update=audio_resume.audio_update if audio_resume is not None else None)
                 if packet_side is not None:
                     driver, endpoint = packet_side.participant
                     peer_driver, _opposite = packet_side.peer
@@ -155,13 +168,15 @@ def compose_connections(hass, registry):
                         raise RuntimeError("The prepared PCM attachment belongs to another port")
                     _bind_port_signaling(driver, peer_driver, relay, token, packet_side.side,
                         has_document_peer=packet_side.has_document_peer)
-                return PreparedPcmConnection(session, relay,
+                return PreparedPcmConnection(session, relay, audio_resume=audio_resume,
                     source_answer=answer if packet_side is not None and packet_side.side == "left" else None,
                     destination_answer=answer if packet_side is not None and packet_side.side == "right" else None)
             except BaseException:
                 try:
                     await relay.rollback()
                 finally:
+                    if audio_resume is not None:
+                        await audio_resume.rollback()
                     if answer is not None:
                         await answer.rollback()
                 raise

@@ -163,7 +163,8 @@ class AudioPeer:
             route = token.owner
             other = route.opposite(port)
             if (hasattr(other, "audio_key") and other.attachment is not None
-                    and other.attachment.owner is route and route.connected):
+                    and other.attachment.owner is route and route.connected
+                    and route.wait_output.target is None):
                 key = self.engine.document_key(other)
         self.process.post("rtc", "route", self.key, self.ticket, key, port.direction)
 

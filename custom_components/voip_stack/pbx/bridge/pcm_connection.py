@@ -23,6 +23,8 @@ from ...core.media.connection import ConnectionMediaPlan
 from ...core.media.pcm_playout import PcmPlayout
 from ..call.connection_ports import PreparedConnectionPort
 from .media_leg import MediaConnection, ReceivedDigit
+from .conversation_wait import ConversationWait
+from ...core.media.waiting_output import WaitingOutput
 from ...core.task_cleanup import async_wait_for_cleanup
 from .video import ConnectionVideoUpgrade
 
@@ -47,6 +49,8 @@ class DuplexPcmPort(Protocol):
     @property
     def closed(self) -> bool: ...
     @property
+    def can_send(self) -> bool: ...
+    @property
     def burst_capture(self) -> bool: ...
     @property
     def paced_output(self) -> bool: ...
@@ -63,6 +67,7 @@ class DuplexPcmPort(Protocol):
     def tick_pcm(self) -> None: ...
     def queue_pcm(self, pcm: bytes, source_format: AudioFormat) -> int: ...
     def send_queued_pcm(self) -> int: ...
+    def send_pcm(self, pcm: bytes, source_format: AudioFormat) -> int: ...
     def reset_pcm_input(self) -> None: ...
 
 
@@ -124,6 +129,37 @@ class PcmDuplexConnection:
             if source.burst_capture and target.paced_output
         }
         self._dtmf_sequence = 0
+        self.waiting = ConversationWait(left, right, self._select_wait)
+        self.wait_output = WaitingOutput()
+        self._worker_wait: tuple[object, str, str] | None = None
+
+    def _select_wait(self, target: object | None, kind: str, country: str) -> None:
+        self._worker_wait = None
+        self.wait_output.stop()
+        if self._stopped or not self._committed:
+            return
+        ports = (self.left_media, self.right_media)
+        if self.connected:
+            for port in ports:
+                if (control := getattr(port, "control", None)) is not None:
+                    # The media process owns both directions of this exact link.
+                    control.post("waiting", target is not port, kind, country)
+                    if target is not None and target is not port:
+                        self._worker_wait = (target, kind, country)
+                    return
+        for port, prepared in zip(ports, self.prepared_attachments[:2]):
+            if not prepared.attachment.current:
+                continue
+            if port is target and port.can_send:
+                self._discontinuity(port)
+                port.reset_pcm_input()
+                selected, token = port, prepared.attachment
+                self.wait_output.start(selected, kind, country,
+                    current=lambda: token.current and not self._stopped,
+                    output_format=lambda: selected.output_format, send=selected.send_pcm)
+        for port, prepared in zip(ports, self.prepared_attachments[:2]):
+            if prepared.attachment.current and (sync := getattr(port, "sync_direct", None)) is not None:
+                sync()
 
     def bind_participants(self, left: LegDriver, right: LegDriver) -> None:
         if self._connection is not None:
@@ -192,7 +228,7 @@ class PcmDuplexConnection:
         raise ValueError("Port is not a participant of this PCM connection")
 
     def _receive(self, target: DuplexPcmPort, pcm: bytes, format: AudioFormat) -> None:
-        if not self.connected:
+        if not self.connected or self.wait_output.suppress(target, pcm, format):
             return
         if (control := getattr(target, "control", None)) is not None:
             control.microphone(pcm)
@@ -283,6 +319,10 @@ class PcmDuplexConnection:
         deadlines = [loop.time()] * len(ports)
         while self._committed and not self._stopped:
             if not self.connected:
+                # The REFER sender can hang up after the worker started
+                # ringing. Only a still-attached document can take over.
+                if self._worker_wait is not None:
+                    self._select_wait(*self._worker_wait)
                 # A tentative handoff may return these exact attachments. Wait
                 # for their restoration without clocking another owner's media.
                 self.attachment_restored.clear()
@@ -300,6 +340,9 @@ class PcmDuplexConnection:
                     continue
                 port.tick_pcm()
                 format = port.output_format
+                if self.wait_output.target is port:
+                    deadlines[index] = now + format.frame_ms / 1000
+                    continue
                 if not port.paced_output:
                     # Forward only real complete quanta. Let the document
                     # writer consume between frames without adding a clock.
@@ -352,6 +395,7 @@ class PcmDuplexConnection:
             self._stopped = True
             if self._connection is not None:
                 self._connection.detach()
+            self.wait_output.stop()
             tasks = tuple(task for task in (self._clock_task, self.video_upgrade.close())
                 if task is not None and task is not asyncio.current_task())
             for task in tasks:
@@ -366,6 +410,7 @@ class PcmDuplexConnection:
 
             async def finish() -> None:
                 await asyncio.gather(*tasks, return_exceptions=True)
+                await self.wait_output.close()
                 for video in self.video_components:
                     await video.stop()
 

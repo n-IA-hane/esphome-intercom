@@ -1,10 +1,13 @@
 """Authenticated document hold keeps the same conversation and both participants."""
 
 import asyncio
+import struct
 
 import pytest
 from homeassistant.exceptions import ServiceValidationError
 
+from custom_components.voip_stack.core import rtp
+from custom_components.voip_stack.core.media import audio_ws
 from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
 from custom_components.voip_stack.drivers.ws.participants import find_document_participant
 from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
@@ -13,6 +16,16 @@ from tests.test_automation_originate_ha import lab as lab
 from .native_document_test_inputs import connect_pair, drain_tasks, exchange_pcm, register_documents
 
 pytestmark = pytest.mark.ha
+
+
+async def hear_waiting_cue(waiting_socket):
+    async with asyncio.timeout(1):
+        while True:
+            frame = audio_ws.decode_audio_frame(await waiting_socket.frames.get())
+            samples = struct.unpack(f"<{len(frame) // 2}h", frame)
+            if max(samples) > 1600:
+                break
+    assert min(samples) < -1600 and max(samples) < 2200
 
 
 @pytest.mark.parametrize("with_video", [False, True])
@@ -63,6 +76,9 @@ async def test_two_documents_hold_and_resume_keep_audio_leases(lab, hass_admin_u
         waiting = _account_state(lab.hass, "callee")
         assert waiting["remote_held"] and not waiting["can_hold"] and not waiting["can_resume"]
         assert any(e.data.get("remote_held") and e.data.get("endpoint_id") == "callee" for e in events)
+        # Only the waiting document should hear the 660 Hz cue.
+        await hear_waiting_cue(audio["callee"].socket)
+        assert audio["caller"].socket.frames.empty()
         await change("resume")
         assert not _account_state(lab.hass, "callee")["remote_held"]
         if with_video:
@@ -79,7 +95,7 @@ async def test_two_documents_hold_and_resume_keep_audio_leases(lab, hass_admin_u
         await drain_tasks(tasks)
 
 
-@pytest.mark.parametrize("hold_answer", ["inactive", "sendrecv"])
+@pytest.mark.parametrize("hold_answer", ["inactive", "recvonly", "sendrecv"])
 async def test_outgoing_sip_hold_uses_same_dialog_and_rejected_offer_is_inert(lab, hass_admin_user, hold_answer):
     from .native_document_test_inputs import begin_call, until, exchange_sip_pcm
     phone = PhoneEndpoint("browser", "browser", kind=EndpointKind.BROWSER,
@@ -107,15 +123,25 @@ async def test_outgoing_sip_hold_uses_same_dialog_and_rejected_offer_is_inert(la
             await change("hold")
         assert not _account_state(lab.hass, "browser")["local_held"]
         peer.final_status = 200
-        for action, direction in (("hold", "inactive"), ("resume", "sendrecv")):
+        for action, direction in (("hold", "sendonly"), ("resume", "sendrecv")):
             peer.direction = hold_answer if action == "hold" else direction
             await change(action)
             offer = peer.invites[-1]
             assert offer.header("Call-ID") == original.header("Call-ID")
             assert f"a={direction}\r\n".encode() in offer.body
             assert _account_state(lab.hass, "browser")["local_held"] == (action == "hold")
-            assert client.dialog.local_audio_direction == direction
-            assert client.dialog.remote_audio_direction == direction
+            inactive = action == "hold" and hold_answer == "inactive"
+            assert client.dialog.local_audio_direction == ("inactive" if inactive else direction)
+            assert client.dialog.remote_audio_direction == (
+                "inactive" if inactive else "recvonly" if action == "hold" else "sendrecv")
+            if action == "hold" and not inactive:
+                async with asyncio.timeout(2):
+                    while True:
+                        raw, _ = await peer.audio.get()
+                        packet = rtp.parse_packet(raw)
+                        samples = struct.unpack(f">{len(packet.payload) // 2}h", packet.payload)
+                        if 1850 <= max(samples) <= 2100 and min(samples) <= -1850:
+                            break
             if action == "hold":
                 port = document_audio_port(find_document_participant(session, "browser"))
                 assert not port.can_send and not port.can_receive
@@ -130,7 +156,7 @@ async def test_outgoing_sip_hold_uses_same_dialog_and_rejected_offer_is_inert(la
 
 @pytest.mark.parametrize("audio_after_answer", [False, True])
 @pytest.mark.parametrize("hold_answer,profile", [
-    ("inactive", "RTP/AVP"), ("sendrecv", "RTP/AVP"), ("sendrecv", "RTP/AVPF"),
+    ("inactive", "RTP/AVP"), ("recvonly", "RTP/AVP"), ("sendrecv", "RTP/AVP"), ("sendrecv", "RTP/AVPF"),
 ])
 async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(
         lab, hass_admin_user, hold_answer, profile, audio_after_answer):
@@ -156,7 +182,7 @@ async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(
                 return super().datagram_received(raw, address)
             self.requests.append(request)
             direction = sdp.parse_sdp(request.body)["direction"]
-            if direction == "inactive":
+            if direction == "sendonly":
                 direction = hold_answer
             # Our own offer may request feedback, but the PBX's re-INVITE
             # never offered NACK. Its answer cannot introduce that capability.
@@ -189,7 +215,7 @@ async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(
         session = lab.calls.get_session(_browser_phone_store(lab.hass, "desk")["call_id"])
         assert not stream.events[-1][1]["can_hold"]
         if not audio_after_answer:
-            await answer_call(lab, session, phone, document_id, context, tasks, accept_video=False)
+            document = await answer_call(lab, session, phone, document_id, context, tasks, accept_video=False)
             assert await invite == session.call_id
             await lab.hass.async_block_till_done()
             assert stream.events[-1][1]["can_hold"]
@@ -206,7 +232,7 @@ async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(
             # No state query, presence heartbeat or subsequent SIP event should
             # be required for the document to learn it can now hold the call.
             async with asyncio.timeout(1):
-                await ready_audio(lab, "desk", document_id, tasks, call_id=session.call_id)
+                document = await ready_audio(lab, "desk", document_id, tasks, call_id=session.call_id)
                 await until(lambda: stream.events[-1][1]["can_hold"])
                 assert stream.events[-1][1]["owns_media"]
                 await lab.hass.services.async_call("voip_stack", "hold", {
@@ -222,9 +248,10 @@ async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(
         assert answer.status_code == 200
         state = _account_state(lab.hass, "desk")
         assert not state["can_resume"] and not state["can_hold"] and not state["local_held"]
+        await hear_waiting_cue(document.socket)
         _, answer = await peer.offer(listener, 4, "sendrecv")
         assert answer.status_code == 200
-        for action, direction in (("hold", "inactive"), ("resume", "sendrecv")):
+        for action, direction in (("hold", "sendonly"), ("resume", "sendrecv")):
             await lab.hass.services.async_call("voip_stack", action, {"device_id": phone.device_id},
                 blocking=True, context=context)
             offer = next(req for req in reversed(peer.requests) if req.method == "INVITE")
@@ -234,7 +261,10 @@ async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(
             assert _account_state(lab.hass, "desk")["local_held"] == (action == "hold")
             assert f"m=audio {initial['media_port']} {profile} ".encode() in offer.body
             contract = lab.runtime.services.get("udp_listener").invite_for_call(session.call_id)
-            assert contract.local_audio_direction == contract.remote_audio_direction == direction
+            inactive = action == "hold" and hold_answer == "inactive"
+            assert contract.local_audio_direction == ("inactive" if inactive else direction)
+            assert contract.remote_audio_direction == (
+                "inactive" if inactive else "recvonly" if action == "hold" else "sendrecv")
             if action == "hold":
                 port = document_audio_port(find_document_participant(session, "desk"))
                 assert not port.can_send and not port.can_receive
@@ -272,8 +302,8 @@ async def test_sip_video_hold_resumes_receive_only_without_enabling_camera(lab, 
         body = sdp.build_answer_directional("127.0.0.1", "127.0.0.1", peer.rtp_socket.getsockname()[1],
             audio, audio, remote_sdp=request.body, video_port=35002, video_format=video,
             video_direction=sdp.local_direction_for_remote(sdp.parse_video_sdp(request.body)["direction"]))
-        if echo_sendrecv and sdp.parse_sdp(request.body)["direction"] == "inactive":
-            body = body.replace("a=inactive", "a=sendrecv")
+        if echo_sendrecv and sdp.parse_sdp(request.body)["direction"] == "sendonly":
+            body = body.replace("a=inactive", "a=sendrecv").replace("a=recvonly", "a=sendrecv")
         peer.respond(request, peer.remote, 200, body.encode())
         peer.answered.set()
 

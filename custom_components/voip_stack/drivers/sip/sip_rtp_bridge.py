@@ -20,6 +20,8 @@ from typing import Any, Awaitable as Awaitable, Callable
 import wave
 
 from ...core import rtp
+from ...pbx.bridge.conversation_wait import ConversationWait
+from ...core.media.waiting_output import WaitingOutput
 from ...core.audio_format import MAX_FRAME_MS
 from ...core.g711 import LAW_TRANSLATIONS
 from ...core.task_runtime import create_deferred_task
@@ -288,6 +290,8 @@ class SipRtpRelay:
         if left_media is right_media:
             raise ValueError("An audio connection needs two different legs")
         self.left_media, self.right_media = left_media, right_media
+        self.waiting = ConversationWait(left_media, right_media, self.select_wait)
+        self.wait_output = WaitingOutput()
         self._peers = {"left": audio_media_peer(left_media), "right": audio_media_peer(right_media)}
         self._contracts = {"left": left_media.contract, "right": right_media.contract}
         self.debug, self.capture_directory = bool(debug), capture_directory
@@ -327,6 +331,34 @@ class SipRtpRelay:
         self._capture_frames, self._capture_snapshot = {"left": 0, "right": 0}, {}
         if self.debug_capture:
             self._prepare_debug_capture(capture_name)
+
+    def select_wait(self, target, kind, country):
+        # The referring phone can send BYE immediately after REFER. Only
+        # the listener's captured attachment must remain current to play.
+        if self._stop_requested:
+            return
+        selected = next((token for token in self.prepared_attachments[:2]
+            if token.attachment.current and (target is None or token.stream is target)), None)
+        if selected is None:
+            return
+        if selected.stream.control is not None:
+            selected.stream.control.post("waiting", False, kind, country)
+            return
+        previous = self.wait_output.target
+        self.wait_output.stop()
+        for side, port, clock in (
+                ("left", self.right_media, self.left_to_right_clock),
+                ("right", self.left_media, self.right_to_left_clock)):
+            if port is previous or port is target:
+                # Resume direct forwarding relative to the sender's advanced
+                # sequence/timestamp, never the offset before hold.
+                self._cancel_comfort_noise(side)
+                clock.reset()
+                port.reset_pcm_input()
+        if target is not None and target.can_send:
+            self.wait_output.start(target, kind, country,
+                current=lambda: selected.attachment.current and not self._stop_requested,
+                output_format=lambda: target.output_format, send=target.send_pcm)
 
     def _peer(self, side):
         media = getattr(self, side + "_media")
@@ -447,6 +479,7 @@ class SipRtpRelay:
     async def stop(self):
         if self._stop_task is None:
             self._stop_requested = self._released = True
+            self.wait_output.stop()
             self.video_upgrade.close()
             for starter in self._nat_starters.values():
                 starter.cancel()
@@ -477,6 +510,7 @@ class SipRtpRelay:
         if task is not None and task is not asyncio.current_task():
             await asyncio.gather(task, return_exceptions=True)
         await asyncio.gather(*tuple(self._dtmf_tasks), return_exceptions=True)
+        await self.wait_output.close()
         children = (*((self.video_relay,) if self.video_relay is not None else ()), *self.video_holds)
         self.video_relay = None
         self.video_holds = ()
@@ -559,6 +593,10 @@ class SipRtpRelay:
         if fmt.encoding != "CN":
             self._cancel_comfort_noise(side)
         target = self.right_media if side == "left" else self.left_media
+        if self.wait_output.target is target:
+            # Decode until we can distinguish actual remote hold music from
+            # silence or comfort noise. Never forward a simultaneous packet.
+            return False
         outgoing = target.encoder.fmt
         clock = self.left_to_right_clock if side == "left" else self.right_to_left_clock
         setattr(self, side + "_rx_packets", getattr(self, side + "_rx_packets") + 1)
@@ -589,6 +627,8 @@ class SipRtpRelay:
             # A packet that joins or splits other packets must first pass the
             # leg's existing bounded reorder window. Never queue a second copy.
             def consume():
+                if self.wait_output.target is target:
+                    return True
                 if (self._stop_requested or not self.connected or binding !=
                         (source.media_generation, target.media_generation, target.encoder.fmt)):
                     return None
@@ -746,6 +786,10 @@ class SipRtpRelay:
         self._capture_pcm(side, pcm)
         target = self.right_media if side == "left" else self.left_media
         clock = self.left_to_right_clock if side == "left" else self.right_to_left_clock
+        if self.wait_output.target is target:
+            source = self.left_media if side == "left" else self.right_media
+            if self.wait_output.suppress(target, pcm, fmt, comfort=source.receiver.comfort_noise_active):
+                return
         if target.queue_pcm(pcm, fmt):
             samples = len(pcm) // (fmt.channels * fmt.container_bytes_per_sample)
             self._pace(side, target, clock, samples, fmt.sample_rate)

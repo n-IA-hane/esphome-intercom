@@ -656,6 +656,15 @@ async def test_cancel_local_transfer_resumes_the_original_conversation(
             leg.endpoint_id == "transfer_c" and leg.state == "remote_ringing"
             for leg in session.legs.values()
         ))
+        from custom_components.voip_stack.core.media import audio_ws
+        ringing = documents[retained].socket.frames
+        async with asyncio.timeout(1):
+            while True:
+                frame = audio_ws.decode_audio_frame(await ringing.get())
+                samples = struct.unpack(f"<{len(frame) // 2}h", frame)
+                if max(samples) > 1600 and min(samples) < -1600:
+                    break
+        assert documents[operator].socket.frames.empty()
         if outcome == "cancel":
             transfer.cancel()
         else:

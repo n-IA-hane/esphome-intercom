@@ -182,14 +182,26 @@ class PreparedLegNegotiation:
             video_offer_formats_for_restore=(lambda formats: _source_video_offer_kwargs(
                 {"video_formats": formats}, local_description())["video_formats"])
                 if self.source is not None else None)
-        self.candidate_dialog = outcome.candidate
-        self.candidate_invite = (_project_source(outcome.candidate, self.source.invite,
+        self._stage_accepted_audio()
+
+    async def prepare_audio_resume(self, direction):
+        """Leave the departing document muted until the replacement commits."""
+        from .sip_endpoint import prepare_hold_offer
+
+        self.validate()
+        self.prepared_sip, _ = await prepare_hold_offer(self.driver.leg, self.endpoint, (direction, "inactive"))
+        self._stage_accepted_audio()
+
+    def _stage_accepted_audio(self):
+        candidate = self.prepared_sip.candidate
+        self.candidate_dialog = candidate
+        self.candidate_invite = (_project_source(candidate, self.source.invite,
             uac=self.client is not None) if self.source is not None
-            else _destination_invite(outcome.candidate, self.session_call_id))
+            else _destination_invite(candidate, self.session_call_id))
         if self.driver is None:
             raise RuntimeError("The accepted retained offer has no permanent driver")
         self.audio_update = PreparedSipHold(
-            self.driver, self.owner.audio, outcome.candidate
+            self.driver, self.owner.audio, candidate
         )
 
     def commit_contract(self):
@@ -333,7 +345,7 @@ class PreparedLegNegotiation:
             raise
 
 
-async def _finish_retained_offer(result, *, apply_to_current, **offer):
+async def _finish_retained_offer(result, *, apply_to_current, resume_audio=None, **offer):
     """Settle a sent offer under its owner, including waiter cancellation.
 
     Before the audio handoff, the staged answer belongs to that transaction.
@@ -342,7 +354,10 @@ async def _finish_retained_offer(result, *, apply_to_current, **offer):
     """
     async def negotiate():
         try:
-            await result.prepare_video_offer(**offer)
+            if resume_audio is not None:
+                await result.prepare_audio_resume(resume_audio)
+            else:
+                await result.prepare_video_offer(**offer)
             if apply_to_current:
                 await result.accept_on_current_owner()
         except BaseException:

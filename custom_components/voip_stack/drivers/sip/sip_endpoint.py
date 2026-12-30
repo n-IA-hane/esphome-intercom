@@ -220,7 +220,9 @@ async def prepare_hold_offer(peer, server, resume):
         body = active.local_sdp_body or active.answer_sdp
     video = sdp.parse_video_sdp(body)
     original = (str(sdp.parse_sdp(body)["direction"]), str(video["direction"]) if video else "inactive")
-    directions = resume or ("inactive", "inactive")
+    # The waiting participant may still receive a PBX cue. Never add a
+    # sending direction to a port that could not already send before hold.
+    directions = resume or ("sendonly" if original[0] in {"sendrecv", "sendonly"} else "inactive", "inactive")
     template = _hold_direction_offer(body, directions)
     # A mapped SDP port can differ from the permanent local socket.
     video_port = int(video["media_port"]) if video else 0
