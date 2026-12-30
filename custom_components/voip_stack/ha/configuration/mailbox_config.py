@@ -151,7 +151,16 @@ def _can_transcribe(hass: HomeAssistant, mailbox: Mapping[str, object]) -> bool:
 
 def new_account_mailbox(hass: HomeAssistant) -> dict[str, Any]:
     """Choose defaults only for new SIP accounts, never on load or migration."""
+    from ..media.voicemail_prompts import phrase
+    from .voicemail_config import IVR_LANGUAGES, voicemail_config
+
     settings = initial_mailbox_settings({"enabled": True})
+    # Save the editable text once. An absent greeting on a saved account means tone only.
+    voice = voicemail_config(hass)
+    language = voice.get("language")
+    if (voice.get("tts_entity_id") and isinstance(language, str)
+            and language.replace("_", "-").split("-", 1)[0].lower() in IVR_LANGUAGES):
+        settings["greeting_text"] = phrase(language, "leave")
     if _can_transcribe(hass, settings):
         settings["transcription_enabled"] = True
     return settings

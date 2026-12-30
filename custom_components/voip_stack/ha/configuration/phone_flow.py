@@ -558,6 +558,9 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         previous_offline_target = unavailable.target if unavailable is not None else ""
         offline_target = str(user_input.get(CONF_PHONE_OFFLINE_FORWARD_TARGET, previous_offline_target) or "").strip()
         voicemail = account_mailbox_settings(self.hass, current, user_input, errors)
+        if not self._reconfigure and not voicemail.get("enabled"):
+            # Declining the new mailbox also declines its suggested greeting.
+            voicemail.pop("greeting_text", None)
         self._requested_sender = self._delivery_request(user_input, voicemail, errors)
         name = str(values.get(CONF_PHONE_NAME) or "").strip()
         extension = str(values.get(CONF_PHONE_EXTENSION) or "").strip()

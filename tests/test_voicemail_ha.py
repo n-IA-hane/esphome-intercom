@@ -820,9 +820,10 @@ async def test_native_phone_flow_can_enable_mailbox(mailbox_lab, custom_integrat
     assert result["type"] == "create_entry"
     created = next(item for item in entry.subentries.values() if item.title == "Study")
     assert created.data["kind"] == "sip_account"
-    assert created.data["voicemail"] == {"enabled": True, "max_seconds": 180}
+    expected = {"enabled": True, "max_seconds": 180, "greeting_text": "Please leave your message after the tone."}
+    assert created.data["voicemail"] == expected
     from custom_components.voip_stack.ha.media.mailbox import mailbox_settings
-    assert mailbox_settings(lab.hass, phone_endpoint_id(created)) == {"enabled": True, "max_seconds": 180}
+    assert mailbox_settings(lab.hass, phone_endpoint_id(created)) == expected
 
 
 async def test_phone_rename_preserves_private_mailbox_settings(mailbox_lab, custom_integrations):
@@ -2139,15 +2140,25 @@ async def test_custom_keypad_codes_replace_the_old_digits_and_preserve_named_rou
         assert resolve_mailbox_route(hass, old, []) is None
 
 
-@pytest.mark.parametrize("mode", ["speech", "skip", "clear", "failed", "unavailable", "stalled"])
+@pytest.mark.parametrize("mode", ["new", "speech", "skip", "clear", "failed", "unavailable", "stalled"])
 async def test_custom_voicemail_speech_precedes_recording_and_preserves_tone_fallback(mailbox_lab, monkeypatch, mode):
     from homeassistant.components import tts
     from custom_components.voip_stack.ha.configuration.mailbox_config import mailbox_settings
 
     lab = mailbox_lab
     message = "Please leave your message after the tone."
-    settings = {"device_id": "mailbox-device", "greeting_text": message}
-    await lab.hass.services.async_call("voip_stack", "set_voicemail_settings", settings, blocking=True)
+    if mode == "new":
+        from custom_components.voip_stack.ha.configuration.mailbox_config import new_account_mailbox
+        from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+
+        entry = config_entry(lab.hass)
+        lab.hass.config_entries.async_update_entry(entry, data={
+            **entry.data, "voicemail": {"tts_entity_id": "tts.test", "language": "it-IT"}})
+        update_phone_subentry(lab.hass, entry, "kitchen", {"voicemail": new_account_mailbox(lab.hass)})
+        message = "Lascia il tuo messaggio dopo il segnale acustico."
+    else:
+        settings = {"device_id": "mailbox-device", "greeting_text": message}
+        await lab.hass.services.async_call("voip_stack", "set_voicemail_settings", settings, blocking=True)
     assert mailbox_settings(lab.hass, "kitchen")["greeting_text"] == message
     if mode == "clear":
         await lab.hass.services.async_call("voip_stack", "set_voicemail_settings",
@@ -2193,8 +2204,9 @@ async def test_custom_voicemail_speech_precedes_recording_and_preserves_tone_fal
     try:
         await script.async_run(context=Context())
         await asyncio.wait_for(recording.wait(), 3)
-        assert events == ([("tts.test", "en"), message, "recording"] if mode in {"speech", "failed", "stalled"}
-                          else ["recording"])
+        language = "it-IT" if mode == "new" else "en"
+        assert events == ([("tts.test", language), message, "recording"]
+                          if mode in {"new", "speech", "failed", "stalled"} else ["recording"])
         assert len(lab.phones[0].invites) == 1
         # The test speech source yields only silence. The L16 peer must
         # receive the actual cue even when the provider fails or hangs.

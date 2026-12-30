@@ -79,6 +79,58 @@ async def submit(hass, form, **changes):
     return await hass.config_entries.subentries.async_configure(form["flow_id"], form["data_schema"](changes))
 
 
+@pytest.mark.parametrize(("language", "expected"), [
+    ("it-IT", "Lascia il tuo messaggio dopo il segnale acustico."),
+    ("de_DE", "Bitte hinterlassen Sie Ihre Nachricht nach dem Signalton."),
+    ("pt-BR", "Deixe sua mensagem após o sinal."),
+    ("ar", "يرجى ترك رسالتك بعد سماع النغمة."),
+    ("xx", ""),
+    (None, ""),
+])
+async def test_new_account_offers_an_editable_greeting_in_the_mailbox_voice_language(
+    mailbox_lab, custom_integrations, language, expected
+):
+    hass = mailbox_lab.hass
+    entry = config_entry(hass)
+    voice = {"tts_entity_id": "tts.test", "language": language} if language else {}
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "voicemail": voice})
+    form = await account_form(hass, create=True)
+    defaults = form["data_schema"]({})
+    assert defaults["voicemail_greeting"] == ("speech" if expected else "tone")
+    assert defaults["voicemail_greeting_text"] == expected
+    assert (await submit(hass, form, name="Study", username="study", extension="202"))["type"] == "create_entry"
+    saved = {"enabled": True, "max_seconds": 180}
+    if expected:
+        saved["greeting_text"] = expected
+    assert mailbox_settings(hass, "study") == saved
+    # Configuring a voice later must not replace a saved text or a tone-only mailbox.
+    hass.config_entries.async_update_entry(entry, data={
+        **entry.data, "voicemail": {"tts_entity_id": "tts.other", "language": "en"},
+    })
+    assert mailbox_settings(hass, "study") == saved
+    existing = await account_form(hass)
+    assert existing["data_schema"]({})["voicemail_greeting"] == "tone"
+    await submit(hass, existing, name="Kitchen phone")
+    assert mailbox_settings(hass, "kitchen") == {"enabled": True, "max_seconds": 2}
+
+
+@pytest.mark.parametrize(("options", "greeting"), [
+    ({"voicemail_greeting": "tone"}, {}),
+    ({"voicemail_greeting": "speech", "voicemail_greeting_text": "Welcome to the library."},
+     {"greeting_text": "Welcome to the library."}),
+    ({"voicemail_greeting": "recording", "voicemail_greeting_media": {
+        "media_content_type": "audio/wav", "media_content_id": "media-source://media_source/local/hello.wav"}},
+     {"greeting_media": "media-source://media_source/local/hello.wav"}),
+])
+async def test_explicit_greeting_wins_on_a_new_account(mailbox_lab, custom_integrations, options, greeting):
+    hass = mailbox_lab.hass
+    form = await account_form(hass, create=True)
+    assert form["data_schema"]({})["voicemail_greeting_text"] == "Please leave your message after the tone."
+    result = await submit(hass, form, name="Study", username="study", extension="202", voicemail_options=options)
+    assert result["type"] == "create_entry"
+    assert mailbox_settings(hass, "study") == {"enabled": True, "max_seconds": 180, **greeting}
+
+
 async def test_new_account_checkbox_follows_voicemail_and_inherits_speech(mailbox_lab, speech_entity, custom_integrations):
     hass = mailbox_lab.hass
     global_speech(hass, speech_entity.entity_id, "en")
@@ -92,7 +144,8 @@ async def test_new_account_checkbox_follows_voicemail_and_inherits_speech(mailbo
     assert not defaults["voicemail_email_enabled"]
     result = await submit(hass, form, name="Study", username="study", extension="202")
     assert result["type"] == "create_entry"
-    assert mailbox_settings(hass, "study") == {"enabled": True, "transcription_enabled": True, "max_seconds": 180}
+    assert mailbox_settings(hass, "study") == {"enabled": True, "transcription_enabled": True, "max_seconds": 180,
+        "greeting_text": "Please leave your message after the tone."}
     assert mailbox_settings(hass, "kitchen") == {"enabled": True, "max_seconds": 2}
 
 
@@ -139,7 +192,8 @@ async def test_new_mailbox_works_without_a_usable_speech_default(
     assert defaults["voicemail_enabled"] and not defaults[TRANSCRIBE]
     result = await submit(hass, form, name="Study", username="study", extension="202")
     assert result["type"] == "create_entry"
-    assert mailbox_settings(hass, "study") == {"enabled": True, "max_seconds": 180}
+    assert mailbox_settings(hass, "study") == {"enabled": True, "max_seconds": 180,
+        "greeting_text": "Please leave your message after the tone."}
     global_speech(hass, speech_entity.entity_id, "en")
     assert not mailbox_settings(hass, "study").get("transcription_enabled")
 
@@ -153,6 +207,7 @@ async def test_new_account_can_decline_either_default(mailbox_lab, speech_entity
     assert result["type"] == "create_entry"
     saved = mailbox_settings(hass, "study")
     assert bool(saved.get("enabled")) == (turn_off == TRANSCRIBE)
+    assert ("greeting_text" in saved) == (turn_off == TRANSCRIBE)
     assert not saved.get("transcription_enabled")
 
 

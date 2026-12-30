@@ -6,6 +6,11 @@ away. Choose when unanswered or busy calls go there under **Incoming calls**.
 The account folder appears when VoIP Stack starts recording the first message.
 Existing accounts keep their settings.
 
+If you have already chosen a **Voicemail voice**, a new account starts with
+"Please leave your message after the tone." in that voice's language.
+Edit it under **Voicemail greeting and access** or choose **Tone only**.
+Changing the voice later leaves saved greetings and tone-only choices intact.
+
 Dial `mailbox` to start with the latest message. To open one message, add its
 date and time as digits only: `mailbox*20261208162704`. These are the digits that
 end its [media file name](#saved-files-and-format). They always mean the same message,
@@ -138,7 +143,7 @@ Enable the phone's mailbox in its VoIP Stack phone configuration, or with
 **Enable this phone's mailbox** in the card's Options. Open **Voicemail greeting
 and access** on the SIP account and choose what callers hear.
 
-- **Tone only** is the default.
+- **Tone only** is the default when you create an account without a voicemail voice.
 - **Play a recording** uses the audio you select in Home Assistant.
 - **Read my text** sends up to 500 characters to the configured voicemail
   speech provider. For example, "Please leave a message after the tone."
