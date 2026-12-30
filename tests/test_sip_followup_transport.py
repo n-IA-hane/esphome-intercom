@@ -2,6 +2,7 @@
 
 import errno
 
+from .sip_peer_sockets import reserve_udp_tcp_sockets
 from .voip_phase1_support import asyncio, audio_format, sip, sip_endpoint, sip_listener, unittest, patch
 from custom_components.voip_stack.core.sip_auth import SipDigestCredentials, verify_digest_authorization
 from custom_components.voip_stack.core.sip_dialog import SubscriptionDialog
@@ -15,8 +16,11 @@ class FollowUpTransportTest(unittest.IsolatedAsyncioTestCase):
             def datagram_received(self, raw, address):
                 queue.put_nowait((sip.parse_message(raw), address, raw))
 
-        transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(Peer,
-            local_addr=("127.0.0.1", 0))
+        # A challenge may switch the same SIP destination from UDP to TCP.
+        udp_sock, self.tcp_sock = reserve_udp_tcp_sockets()
+        self.addCleanup(self.tcp_sock.close)
+        transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(Peer, sock=udp_sock)
+        self.addCleanup(transport.close)
         port = transport.get_extra_info("sockname")[1]
         manager = sip_endpoint.SipEndpointManager(host="127.0.0.1", port=0, local_ip="127.0.0.1",
             local_rtp_port=41000, supported_formats=[audio_format.AudioFormat(16000)], on_invite=lambda _: None)
@@ -31,7 +35,6 @@ class FollowUpTransportTest(unittest.IsolatedAsyncioTestCase):
             follow_up=sip_listener.SipFollowUpRequest(method="NOTIFY", cseq=state.next_cseq(),
                 headers=(("Event", "presence"), ("Subscription-State", "active;expires=60")), body=body))
         self.addAsyncCleanup(manager.stop)
-        self.addCleanup(transport.close)
         return manager, transport, queue, port, request, state, result
 
     @staticmethod
@@ -122,7 +125,7 @@ class FollowUpTransportTest(unittest.IsolatedAsyncioTestCase):
                         writer.close()
                         await writer.wait_closed()
 
-                server = await asyncio.start_server(target, "127.0.0.1", port)
+                server = await asyncio.start_server(target, sock=self.tcp_sock)
                 task = asyncio.create_task(manager.udp_server.endpoint._send_application_follow_up(
                     request, ("127.0.0.1", port), result))
                 try:
@@ -204,7 +207,7 @@ class FollowUpTransportTest(unittest.IsolatedAsyncioTestCase):
                 writer.close()
                 await writer.wait_closed()
 
-        server = await asyncio.start_server(target, "127.0.0.1", port)
+        server = await asyncio.start_server(target, sock=self.tcp_sock)
         try:
             with patch.object(sip_listener, "_INVITE_2XX_TIMEOUT", .5):
                 response = await manager.udp_server.endpoint._send_application_follow_up(
@@ -235,7 +238,7 @@ class FollowUpTransportTest(unittest.IsolatedAsyncioTestCase):
                 writer.close()
                 await writer.wait_closed()
 
-        server = await asyncio.start_server(close_before_response, "127.0.0.1", port)
+        server = await asyncio.start_server(close_before_response, sock=self.tcp_sock)
         try:
             with self.assertRaises(ConnectionError):
                 await asyncio.wait_for(manager.udp_server.endpoint._send_application_follow_up(
@@ -266,7 +269,7 @@ class FollowUpTransportTest(unittest.IsolatedAsyncioTestCase):
                 writer.close()
                 await writer.wait_closed()
 
-        server = await asyncio.start_server(silent_peer, "127.0.0.1", port)
+        server = await asyncio.start_server(silent_peer, sock=self.tcp_sock)
         try:
             with patch.object(sip_listener, "_INVITE_2XX_TIMEOUT", .5):
                 response = await manager.udp_server.endpoint._send_application_follow_up(
@@ -302,7 +305,7 @@ class FollowUpTransportTest(unittest.IsolatedAsyncioTestCase):
                 writer.close()
                 await writer.wait_closed()
 
-        server = await asyncio.start_server(target, "127.0.0.1", port)
+        server = await asyncio.start_server(target, sock=self.tcp_sock)
         endpoint = manager.tcp_server.endpoint
         original = endpoint.request_route
         route_calls = []
