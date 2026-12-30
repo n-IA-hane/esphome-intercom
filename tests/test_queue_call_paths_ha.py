@@ -23,6 +23,7 @@ from .test_automation_originate_ha import assert_call_resources_released
 from .test_native_route_precedence_ha import attach
 from .test_peer_trunk_ingress_ha import bind_peer, peer_client
 from .test_sip_audio_conference_ha import isolated_room as isolated_room
+from .support.virtual_clock import VirtualClock
 
 pytestmark = [pytest.mark.ha, pytest.mark.slow, pytest.mark.parametrize("trunks", [True], indirect=True)]
 
@@ -93,6 +94,33 @@ async def arrange(room, queue, automation, group):
     return None
 
 
+def assert_one_offer(requests, *, cancelled):
+    """Only identical UDP retransmissions belong to the same offer."""
+    invite, = {r for r in requests if r.method == "INVITE"}
+    if cancelled:
+        cancel, = {r for r in requests if r.method == "CANCEL"}
+        assert cancel.header("Call-ID") == invite.header("Call-ID")
+        assert cancel.header("Via") == invite.header("Via")
+
+
+async def enter_queue(room, caller, target, queue):
+    """Drive the queue deadline separately from the SIP and audio clocks."""
+    if queue in ("timeout", "answered"):
+        clock = VirtualClock()
+        room.manager.clock = clock.time
+    result = await caller.invite(target=target, remote_host="127.0.0.1",
+        remote_sip_port=room.runtime.transport_config["sip_port"], timeout=5)
+    if result in ("ringing", "progress"):
+        result = await caller.wait_for_final(timeout=5)
+    assert result == "in_call"
+    if queue == "timeout":
+        agent = room.phones[0]
+        await asyncio.wait_for(agent.invited.wait(), 2)
+        clock.advance(room.manager.policy(room.identity).max_wait)
+        await wait_until(lambda: any(r.method == "CANCEL" for r in agent.requests))
+        assert_one_offer(agent.requests, cancelled=True)
+
+
 async def receptionist_transfer(room, session, caller, audio, last):
     """The former operator becomes reachable again when the receptionist tries them."""
     conversation = session.control.application.conversation
@@ -130,12 +158,13 @@ async def receptionist_transfer(room, session, caller, audio, last):
         if last == "hangup":
             await caller.terminate()
             await wait_until(lambda: not room.calls.sessions)
-            assert sum(r.method == "CANCEL" for r in agent.requests[before:]) == 1
+            assert_one_offer(agent.requests[before:], cancelled=True)
             return
         if last != "no_answer":
             agent.final_status = 200 if last == "connect" else 486
             agent.answer()
         result = await asyncio.wait_for(action, 3)
+        assert_one_offer(agent.requests[before:], cancelled=last == "no_answer")
         if last == "connect":
             assert result.data == {"status": "connected"}
             await wait_for_bridge(room, session.call_id)
@@ -156,11 +185,7 @@ async def test_queue_journey(isolated_room, conversations, origin, queue, automa
     native = await arrange(room, queue, automation, group)
     caller, audio, target = await call_source(room, origin)
     try:
-        result = await caller.invite(target=target, remote_host="127.0.0.1",
-            remote_sip_port=room.runtime.transport_config["sip_port"], timeout=5)
-        if result in ("ringing", "progress"):
-            result = await caller.wait_for_final(timeout=5)
-        assert result == "in_call"
+        await enter_queue(room, caller, target, queue)
         call_id = caller.dialog_ids.call_id
         if queue == "answered" or group == "answer":
             await wait_for_bridge(room, call_id)
@@ -174,8 +199,8 @@ async def test_queue_journey(isolated_room, conversations, origin, queue, automa
         assert session and room.conversations and session.routing_origin.ingress == origin
         assert session.control.application.telephone_agent is not None
         assert not room.manager.reservations and not room.manager.waiting
-        assert bool(room.phones[0].invites) == (queue == "timeout")
-        assert bool(room.phones[1].invites) == (group in ("busy", "refuse", "timeout"))
+        assert len(set(room.phones[0].invites)) == int(queue == "timeout")
+        assert len(set(room.phones[1].invites)) == int(group in ("busy", "refuse", "timeout"))
         if native is not None:
             assert len(native.snapshots) == 1
         await receptionist_transfer(room, session, caller, audio, last)

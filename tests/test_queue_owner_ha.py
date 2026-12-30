@@ -146,6 +146,17 @@ async def test_queue_wait_uses_call_clock_and_drains_its_own_ticket(queue_owner,
     assert not state.destinations
 
 
+async def test_queue_already_expired_cannot_start_a_late_offer(queue_owner):
+    state = queue_owner
+    state.runtime.endpoints.update("agent", availability="available")
+    assert state.manager.eligible("Support") == ("agent",)
+    result = await state.runtime.plan.execute(state.execution, state.request)
+    state.clock.advance(result.application.ticket.policy.max_wait)
+    await asyncio.wait_for(state.session.terminated.wait(), 1)
+    assert state.session.termination_intent.detail == "queue_timeout"
+    assert not state.destinations
+
+
 async def test_queue_installation_failure_rolls_back_ticket_call_and_observation(queue_owner, monkeypatch):
     state = queue_owner
     before = (state.session.control, state.session.committed_state,
