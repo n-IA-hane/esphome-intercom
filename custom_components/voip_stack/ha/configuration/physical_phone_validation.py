@@ -158,6 +158,7 @@ def validate_physical_inventory(hass, entry, draft, profile, *, previous=None,
 
 async def async_prepare_account_bindings(hass, entry, endpoint_id, rows, account_data=None):
     """Validate every affected inventory draft before the account editor writes."""
+    from aiohttp import ClientError
     from ..runtime.entry import phone_profile_catalog
     from ..runtime.phone_profile_catalog import profile_selector
 
@@ -191,12 +192,17 @@ async def async_prepare_account_bindings(hass, entry, endpoint_id, rows, account
         if {line["slot"] for line in retained} & {line["slot"] for line in additions}:
             raise ValueError("phone_line_occupied")
         lines = sorted([*retained, *additions], key=lambda line: int(line["slot"]))
+        unchanged = lines == sorted(phone["lines"], key=lambda line: int(line["slot"]))
         try:
             profile, _templates = await catalog.async_profile(phone["profile_id"], **profile_selector(phone))
         except ValueError:
-            if phone.get("catalog_origin") and lines == sorted(phone["lines"], key=lambda line: int(line["slot"])):
+            if phone.get("catalog_origin") and unchanged:
                 continue
             raise
+        except (ClientError, OSError) as error:
+            if unchanged:
+                continue
+            raise ValueError("phone_profile_not_ready") from error
         keys = [] if not lines and managed_keys_lose_owner(phone, profile, lines) else phone["keys"]
         slots = {line["slot"] for line in lines}
         if any(key["line"] not in slots for key in keys):

@@ -384,6 +384,7 @@ async def async_account_physical_binding_options(hass, entry, endpoint_id):
         for phone in records.values():
             existing(phone)
         return choices
+    from aiohttp import ClientError
     from ..runtime.entry import phone_profile_catalog
     from ..runtime.phone_profile_catalog import profile_selector
     owner = getattr(getattr(entry, "runtime_data", None), "physical_phones", None)
@@ -399,10 +400,13 @@ async def async_account_physical_binding_options(hass, entry, endpoint_id):
                 if not phone.get("catalog_origin"):
                     raise
                 limits[key] = None
+            except (ClientError, OSError):
+                # The account stays editable while the public catalog cannot be reached.
+                limits[key] = None
             else:
                 limits[key] = int(profile["capabilities"]["max_lines"])
         if limits[key] is None:
-            # A missing provider cannot authorize new positions.
+            # An unavailable profile cannot authorize new positions.
             existing(phone)
             continue
         occupied = {line["slot"] for line in phone["lines"] if line["endpoint_id"] != endpoint_id}

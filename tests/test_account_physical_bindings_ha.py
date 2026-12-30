@@ -1,6 +1,7 @@
 """Physical association edits share one inventory and never retain old secrets."""
 
 from copy import deepcopy
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -173,3 +174,26 @@ async def test_binding_options_read_one_capacity_per_pin_and_keep_offline_associ
     assert len(choices)==50 and choices[-1]["label"]=="Offline 1 (1)"
     assert len(state.catalog.calls)==3
     assert sorted(row[2] for row in state.catalog.calls)==["","a"*40,"b"*40]
+
+
+@pytest.mark.parametrize("failure", [TimeoutError, "dns"])
+async def test_account_stays_editable_while_the_public_catalog_is_unreachable(physical_flow, monkeypatch, failure):
+    from aiohttp import ClientConnectionError
+    from .test_physical_phone_runtime_ha import add, phone
+    from custom_components.voip_stack.ha.configuration.physical_phone import async_account_physical_binding_options
+    from custom_components.voip_stack.ha.configuration.physical_phone_validation import async_prepare_account_bindings
+
+    state = physical_flow
+    add(state.lab, phone(name="Desk", lines=[{"slot": "1", "endpoint_id": "481", "transport": "udp"}]))
+
+    async def unreachable(*args, **kwargs):
+        raise ClientConnectionError("no route") if failure == "dns" else failure()
+
+    monkeypatch.setattr(state.catalog, "async_profile", unreachable)
+    choices = await async_account_physical_binding_options(state.lab.hass, state.lab.entry, "481")
+    assert [row["label"] for row in choices] == ["Desk (1)"]
+    identity = json.loads(choices[0]["value"])[0]
+    saved = {"phone_id": identity, "slot": "1", "transport": "udp"}
+    assert await async_prepare_account_bindings(state.lab.hass, state.lab.entry, "481", [saved]) == ()
+    with pytest.raises(ValueError, match="phone_profile_not_ready"):
+        await async_prepare_account_bindings(state.lab.hass, state.lab.entry, "481", [saved, {**saved, "slot": "2"}])
