@@ -869,9 +869,9 @@ to the whole Home Assistant installation.
 | Busy (486 or 600) | Two short busy tones. |
 | Service unavailable (503) | Two short congestion tones. |
 
-Remote audio takes priority, so a provider announcement replaces local tones.
-Cancelling the call or putting it on hold adds no tone. Muting your microphone
-only affects what you send. Browser autoplay restrictions can prevent
+Remote audio takes priority during dialing, so a provider announcement replaces
+local tones. Cancelling stops those tones. Muting your microphone only affects
+what you send. Browser autoplay restrictions can prevent
 playback. The **Ringtone** option below controls incoming calls separately.
 
 The browser recognizes AT, AU, BR, CA, CH, CZ, DE, ES, FR, GB, IT, NL, PT,
@@ -924,8 +924,10 @@ and complete the transfer on the handset. In an automation use **Transfer call**
 ### Hold and resume
 
 On the SIP card or VoIP Dashboard, press **Hold** to pause a conversation.
-Press **Resume** on the same account to continue. The call stays on your
-line and the other person cannot hear or see you during the pause. Resuming
+Press **Resume** on the same account to continue. Once hold is accepted,
+the PBX blocks your audio even if your phone keeps transmitting. The other
+person hears a short tone every ten seconds and cannot hear or see you.
+If both people press **Hold**, each must resume their own side. Resuming
 keeps your previous camera choice. If the other phone rejects the request,
 the current call remains available.
 

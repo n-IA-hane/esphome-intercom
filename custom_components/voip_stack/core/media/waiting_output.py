@@ -51,8 +51,7 @@ class WaitingOutput:
 
     def __init__(self) -> None:
         self.target: object | None = None
-        self.held: object | None = None
-        self._remote_until = 0.0
+        self.kind = ""
         self.progress: ProgressFrames | None = None
         self._tasks: set[asyncio.Task[None]] = set()
         self._pending: tuple[PcmPlayout, Callable[[], None]] | None = None
@@ -74,7 +73,7 @@ class WaitingOutput:
     def stop(self) -> None:
         self._pending = None
         self.target = None
-        self.held = None
+        self.kind = ""
         self.progress = None
         for task in self._tasks:
             task.cancel()
@@ -85,23 +84,13 @@ class WaitingOutput:
             await asyncio.gather(*self._tasks, return_exceptions=True)
 
     def suppress(self, target: object, pcm: bytes, fmt: AudioFormat, *, comfort: bool = False) -> bool:
-        """Prioritize remote hold music and an operator still speaking during REFER."""
+        """Only transfer ringback may yield to the previous speaker's voice."""
         if self.target is not target:
-            if self.held is target:
-                self.remote_frame()
             return False
-        if self.progress is not None or comfort or not audible(pcm, fmt):
+        if self.kind != "ringback" or comfort or not audible(pcm, fmt):
             return True
-        if self.held is target:
-            self.target = None
-            self.remote_frame()
-        else:
-            self.stop()
+        self.stop()
         return False
-
-    def remote_frame(self) -> None:
-        """Keep the original media path while the holding party supplies audio."""
-        self._remote_until = asyncio.get_running_loop().time() + .25
 
     def feed(self, pcm: bytes) -> None:
         if self.progress is not None:
@@ -112,8 +101,7 @@ class WaitingOutput:
               send: Callable[[bytes, AudioFormat], object]) -> None:
         self.stop()
         self.target = target
-        if kind == "hold":
-            self.held = target
+        self.kind = kind
         progress = self.progress = ProgressFrames() if kind == "progress" else None
 
         async def run() -> None:
@@ -137,13 +125,6 @@ class WaitingOutput:
                         converter = PcmFrameConverter(LOCAL_PCM_FORMAT, fmt)
                     for frame in converter.convert(pcm):
                         await asyncio.sleep(max(0, deadline - loop.time()))
-                        # A final fragment of speech can arrive just after hold.
-                        # Resume the same cue cadence if the remote stream stops.
-                        if self.held is target and self.target is None:
-                            if loop.time() < self._remote_until:
-                                deadline += fmt.frame_ms / 1000
-                                continue
-                            self.target = target
                         if not current() or self.target is not target:
                             return
                         if output_format() != fmt:
@@ -156,7 +137,7 @@ class WaitingOutput:
         def finished(task: asyncio.Task[None]) -> None:
             self._tasks.discard(task)
             if not task.cancelled() and (error := task.exception()) is not None:
-                if not self._tasks:
+                if not self._tasks and self.kind != "hold":
                     self.target = None
                 _LOGGER.warning("Waiting audio stopped (%s)", type(error).__name__)
 

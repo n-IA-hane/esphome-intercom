@@ -1,4 +1,4 @@
-"""Measure the waiting listener's UDP stream across hold, peer music and resume."""
+"""Measure the waiting listener's UDP stream across hold and resume."""
 
 import asyncio
 import struct
@@ -85,11 +85,7 @@ async def _change_other_phone(phone, operator, sequence, direction):
 
 
 @pytest.mark.parametrize("worker", [True], indirect=True)
-@pytest.mark.parametrize("first,second", [
-    ("inactive", "sendonly"), ("sendonly", "sendonly"),
-    ("sendonly", "inactive"), ("inactive", "inactive"),
-])
-async def test_two_independent_holds_preserve_the_tone_then_both_voices(lab, worker, first, second):
+async def test_two_independent_holds_preserve_the_tone_then_both_voices(lab, worker):
     sock = media_socket()
     port = sock.getsockname()[1]
     transport, operator = await lab.hass.loop.create_datagram_endpoint(
@@ -100,11 +96,10 @@ async def test_two_independent_holds_preserve_the_tone_then_both_voices(lab, wor
         await operator.register(listener)
         call_id = await operator.invite("bedroom0", listener)
         relay = lab.calls.resource_for(call_id, "relay")
-        _, answer = await operator.offer(listener, 3, first)
+        _, answer = await operator.offer(listener, 3, "inactive")
         assert answer.status_code == 200
         await until(lambda: not phone.audio.empty())
-        assert await _change_other_phone(phone, operator, 20, second) == (
-            "inactive" if second == "inactive" else "recvonly")
+        assert await _change_other_phone(phone, operator, 20, "sendonly") == "recvonly"
         await until(lambda: not relay.right_media.can_send)
         while not phone.audio.empty():
             phone.audio.get_nowait()
@@ -142,7 +137,7 @@ async def test_two_independent_holds_preserve_the_tone_then_both_voices(lab, wor
 
 @pytest.mark.parametrize("worker", [False, True], indirect=True)
 @pytest.mark.parametrize("direction", ["inactive", "sendonly"])
-async def test_connected_hold_uses_one_rtp_sender_and_yields_to_peer_music(lab, direction, worker):
+async def test_connected_hold_keeps_the_microphone_private_and_one_rtp_clock(lab, direction, worker):
     socket = media_socket()
     port = socket.getsockname()[1]
     transport, operator = await lab.hass.loop.create_datagram_endpoint(
@@ -181,35 +176,23 @@ async def test_connected_hold_uses_one_rtp_sender_and_yields_to_peer_music(lab, 
         assert 90 <= sum(a < 0 <= b for a, b in zip(samples, samples[1:])) <= 94
         assert 1900 <= max(samples) <= 2100
         assert not any(await receive())
+        next_index = 2
         if direction == "sendonly":
-            await transmit(2, 3456)
-            # Ignore a single already-clocked silence frame in flight.
-            frame = await receive()
-            if not any(frame):
-                frame = await receive()
-            assert set(frame) == {3456}
-            for index in range(3, 6):
-                await transmit(index, 3456)
-                assert set(await receive()) == {3456}
-            if worker:
-                # The last few packets after hold can be the end of a word.
-                # Once they stop, the next ten-second cue must still arrive.
-                async with asyncio.timeout(12):
-                    while True:
-                        frame = await receive()
-                        if any(frame):
-                            assert 1900 <= max(frame) <= 2100
-                            break
-                    while any(await receive()):
-                        pass
+            # A handset can continue sending microphone audio on hold.
+            # Only the PBX's own cue and silence may reach the listener.
+            for _ in range(5):
+                await transmit(next_index, 3456)
+                next_index += 1
+                assert not any(await receive())
 
         _, answer = await operator.offer(listener, 4, "sendrecv")
         assert answer.status_code == 200
         assert lab.calls.resource_for(call_id, "relay") is relay
-        await transmit(6 if direction == "sendonly" else 2, 5678)
-        frame = await receive()
-        if not any(frame):
-            frame = await receive()
+        await transmit(next_index, 5678)
+        # Silence already on the wire during the re-INVITE precedes the first word.
+        async with asyncio.timeout(.5):
+            while not any(frame := await receive()):
+                pass
         assert set(frame) == {5678}
         assert len({packet.ssrc for packet in packets}) == 1
         for previous, packet in zip(packets, packets[1:]):

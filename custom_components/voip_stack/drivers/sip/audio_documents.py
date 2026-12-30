@@ -73,8 +73,6 @@ class DocumentLink(ApplicationPcmAttachment):
         # The SIP receiver has already validated this exact payload. Its
         # duration can be smaller than the maximum in the incoming offer.
         duration = packet.audio_duration_ms(fmt)
-        if self.wait_output.held is self:
-            self.wait_output.remote_frame()
         return peer.encoded_output(packet.payload, replace(fmt, frame_ms=duration, max_frame_ms=duration))
 
     def encoded_input(self, payload, fmt, timestamp):
@@ -90,8 +88,6 @@ class DocumentLink(ApplicationPcmAttachment):
             self.playout.reconfigure(self.playout.audio_format)
             self.audio_leg.reset_pcm_input()
         self.encoded = True
-        if self.wait_output.held is self.audio_leg:
-            self.wait_output.remote_frame()
         self.packets.append((target, payload))
         if self.port.recording is not None:
             self.port.recording.document_opus(payload)

@@ -25,7 +25,7 @@ class ConversationWait:
         self._ports = (left, right)
         self._select = select
         self._holding = [False, False]
-        self._ringing: object | None = None
+        self._ringing: tuple[object, str, str] | None = None
 
     def port_of(self, leg: CallLeg) -> object | None:
         for port in self._ports:
@@ -36,7 +36,14 @@ class ConversationWait:
 
     def _restore(self) -> None:
         left_holds, right_holds = self._holding
-        if left_holds == right_holds:
+        if self._ringing is not None:
+            port, kind, country = self._ringing
+            # A transfer may replace the hold cue with ringing. It cannot
+            # reconnect the referring phone's microphone.
+            if kind == "ringback" and (left_holds or right_holds):
+                kind = "held_ringback"
+            self._select(port, kind, country)
+        elif left_holds == right_holds:
             self._select(None, "", "")
         else:
             left, right = self._ports
@@ -51,12 +58,11 @@ class ConversationWait:
         if self._holding[side] == enabled:
             return
         self._holding[side] = enabled
-        if self._ringing is None:
-            self._restore()
+        self._restore()
 
     def ring(self, port: object, country: str, *, remote: bool = False) -> Callable[[], None]:
-        token = self._ringing = object()
-        self._select(port, "progress" if remote else "ringback", country)
+        token = self._ringing = (port, "progress" if remote else "ringback", country)
+        self._restore()
 
         def stop() -> None:
             if self._ringing is token:
