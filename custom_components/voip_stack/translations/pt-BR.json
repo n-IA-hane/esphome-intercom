@@ -1,5 +1,6 @@
 {
   "common": {
+    "contacts": "Contatos",
     "activity_busy_missed": "Chamada perdida de {caller} para {destination} · Linha ocupada",
     "activity_busy_incoming": "Chamada perdida de {caller} · Linha ocupada",
     "activity_busy_outgoing": "Chamada para {destination} · Linha ocupada",
@@ -2810,6 +2811,9 @@
     },
     "pending_route_missing": {
       "message": "Não há uma rota SIP pendente para a chamada {call_id}."
+    },
+    "route_not_found": {
+      "message": "Número não encontrado."
     },
     "phone_busy": {
       "message": "{phone} está ocupado."

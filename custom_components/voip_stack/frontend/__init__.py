@@ -18,8 +18,9 @@ from homeassistant.components.frontend import (
     remove_extra_js_url,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.translation import async_get_translations
 
-from ..ha.configuration.const import URL_BASE, INTEGRATION_VERSION
+from ..ha.configuration.const import DOMAIN, URL_BASE, INTEGRATION_VERSION
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,11 +80,13 @@ class JSModuleRegistration:
                 require_admin=True, embed_iframe=False,
             )
         if not async_panel_exists(self.hass, "voip-stack-contacts"):
+            labels = await async_get_translations(self.hass, self.hass.config.language, "common", [DOMAIN])
             await async_register_panel(
                 self.hass, frontend_url_path="voip-stack-contacts",
                 webcomponent_name="voip-stack-contacts",
                 module_url=f"{URL_BASE}/voip-stack-contacts.js?v={INTEGRATION_VERSION}-{asset_stamp}",
-                sidebar_title="Contacts", sidebar_icon="mdi:card-account-phone",
+                sidebar_title=labels.get(f"component.{DOMAIN}.common.contacts", "Contacts"),
+                sidebar_icon="mdi:card-account-phone",
                 require_admin=True, embed_iframe=False,
             )
 

@@ -132,6 +132,7 @@ async def test_public_setup_initializes_frontend_before_popup_registration(
 
     monkeypatch.setattr(frontend, "async_setup", frontend_setup)
     monkeypatch.setattr(JSModuleRegistration, "async_register", popup_registration)
+    hass.config.language = "it"
     loaded = await async_setup_component(hass, "voip_stack", {})
     await hass.async_block_till_done()
 
@@ -147,6 +148,7 @@ async def test_public_setup_initializes_frontend_before_popup_registration(
         return
 
     assert loaded is True
+    assert hass.data[frontend.DATA_PANELS]["voip-stack-contacts"].sidebar_title == "Contatti"
     assert observed == ["frontend_ready", "popup_registration"]
     assert "frontend" in hass.config.components
     modules = hass.data[frontend.DATA_EXTRA_MODULE_URL]
@@ -158,7 +160,7 @@ async def test_public_setup_initializes_frontend_before_popup_registration(
 
 
 @pytest.mark.asyncio
-async def test_popup_global_registration_without_lovelace(monkeypatch):
+async def test_popup_global_registration_without_lovelace(hass, monkeypatch):
     from homeassistant.components import frontend
 
     package = types.ModuleType("popup_provider")
@@ -167,14 +169,7 @@ async def test_popup_global_registration_without_lovelace(monkeypatch):
     module = importlib.import_module("popup_provider.frontend")
     urls = frontend.UrlManager(lambda *_: None, ["/unrelated.js", f"{module.URL_BASE}/voip-stack-popup.js?v=old"])
 
-    async def executor(function, *args):
-        return function(*args)
-
-    hass = types.SimpleNamespace(
-        data={frontend.DATA_EXTRA_MODULE_URL: urls},
-        bus=types.SimpleNamespace(async_fire=Mock()),
-        async_add_executor_job=executor,
-    )
+    hass.data[frontend.DATA_EXTRA_MODULE_URL] = urls
     registration = module.JSModuleRegistration(hass)
     registration._async_register_path = AsyncMock()
     await registration.async_register()

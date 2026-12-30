@@ -710,7 +710,7 @@ class VoipStackDashboardCard extends HTMLElement {
       }
       else await voipStackEngine.dashboardTerminate(action, owner, selected);
     } catch (error) {
-      if (epoch === this._epoch && this._pending === operation) this._error = formatCallError(error, this._t("Busy"));
+      if (epoch === this._epoch && this._pending === operation) this._error = formatCallError(error, text => this._t(text));
     } finally {
       if (epoch === this._epoch && this._pending === operation) {
         this._pending = "";

@@ -400,10 +400,13 @@ export function browserOutgoingVideoIntent(snapshot = {}, target = {}, options =
   };
 }
 
-export function formatCallError(error, busyLabel) {
-  if (error?.translation_domain === "voip_stack" && error.translation_key === "phone_busy") {
-    const phone = error.translation_placeholders?.phone;
-    return [phone, busyLabel].filter(Boolean).join(" · ");
+export function formatCallError(error, translate) {
+  if (error?.translation_domain === "voip_stack") {
+    if (error.translation_key === "route_not_found") return translate("Number not found");
+    if (error.translation_key === "phone_busy") {
+      const phone = error.translation_placeholders?.phone;
+      return [phone, translate("Busy")].filter(Boolean).join(" · ");
+    }
   }
   return error?.message || String(error);
 }

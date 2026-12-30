@@ -1,5 +1,6 @@
 {
   "common": {
+    "contacts": "Kontakte",
     "activity_busy_missed": "Verpasster Anruf von {caller} an {destination} · Besetzt",
     "activity_busy_incoming": "Verpasster Anruf von {caller} · Besetzt",
     "activity_busy_outgoing": "Anruf an {destination} · Besetzt",
@@ -2810,6 +2811,9 @@
     },
     "pending_route_missing": {
       "message": "Für den Anruf {call_id} ist keine SIP-Route ausstehend."
+    },
+    "route_not_found": {
+      "message": "Nummer nicht gefunden."
     },
     "phone_busy": {
       "message": "{phone} ist besetzt."

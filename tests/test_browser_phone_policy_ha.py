@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.core import Context, ServiceCall
+from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.voip_stack.ha.composition.routing import call_forwarder
 from custom_components.voip_stack.ha.services import browser_originate
@@ -80,6 +81,19 @@ async def document_command(lab, command, *, endpoint_id="browser", call_id=""):
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         raise
+
+
+async def test_unknown_card_destination_reports_a_translatable_error_and_releases_the_phone(browser_lab):
+    lab = browser_lab
+    endpoint = lab.runtime.endpoints.require("browser")
+    with pytest.raises(ServiceValidationError) as rejected:
+        await browser_originate.async_originate_browser_call(
+            ServiceCall(lab.hass, "voip_stack", "call", {
+                "destination": "unlisted-desk", "device_id": endpoint.device_id, "media_client_id": "browser-owner",
+            }, context=lab.context), endpoint_id=endpoint.endpoint_id, browser_endpoint=endpoint,
+        )
+    assert rejected.value.translation_key == "route_not_found"
+    assert not lab.calls.sessions and not any(phone.invites for phone in lab.phones)
 
 
 async def originate(lab, *, send_video=False):

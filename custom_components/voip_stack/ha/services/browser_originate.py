@@ -324,6 +324,8 @@ async def _async_start_browser_route(call, resolved, *, endpoint_id, browser_end
         if isinstance(result, RouteLaunch):
             return BrowserOriginationResult.from_session(result.session, endpoint_id)
         if result.disposition is ApplicationDisposition.REFUSED:
+            if route.reason is RouteReason.ROUTE_NOT_FOUND:
+                raise _service_error("Number not found", "route_not_found")
             raise _service_error(result.detail or result.cause.value,
                 "phone_unavailable", phone=resolved.target)
         return BrowserOriginationResult.from_session(session, endpoint_id)

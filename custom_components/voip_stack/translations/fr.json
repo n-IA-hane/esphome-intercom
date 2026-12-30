@@ -1,5 +1,6 @@
 {
   "common": {
+    "contacts": "Contacts",
     "activity_busy_missed": "Appel manqué de {caller} à {destination} · Ligne occupée",
     "activity_busy_incoming": "Appel manqué de {caller} · Ligne occupée",
     "activity_busy_outgoing": "Appel à {destination} · Ligne occupée",
@@ -2810,6 +2811,9 @@
     },
     "pending_route_missing": {
       "message": "Il n'y a aucune route SIP en attente pour l'appel {call_id}."
+    },
+    "route_not_found": {
+      "message": "Numéro introuvable."
     },
     "phone_busy": {
       "message": "{phone} est occupé."

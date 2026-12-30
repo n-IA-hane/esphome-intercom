@@ -1540,17 +1540,46 @@ def test_second_phone_in_the_same_document_explains_the_busy_browser_in_italian(
     assert page.get_by_role("button", name="Chiama", exact=True).is_disabled()
 
 
-@pytest.mark.parametrize(("language", "label"), [("it", "Occupato"), ("en", "Busy")])
-def test_busy_call_uses_translated_reason_without_ha_validation_prefix(card_page, language, label):
+@pytest.mark.parametrize(("language", "key", "label"), [
+    ("it", "phone_busy", "Kitchen $& · Occupato"),
+    ("en", "phone_busy", "Kitchen $& · Busy"),
+    ("it", "route_not_found", "Numero non trovato"),
+    ("en", "route_not_found", "Number not found"),
+])
+def test_call_failure_uses_translated_reason_without_ha_validation_prefix(card_page, language, key, label):
     page = card_page
-    page.evaluate("""async language => {
+    page.evaluate("""async ([language, key]) => {
       card._hass.language = language;
       card._getDeviceInfo = async () => card._activeDeviceInfo;
       card._startAccountCall = async () => {
         throw {code:"service_validation_error", translation_domain:"voip_stack",
-          translation_key:"phone_busy", translation_placeholders:{phone:"Kitchen $&"},
-          message:"Validation error: Kitchen $& is busy."};
+          translation_key:key, translation_placeholders:{phone:"Kitchen $&"},
+          message:"Validation error: "+key};
       };
       await card._startCall("Kitchen");
-    }""", language)
-    assert page.evaluate("card._errorMsg") == f"Kitchen $& · {label}"
+    }""", [language, key])
+    assert page.evaluate("card._errorMsg") == label
+
+
+def test_call_status_follows_the_answering_mailbox_and_respects_card_diagnostics(card_page):
+    page = card_page
+    page.evaluate("""async () => {
+      const {voipStackEngine: engine} = await import('/voip-stack-engine.js?v=dev');
+      engine.statsText = () => 'Sent 123';
+      card._hasBrowserAudioPath = () => true;
+      card._accountStateLoaded = true;
+      Object.assign(card._accountSnapshot, {state:'in_call', call_id:'talk', generation:2,
+        direction:'outgoing', debug_mode:true, peer_name:'Alex', callee:'Alex'});
+      card._render();
+    }""")
+    status = page.get_by_role("status")
+    stats = page.locator(".stats")
+    assert status.inner_text().strip() == "In chiamata con Alex"
+    assert not stats.text_content()
+    page.evaluate("""() => {
+      Object.assign(card._accountSnapshot, {owner:'voicemail', callee:'Studio $&'});
+      card.config.show_extended_info = true;
+      card._render();
+    }""")
+    assert status.inner_text().strip() == "Segreteria di Studio $&"
+    assert stats.text_content() == "Sent 123"

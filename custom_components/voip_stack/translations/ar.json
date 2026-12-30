@@ -1,5 +1,6 @@
 {
   "common": {
+    "contacts": "جهات الاتصال",
     "activity_busy_missed": "مكالمة فائتة من {caller} إلى {destination} · الخط مشغول",
     "activity_busy_incoming": "مكالمة فائتة من {caller} · الخط مشغول",
     "activity_busy_outgoing": "مكالمة إلى {destination} · الخط مشغول",
@@ -2810,6 +2811,9 @@
     },
     "pending_route_missing": {
       "message": "لا يوجد مسار SIP قيد المعالجة للمكالمة {call_id}."
+    },
+    "route_not_found": {
+      "message": "لم يتم العثور على الرقم."
     },
     "phone_busy": {
       "message": "{phone} مشغول."

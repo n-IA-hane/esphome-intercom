@@ -2228,6 +2228,12 @@ class VoipStackCard extends HTMLElement {
           (!this._isSipAccountMode() && this._mirroredConnectedPeer) ||
           caller || destination || this._t("Active")
         }`;
+        if (accountMode && !onHold && this._accountSnapshot?.owner === "voicemail") {
+          const mailbox = (this._accountSnapshot.callee || "").replace(/^Voicemail: /, "");
+          statusText = mailbox && mailbox !== "Voicemail"
+            ? this._t("Voicemail for {name}").replace("{name}", () => mailbox)
+            : this._t("Voicemail");
+        }
         statusClass = "in_call";
         showHangup = true;
         break;
@@ -2575,17 +2581,12 @@ class VoipStackCard extends HTMLElement {
         : 0,
     );
 
-    // Stats line: diagnostics stay out of the video plane. In video mode they are a
-    // compact, single-line item in the bottom call bar and only appear when
-    // the card explicitly opted into Extended information.
-    const debugMode = !!this._accountSnapshot?.debug_mode;
-    const statsText = this._isSipAccountMode() &&
-      this._hasBrowserAudioPath() && debugMode
+    // Stats line for audio and video requires Extended information on this card.
+    const statsText = this._isSipAccountMode() && this.config?.show_extended_info &&
+      this._accountSnapshot?.debug_mode && this._hasBrowserAudioPath()
       ? voipStackEngine.statsText()
       : "";
-    const showVideoStats = videoVisible &&
-      !!this.config?.show_extended_info &&
-      !!statsText;
+    const showVideoStats = videoVisible && !!statsText;
     if (els.hangupStats) {
       els.hangupStats.hidden = !showVideoStats;
       els.hangupStats.textContent = showVideoStats ? statsText : "";
@@ -3193,7 +3194,7 @@ class VoipStackCard extends HTMLElement {
     } catch (err) {
       if (!current()) return;
       if (manualDial && globalThis.isSecureContext === false) this._accountKeypadOpen = true;
-      this._showError(formatCallError(err, this._t("Busy")));
+      this._showError(formatCallError(err, text => this._t(text)));
       // An ESP command owns no browser capture or attachment to retire.
       if (!accountAction) this._activeDeviceInfo = null;
     } finally {

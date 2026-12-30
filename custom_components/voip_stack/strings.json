@@ -1,5 +1,6 @@
 {
   "common": {
+    "contacts": "Contacts",
     "activity_busy_missed": "Missed call from {caller} to {destination} · Line busy",
     "activity_busy_incoming": "Missed call from {caller} · Line busy",
     "activity_busy_outgoing": "Call to {destination} · Line busy",
@@ -2810,6 +2811,9 @@
     },
     "pending_route_missing": {
       "message": "There is no pending SIP route for call {call_id}."
+    },
+    "route_not_found": {
+      "message": "Number not found."
     },
     "phone_busy": {
       "message": "{phone} is busy."
