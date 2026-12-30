@@ -180,6 +180,10 @@ async def async_transfer_target(registry, ports: SipTransferPorts, call_id, targ
         operator = referring_participant(registry, session, call_id, source_client)
     except RuntimeError:
         return SipTransferResult(False, 481, "referring_participant_not_found")
+    # A queue, mailbox or assistant owns this caller until a peer has
+    # actually answered. Ringing candidates are not transferable parties.
+    if session.control.application is not None:
+        return SipTransferResult(False, 403, "transfer_not_allowed")
     transaction = asyncio.current_task()
     if target.replaces is not None:
         try:
@@ -188,7 +192,7 @@ async def async_transfer_target(registry, ports: SipTransferPorts, call_id, targ
             return SipTransferResult(False, error.status, "replacement_rejected")
         if consultation is None:
             return await _delegate_remote_replaces(ports, session, operator, target)
-        if consultation is session or not operator.endpoint_id:
+        if consultation is session or consultation.control.application is not None or not operator.endpoint_id:
             return SipTransferResult(False, 403, "replacement_rejected")
         try:
             consultation_operator = select_participant(consultation, endpoint_id=operator.endpoint_id)
@@ -199,4 +203,13 @@ async def async_transfer_target(registry, ports: SipTransferPorts, call_id, targ
     else:
         outcome = await blind_transfer(session, operator, dialed_target(ports.listener_address, target.uri),
             routing=ports.routing, selection=operator.selection, transaction=transaction)
+        if not outcome.accepted and session.live and session.legs.get(operator.leg_id) is operator:
+            # BYE has been acknowledged. Its cleanup already waits on this REFER.
+            # If the operator stayed, the existing conversation resumes instead.
+            left = (source_client.dialog is None if source_client is not None else any(
+                server.refer_operation_for(call_id) is transaction and server.dialog_key(call_id) is None
+                for server in ports.servers))
+            if left:
+                from ...pbx.bridge.conversation_wait import failed_transfer
+                await failed_transfer(session, operator)
     return transfer_result(outcome)

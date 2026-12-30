@@ -138,10 +138,7 @@ async def enter_queue_application(hass, request, local_ip):
             await previous.retire_for_route()
             return ApplicationResult.accepted(application)
     try:
-        application = start_queue_application(hass, session, request.source,
-            decision.entry, local_ip, entry=entry, previous=previous, local_source=request.participant,
-            source_driver=request.source_driver, membership_change=request.membership_change,
-            entry_task=request.entry_task)
+        application = start_queue_application(hass, request, local_ip, entry=entry)
     except QueueAdmissionRefused as error:
         rejection = error.rejection
         entry.refused(rejection)
@@ -202,8 +199,9 @@ def _queue_application_policy(session: CallSession, ticket: QueueTicket,
             "ringing_timeout": session.policy.ringing_timeout}
 
 
-def start_queue_application(hass, session, invite, contact, local_ip, *, entry: QueueEntry, previous=None, local_source=None, source_driver=None, membership_change=None, entry_task: asyncio.Task[TransferResult] | None = None) -> QueueCall:
-    """Enter a queue through inbound routing or the same forwarding dispatcher."""
+def start_queue_application(hass, request, local_ip, *, entry: QueueEntry) -> QueueCall:
+    """Preserve the caller's answer state, including transfers between live phones."""
+    session, invite, contact = request.session, request.source, request.decision.entry
     registry = call_registry(hass)
     manager = entry.coordinator
     routing = require_runtime_data(hass).queue_route
@@ -211,12 +209,12 @@ def start_queue_application(hass, session, invite, contact, local_ip, *, entry: 
         raise ValueError("The queue runtime has not been composed")
     with SessionHandoff(registry, session):
         ticket = entry.admit()
-        session = registry.transition(session.call_id, owner="queue", state="in_call" if previous and previous.answered else "ringing",
+        session = registry.transition(session.call_id, owner="queue", state="in_call" if request.already_answered else "ringing",
                                       callee=contact.display_name, route_kind="queue")
-        registry.set_pending_invite(invite.call_id, invite)
+        registry.set_pending_invite(session.call_id, invite)
         application = attach_local_application(QueueCall, hass, session, invite, contact, local_ip,
-            previous=previous, local_source=local_source, source_driver=source_driver,
-            membership_change=membership_change, entry_task=entry_task,
+            previous=request.previous, local_source=request.participant, source_driver=request.source_driver,
+            membership_change=request.membership_change, entry_task=request.entry_task,
             **_queue_application_policy(session, ticket, manager, routing))
         _bind_queue_policy(application)
         _start_queue_runner(application)

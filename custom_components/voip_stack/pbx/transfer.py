@@ -99,7 +99,8 @@ async def blind_transfer(
         result = await await_forward_result(admitted.task)
         if result is None:
             return TransferOutcome(False, TerminalReason.ROUTE_FAILED, detail="transfer_failed")
-        if result.committed_for(session):
+        # A receiving automation may already have forwarded the call again.
+        if result.committed_for(session, participant_retired=membership.committed):
             return TransferOutcome(True, TerminalReason.FORWARDED, receipt=result.receipt)
         return TransferOutcome(False, result.cause or TerminalReason.ROUTE_FAILED,
             detail=result.reason or "transfer_failed")

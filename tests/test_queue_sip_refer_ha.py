@@ -24,7 +24,7 @@ from .support.sip_invite_auth import send_authenticated_invite
 from .test_automation_originate_ha import assert_call_resources_released
 from .test_queue_call_ha import lab as lab, queue_lab as queue_lab, trunks as trunks, wait_for_bridge, wait_until
 from .test_trunk_local_port_wire_ha import provider as provider
-from .test_udp_outbound_flow_ha import PASSWORD, register_phone, wire_lab as wire_lab
+from .test_udp_outbound_flow_ha import PASSWORD, register_caller, register_phone, wire_lab as wire_lab
 
 pytestmark = [pytest.mark.ha, pytest.mark.parametrize("trunks", [{"audio_codecs": ["PCMA"]}], indirect=True)]
 
@@ -269,3 +269,105 @@ async def test_registered_queue_agent_holds_then_refers_trunk_caller_to_418(
                for user, peer in (("400", wire.a), ("418", wire.b)))
     assert not state.manager.waiting and not state.manager.reservations
     assert not state.runtime.rtp_port_pool.snapshot().used_ports
+
+
+@pytest.mark.parametrize("via_automation", [False, True])
+async def test_live_caller_transferred_back_to_queue(queue_lab, wire_lab, provider, monkeypatch, via_automation):
+    """The original line survives immediate BYE or an automation's immediate next hop."""
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from .test_native_route_precedence_ha import attach
+
+    state, wire = queue_lab, wire_lab
+    await _register(state, wire, monkeypatch)
+    if via_automation:
+        state.roster.append(RosterEntry("On call", extension="2000", metadata={
+            "virtual_endpoint": "automation", "automation_timeout": 5}))
+        state.runtime.directory.replace(state.roster)
+        run = await attach(state, {"destination": "On call"}, [
+            {"action": "voip_stack.forward", "data": {"destination": "401"}}],
+            trigger_name="voip_stack.call_received")
+    before = state.runtime.directory.snapshot()
+    trunk = sip_trunks(state.hass)["home"]
+    async with _incoming_call(provider, trunk.config.fixed_sip_port) as caller:
+        original = await wait_for_bridge(state, caller.dialog_ids.call_id)
+        assert original.metadata["dest_endpoint_id"] == "400"
+        await wait_until(lambda: any(r.method == "ACK" for r in wire.b.requests))
+        invite, remote = await wire.a.receive("INVITE")
+        answer = sip.parse_message(wire.a.last_invite_response)
+        leg_id = invite.header("Call-ID")
+        state.manager.agent_states[state.identity]["400"] = "logged_out"
+        target = str(sip.SipUri("2000" if via_automation else "401", *wire.listener))
+        _send(wire.a, remote, answer, "REFER", 43, extra=(("Refer-To", f"<{target}>"),))
+        assert (await _response(wire.a, leg_id, "43 REFER")).status_code in {200, 202}
+        if via_automation:
+            while True:
+                notification, _ = await wire.a.receive("NOTIFY")
+                if notification.header("Subscription-State").startswith("terminated"):
+                    assert parse_sipfrag_status(notification.body) == 200
+                    break
+        else:
+            _send(wire.a, remote, answer, "BYE", 44)
+            assert (await _response(wire.a, leg_id, "44 BYE")).status_code == 200
+        await wait_until(lambda: original.metadata.get("dest_endpoint_id") == "418")
+        assert await wait_for_bridge(state, original.call_id) is original
+        await _audio(provider, caller, wire.b)
+    if via_automation:
+        run.detach()
+        await asyncio.gather(*run.tasks)
+    await wait_until(lambda: not state.calls.sessions)
+    assert_call_resources_released(state)
+    assert not state.manager.waiting and not state.manager.reservations
+    assert state.runtime.directory.snapshot() == before
+
+
+async def _dial_as_registered_caller(lab, target):
+    caller, _ = await lab.caller()
+    await register_caller(lab, caller)
+    port = lab.runtime.transport_config["sip_port"]
+    status = await caller.invite(target=target, remote_host="127.0.0.1", remote_sip_port=port, timeout=3)
+    if status == "ringing":
+        status = await caller.wait_for_final(timeout=3)
+    assert status == "in_call"
+    return caller, port, lab.calls.get_session(caller.dialog_ids.call_id)
+
+
+@pytest.mark.parametrize("destination", ["401", "402"], ids=["queue", "paging"])
+async def test_caller_transfers_the_answering_phone_to_a_service(queue_lab, destination):
+    """The retained phone has its own wire Call-ID, distinct from the PBX call."""
+    from .test_queue_call_ha import declare_reception_queue
+    from .test_paging_authorization_ha import prepare_paging
+
+    lab = queue_lab
+    if destination == "402":
+        owner = await prepare_paging(lab)
+        next(iter(owner.entry.subentries.values())).data["members"] = ["bedroom1"]
+        lab.phones[0].direction = "sendrecv"
+        lab.runtime.directory.replace(lab.roster)
+    else:
+        declare_reception_queue(lab)
+        lab.manager.agent_states[lab.identity]["bedroom0"] = "logged_out"
+    first, second = lab.phones
+    caller, port, session = await _dial_as_registered_caller(lab, "bedroom0")
+    result = await caller.refer(SipReferTarget(f"sip:{destination}@127.0.0.1:{port}"), timeout=4)
+    assert result.accepted
+    await asyncio.wait_for(second.answered.wait(), 4)
+    assert session.live
+    first.remote_hangup(cseq=7)
+    await wait_until(lambda: not lab.calls.sessions)
+    assert_call_resources_released(lab)
+
+
+async def test_caller_cannot_transfer_a_ringing_queue_agent(queue_lab):
+    agent, other = queue_lab.phones
+    agent.auto_answer = other.auto_answer = False
+    caller, port, session = await _dial_as_registered_caller(queue_lab, "401")
+    try:
+        await wait_until(agent.invited.is_set)
+        result = await caller.refer(SipReferTarget(f"sip:bedroom1@127.0.0.1:{port}"), timeout=4)
+        assert not result.accepted and result.status == 403
+        agent.answer()
+        await wait_until(lambda: session.metadata.get("dest_endpoint_id") == "bedroom0")
+    finally:
+        await caller.terminate(timeout=1)
+    await wait_until(lambda: not queue_lab.calls.sessions)
+    assert_call_resources_released(queue_lab)

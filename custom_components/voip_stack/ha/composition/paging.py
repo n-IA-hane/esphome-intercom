@@ -83,7 +83,7 @@ async def enter_paging_application(hass, request, local_ip):
             await previous.retire_for_route()
             return ApplicationResult.accepted(application)
     application = start_paging_application(hass, session, request.source, decision.entry,
-        local_ip, previous=previous, local_source=request.participant,
+        local_ip, already_answered=request.already_answered, previous=previous, local_source=request.participant,
         source_driver=request.source_driver, membership_change=request.membership_change)
     if request.already_answered:
         await application.answer()
@@ -93,7 +93,8 @@ async def enter_paging_application(hass, request, local_ip):
         else ApplicationResult.deferred(application))
 
 
-def start_paging_application(hass, session, invite, contact, local_ip, *, previous=None, local_source=None, source_driver=None, membership_change=None):
+def start_paging_application(hass, session, invite, contact, local_ip, *, already_answered=False,
+                             previous=None, local_source=None, source_driver=None, membership_change=None):
     """Use the same live source for direct and forwarded paging calls."""
     registry = call_registry(hass)
     local_source = local_source or (previous.local_source if previous is not None else None)
@@ -117,9 +118,9 @@ def start_paging_application(hass, session, invite, contact, local_ip, *, previo
         timeout = validate_duration(config.get("timeout"), "announcement_timeout")
     except ValueError as error:
         raise ServiceValidationError(str(error)) from error
-    session = registry.transition(session.call_id, owner="paging", state="in_call" if previous and previous.answered else "ringing",
+    session = registry.transition(session.call_id, owner="paging", state="in_call" if already_answered else "ringing",
                                   callee=contact.display_name, route_kind="paging")
-    registry.set_pending_invite(invite.call_id, invite)
+    registry.set_pending_invite(session.call_id, invite)
     application = attach_local_application(PagingCall, hass, session, invite, contact, local_ip,
                                            previous=previous, local_source=local_source,
                                            source_driver=source_driver, membership_change=membership_change)

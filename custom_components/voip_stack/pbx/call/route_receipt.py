@@ -62,7 +62,7 @@ class TransferResult:
         if self.cause is not None and not isinstance(self.cause, TerminalReason):
             raise TypeError("Transfer results require a closed operation cause")
 
-    def committed_for(self, session: CallSession) -> bool:
-        """Match the committed receipt, even after a later application transition."""
-        return bool(self.committed and self.receipt is not None and self.receipt.current
-                    and self.receipt.session is session)
+    def committed_for(self, session: CallSession, *, participant_retired: bool = False) -> bool:
+        """A completed departure survives a later handoff within this same call."""
+        return bool(self.committed and self.receipt is not None and self.receipt.session is session
+                    and (participant_retired or self.receipt.current))

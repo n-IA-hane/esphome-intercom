@@ -13,6 +13,8 @@ import numpy as np
 from .audio_format import LOCAL_PCM_FORMAT
 
 WAITING_TONE_MS = 140
+_BUSY_CADENCE_MS = (240, 240)
+TRANSFER_FAILURE_SECONDS = 3 * sum(_BUSY_CADENCE_MS) / 1000
 
 
 @cache
@@ -66,3 +68,8 @@ def ringback_audio(country: str = "") -> AsyncGenerator[bytes]:
 def hold_tone_audio() -> AsyncGenerator[bytes]:
     """Use the ordinary waiting cue every ten seconds during a hold."""
     return _cadence((660,), (WAITING_TONE_MS, 10000 - WAITING_TONE_MS))
+
+
+def busy_audio() -> AsyncGenerator[bytes]:
+    """Indicate an unsuccessful transfer after the referring phone has left."""
+    return _cadence((425,), _BUSY_CADENCE_MS)

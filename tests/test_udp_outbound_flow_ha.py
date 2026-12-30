@@ -230,7 +230,7 @@ async def call_from_document(lab, endpoint, document_id, context, resources, dat
 
 
 async def register_phone(wire, *, username="outbound-phone", outbound=True, phone=None, discover=True, cseq=1,
-                         contact_uri="", expires=120, expected_contacts=1, gruu=False):
+                         contact_uri="", expires=120, expected_contacts=1, gruu=False, password=PASSWORD):
     phone = phone or wire.a
     uri = f"sip:127.0.0.1:{wire.listener[1]}"
     contact = f"<{contact_uri or sip.SipUri(username, *phone.address)}>"
@@ -255,7 +255,7 @@ async def register_phone(wire, *, username="outbound-phone", outbound=True, phon
     request(cseq)
     challenge, _ = await phone.receive(status=401)
     authorization = build_digest_authorization(challenge_header=challenge.header("WWW-Authenticate"),
-        username=username, password=PASSWORD, method="REGISTER", uri=uri)
+        username=username, password=password, method="REGISTER", uri=uri)
     request(cseq + 1, authorization)
     accepted, _ = await phone.receive(status=200)
     if expires == 0:
@@ -274,6 +274,26 @@ async def register_phone(wire, *, username="outbound-phone", outbound=True, phon
     # Publish the registrar's actual selected Contact, not a synthetic flag.
     wire.lab.roster.append(next(entry for entry in wire.registrar.roster_entries() if entry.id == username))
     return binding
+
+
+async def register_caller(lab, caller):
+    """Use the same authenticated UDP flow for REGISTER, INVITE and REFER."""
+    async def receive(_method=None, *, status=None):
+        async with asyncio.timeout(2):
+            while True:
+                raw, address = await caller.queue.get()
+                message = sip.parse_message(raw)
+                if message.method == "OPTIONS":
+                    caller._send_response_to_request(message, *address, 200, "OK")
+                elif message.is_response and (status is None or message.status_code == status):
+                    return message, address
+
+    peer = SimpleNamespace(address=caller.transport.get_extra_info("sockname"),
+        transport=caller.transport, receive=receive)
+    wire = SimpleNamespace(a=peer, registrar=_integration_services(lab.hass).get("registrar"), lab=lab,
+        listener=("127.0.0.1", lab.runtime.transport_config["sip_port"]))
+    return await register_phone(wire, username=caller.username, password=caller.password,
+                                outbound=False, discover=False)
 
 
 async def test_large_ordinary_registered_contact_stays_udp_without_tcp_probe(wire_lab, monkeypatch):
@@ -514,6 +534,7 @@ async def test_immediate_browser_call_and_unregister_use_current_binding_owner(
                     "device_id": source.device_id, "call_id": identity,
                 }, blocking=True, context=context)
                 await asyncio.wait_for(session.terminated.wait(), 2)
+                assert not session.task_failures
 
         try:
             await register_phone(wire, outbound=False, discover=False)

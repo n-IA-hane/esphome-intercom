@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -60,8 +61,8 @@ class ConversationWait:
         self._holding[side] = enabled
         self._restore()
 
-    def ring(self, port: object, country: str, *, remote: bool = False) -> Callable[[], None]:
-        token = self._ringing = (port, "progress" if remote else "ringback", country)
+    def ring(self, port: object, country: str, *, kind: str = "ringback") -> Callable[[], None]:
+        token = self._ringing = (port, kind, country)
         self._restore()
 
         def stop() -> None:
@@ -71,8 +72,19 @@ class ConversationWait:
 
         return stop
 
+    async def transfer_failed(self, departing: object) -> None:
+        """Only the retained listener can still hear a failure indication."""
+        from ...core.waiting_tone import TRANSFER_FAILURE_SECONDS
+
+        left, right = self._ports
+        stop = self.ring(right if departing is left else left, "", kind="busy")
+        try:
+            await asyncio.sleep(TRANSFER_FAILURE_SECONDS)
+        finally:
+            stop()
+
     def progress(self, port: object) -> tuple[Callable[[bytes], None], Callable[[], None]]:
-        stop = self.ring(port, "", remote=True)
+        stop = self.ring(port, "", kind="progress")
         token = self._ringing
 
         def feed(pcm: bytes) -> None:
@@ -122,3 +134,10 @@ def transfer_progress(session: CallSession, source: LegDriver) -> tuple[Callable
         if port is not None:
             return waiting.progress(port)
     return None
+
+
+async def failed_transfer(session: CallSession, operator: CallLeg) -> None:
+    """Use only the original bridge, never a later occupant of this account."""
+    waiting = _conversation(session)
+    if waiting is not None and (port := waiting.port_of(operator)) is not None:
+        await waiting.transfer_failed(port)

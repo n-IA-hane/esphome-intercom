@@ -8,7 +8,6 @@ import math
 import re
 import socket
 import struct
-from types import SimpleNamespace
 
 import pytest
 from homeassistant.core import callback
@@ -26,7 +25,7 @@ from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
 from .test_browser_logical_availability_ha import resources
 from .test_native_blind_transfer_handoff_ha import until
 from .test_trunk_calls_ha import lab as lab, trunks as trunks
-from .test_udp_outbound_flow_ha import PASSWORD, register_phone
+from .test_udp_outbound_flow_ha import PASSWORD, register_caller
 from .test_voicemail_ha import configured_tts_provider as configured_tts_provider
 
 pytestmark = pytest.mark.ha
@@ -35,7 +34,7 @@ pytestmark = pytest.mark.ha
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("transferor", ["source", "destination"])
 @pytest.mark.parametrize("destination,control", [
-    ("voicemail", "refer"), ("phone", "refer"),
+    ("voicemail", "refer"), ("phone", "refer"), ("busy", "refer"),
     ("parking", "refer"), ("parking", "service"),
 ])
 async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application(
@@ -92,6 +91,8 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
     transfer = None
     delegated = []
     phone, target = lab.phones
+    if destination == "busy":
+        target.final_status = 486
     for peer in lab.phones:
         receive = peer.datagram_received
 
@@ -115,25 +116,12 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
             lambda: SipDatagramQueueProtocol(caller.queue), local_addr=("127.0.0.2", 0))
         caller.local_sip_port = caller.transport.get_extra_info("sockname")[1]
 
-        async def registration_response(_method=None, *, status=None):
-            async with asyncio.timeout(2):
-                while True:
-                    raw, address = await caller.queue.get()
-                    message = sip.parse_message(raw)
-                    if message.method == "OPTIONS":
-                        caller._send_response_to_request(message, *address, 200, "OK")
-                    elif message.is_response and (status is None or message.status_code == status):
-                        return message, address
-
-        registering = SimpleNamespace(address=("127.0.0.2", caller.local_sip_port),
-            transport=caller.transport, receive=registration_response)
         listener = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
         from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated
         await async_config_entry_updated(lab.hass, entry)
         await lab.hass.async_block_till_done(wait_background_tasks=True)
         assert registrar.accounts[account.username.casefold()].password == account.password
-        await register_phone(SimpleNamespace(a=registering, registrar=registrar, lab=lab, listener=listener),
-            username=account.username, outbound=False, discover=False)
+        await register_caller(lab, caller)
         assert registrar.registered_contacts(account.username)
         result = await caller.invite(target="bedroom0", remote_host=listener[0],
             remote_sip_port=listener[1], timeout=3)
@@ -190,6 +178,28 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
                 ("Call-ID", invite.header("Call-ID")), ("CSeq", "42 REFER"),
                 ("Refer-To", f"<{refer_to}>"), ("Contact", f"<sip:bedroom0@127.0.0.1:{port}>")]), phone.remote)
             await asyncio.wait_for(accepted.wait(), 3)
+        if destination == "busy":
+            # The operator already left. Check the three audible bursts on the
+            # opposite phone, independently of the REFER notification.
+            await until(lambda: not registry.sessions)
+            bursts, quiet = [], True
+            async with asyncio.timeout(3):
+                while len(bursts) < 3 or bursts[-1] < 8:
+                    raw = ((await phone.audio.get())[0] if transferor == "source"
+                           else await lab.hass.loop.sock_recv(media, 2048))
+                    packet = rtp.parse_packet(raw)
+                    if packet.payload_type != retained_pt:
+                        continue
+                    if max(struct.unpack(">320h", packet.payload)) > 1000:
+                        if not bursts or quiet:
+                            bursts.append(0)
+                        bursts[-1] += 1
+                        quiet = False
+                    else:
+                        quiet = True
+            assert len(bursts) == 3 and min(bursts) >= 8
+            assert resources(lab)["call_scoped_quiescent"]
+            return
         if destination == "parking":
             from custom_components.voip_stack.ha.sip.endpoint_termination import EndpointTerminationHandler
             from custom_components.voip_stack.ha.composition.parking import get_parking_lot

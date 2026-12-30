@@ -105,7 +105,7 @@ class WaitingOutput:
         progress = self.progress = ProgressFrames() if kind == "progress" else None
 
         async def run() -> None:
-            from ..waiting_tone import hold_tone_audio, ringback_audio
+            from ..waiting_tone import busy_audio, hold_tone_audio, ringback_audio
             loop = asyncio.get_running_loop()
             converter = None
             deadline = loop.time()
@@ -115,6 +115,7 @@ class WaitingOutput:
                 # local frame, including a one-turn 180 followed by a 200.
                 deadline += max(LOCAL_PCM_FORMAT.frame_ms, output_format().frame_ms) / 1000
             audio = (progress.stream() if progress is not None else
+                     busy_audio() if kind == "busy" else
                      hold_tone_audio() if kind == "hold" else ringback_audio(country))
             async with aclosing(audio) as source:
                 async for pcm in source:
