@@ -17,9 +17,7 @@ from ...pbx.account.phone_endpoint import (
 )
 from ..runtime.entry import require_runtime_data
 from .esphome_phone_inventory import device_is_phonebook_available as device_is_phonebook_available
-from .esphome_phone_inventory import (
-    _get_voip_devices, device_transport,
-)
+from .esphome_phone_inventory import async_account_inventory, device_transport
 
 
 def device_entity_state(hass: HomeAssistant, device: dict, key: str) -> str:
@@ -36,19 +34,19 @@ async def async_build_peer_snapshot(hass: HomeAssistant) -> list[Peer]:
     """Project existing accounts over current Contact bindings or their HA client."""
     from ..configuration.config import async_advertise_host
     from .directory_runtime import account_ha_route
-    from ...core import sip
-    from .entries import registered_roster_entries
+    from .entries import registered_address
 
-    physical = {row["endpoint_id"]: row for row in await _get_voip_devices(hass)}
+    devices, bindings = await async_account_inventory(hass)
+    physical = {row["endpoint_id"]: row for row in devices}
     runtime = require_runtime_data(hass)
     registry = runtime.endpoints
     cfg = transport_config(hass)
     result, registered = [], set()
-    for row in registered_roster_entries(hass):
+    for row in bindings:
         endpoint = registry.by_username(row.id)
         if endpoint is None or endpoint.kind is not EndpointKind.SIP_ACCOUNT:
             continue
-        uri = sip.parse_sip_uri(row.sip_uri)
+        uri = registered_address(row)
         device = {**physical.get(endpoint.endpoint_id, {}), **row.metadata,
                   "device_id": endpoint.device_id, "endpoint_id": endpoint.endpoint_id,
                   "endpoint_type": EndpointKind.SIP_ACCOUNT.value}

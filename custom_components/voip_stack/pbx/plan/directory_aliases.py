@@ -63,9 +63,9 @@ def same_route_name(left: str, right: str) -> bool:
 def peer_for_target(target: str, peers: Iterable[Peer]) -> Peer | None:
     """Match peer aliases with the same ambiguity and precedence as the public directory."""
     from .directory import DirectoryReference
-    from .roster import RosterEntry, find_entry
+    from .roster import PeerAliases, find_entry
 
-    entries = [(RosterEntry(id=peer.sip_uri_user, name=peer.name, extension=peer.extension,
+    entries = [(PeerAliases(id=peer.sip_uri_user, name=peer.name, extension=peer.extension,
                             reference=DirectoryReference(endpoint_id=peer.endpoint_id or f"peer:{index}")), peer)
                for index, peer in enumerate(peers) if not peer.is_ha]
     selected = find_entry((entry for entry, _ in entries), target, include_number=False)

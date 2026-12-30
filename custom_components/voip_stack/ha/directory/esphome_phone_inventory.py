@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant
 
@@ -16,6 +16,9 @@ from ...pbx.account.phone_endpoint import (
     EndpointKind,
 )
 from ..runtime.entry import endpoint_directory
+
+if TYPE_CHECKING:
+    from ...pbx.plan.roster import RosterEntry
 
 
 def device_is_phonebook_available(hass: HomeAssistant, device: dict) -> bool:
@@ -31,22 +34,29 @@ def device_transport(device: dict) -> str:
 
 async def _get_voip_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
     """Read the canonical account without creating or changing an endpoint."""
-    from ...core import sip
+    devices, _ = await async_account_inventory(hass)
+    return devices
+
+
+async def async_account_inventory(hass: HomeAssistant) -> tuple[list[dict[str, Any]], list[RosterEntry]]:
+    """Read live bindings after hardware discovery and share them within this projection."""
     from .device_resolver import get_resolver
+    from .entries import registered_address, registered_roster_entries
     from .mailbox_snapshot import mailbox_counts, mailbox_snapshot
     from ..configuration.parking_config import parking_settings
     from ..configuration.voicemail_config import mailbox_routes_available
     from ..configuration.account_records import phone_endpoint_id, phone_subentries
-    from ..runtime.entry import sip_registrar
     from ..configuration.entry import config_entry
 
     registry = endpoint_directory(hass)
     entry = config_entry(hass)
     if registry is None or entry is None:
-        return []
+        return [], registered_roster_entries(hass)
     hardware = {row["device_id"]: row for row in await get_resolver(hass).list_devices()}
-    registrar = sip_registrar(hass)
-    registered = {row.id.casefold(): row for row in registrar.registered_roster_entries()} if registrar is not None and registrar.enabled else {}
+    bindings = registered_roster_entries(hass)
+    if not hardware:
+        return [], bindings
+    registered = {row.id.casefold(): row for row in bindings}
     parking = parking_settings(hass)
     counts = mailbox_counts(hass)
     routes_available = None
@@ -60,7 +70,7 @@ async def _get_voip_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
         if routes_available is None:
             routes_available = mailbox_routes_available(hass)
         contact = registered.get(endpoint.username.casefold())
-        uri = sip.parse_sip_uri(contact.sip_uri) if contact is not None else None
+        uri = registered_address(contact) if contact is not None else None
         wire = dict(contact.metadata) if contact is not None else {}
         available = bool(contact is not None and endpoint.availability is not EndpointAvailability.UNAVAILABLE)
         result.append({
@@ -78,4 +88,4 @@ async def _get_voip_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
                 hass, endpoint.endpoint_id, counts=counts, available=routes_available),
             "parking": {"enabled": bool(parking.get("enabled")), "unavailable_reason": parking.get("unavailable_reason", "")},
         })
-    return result
+    return result, bindings

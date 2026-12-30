@@ -71,11 +71,11 @@ def async_sync_automation_contact_devices(hass, entry) -> None:
         devices.async_remove_device(device.id)
 
 
-def _contact_for_identifier(hass, identifier: str, entry_id: str | None):
+def _contact_for_identifier(hass, identifier: str, entry_id: str) -> RosterEntry | None:
     if not identifier.startswith(_IDENTIFIER_PREFIX):
         return None
     owner, separator, identity = identifier[len(_IDENTIFIER_PREFIX):].partition(":")
-    if not separator or not identity or (entry_id is not None and owner != entry_id):
+    if not separator or not identity or owner != entry_id:
         return None
     entry = hass.config_entries.async_get_entry(owner)
     if entry is None or entry.domain != DOMAIN:
@@ -84,28 +84,23 @@ def _contact_for_identifier(hass, identifier: str, entry_id: str | None):
         contact = automation_contact_records(entry).get(identity)
     except ValueError:
         return None
-    return contact.id if contact is not None and contact.enabled else None
+    return contact if contact is not None and contact.enabled else None
 
 
-def automation_contact_id_for_device(hass, device_id: str, entry_id: str | None = None) -> str | None:
+def automation_contact_for_device(hass, device_id: str, entry_id: str | None = None) -> RosterEntry | None:
     """Resolve a native device to its enabled contact, never to a SIP endpoint."""
     device = dr.async_get(hass).async_get(device_id)
-    if device is None or (entry_id is not None and entry_id != device.config_entry_id):
+    if device is None or not device.config_entry_id or (entry_id is not None and entry_id != device.config_entry_id):
         return None
-    candidates = set()
+    candidates = {}
     for identifier in device_identifier_values(device, DOMAIN):
-        if not identifier.startswith(_IDENTIFIER_PREFIX):
-            continue
-        owner = identifier[len(_IDENTIFIER_PREFIX):].partition(":")[0]
-        if owner != device.config_entry_id:
-            continue
-        identity = _contact_for_identifier(hass, identifier, entry_id)
-        if identity is not None:
-            candidates.add((owner, identity))
-    return next(iter(candidates))[1] if len(candidates) == 1 else None
+        contact = _contact_for_identifier(hass, identifier, device.config_entry_id)
+        if contact is not None:
+            candidates[contact.id] = contact
+    return next(iter(candidates.values())) if len(candidates) == 1 else None
 
 
-def automation_contact_id_for_entity(hass, entity_id: str, entry_id: str | None = None) -> str | None:
+def automation_contact_for_entity(hass, entity_id: str, entry_id: str | None = None) -> RosterEntry | None:
     """Resolve the integration's event entity through its native device identity."""
     entity = er.async_get(hass).async_get(entity_id)
     if (entity is None or entity.platform != DOMAIN or entity.domain != "event"
@@ -114,8 +109,18 @@ def automation_contact_id_for_entity(hass, entity_id: str, entry_id: str | None 
     owner = entity.config_entry_id
     if owner is None or (entry_id is not None and owner != entry_id):
         return None
-    identity = automation_contact_id_for_device(hass, entity.device_id, owner)
-    if identity is None:
+    contact = automation_contact_for_device(hass, entity.device_id, owner)
+    if contact is None:
         return None
-    expected = automation_contact_event_unique_id(owner, identity)
-    return identity if entity.unique_id == expected else None
+    expected = automation_contact_event_unique_id(owner, contact.id)
+    return contact if entity.unique_id == expected else None
+
+
+def automation_contact_id_for_device(hass, device_id: str, entry_id: str | None = None) -> str | None:
+    contact = automation_contact_for_device(hass, device_id, entry_id)
+    return contact.id if contact else None
+
+
+def automation_contact_id_for_entity(hass, entity_id: str, entry_id: str | None = None) -> str | None:
+    contact = automation_contact_for_entity(hass, entity_id, entry_id)
+    return contact.id if contact else None

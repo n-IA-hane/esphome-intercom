@@ -11,6 +11,7 @@ import pytest
 from homeassistant.helpers.trigger import TriggerConfig
 
 from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
+from custom_components.voip_stack.ha.directory.peer_snapshot import async_build_peer_snapshot
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
@@ -140,6 +141,51 @@ async def final_outcome(caller, state):
     if state == "ringing":
         state = await caller.wait_for_final(timeout=3)
     assert state not in {"in_call", "ringing", "timeout"}, (state, caller.last_sip_status_code)
+
+
+async def test_registered_destination_refreshes_after_discovery_without_duplicate_contact_reads(lab, monkeypatch):
+    """The new binding must receive the INVITE after a REGISTER during discovery."""
+    from custom_components.voip_stack.ha.configuration import config
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.ha.directory.directory_runtime import roster_from_peers
+    from custom_components.voip_stack.ha.sip import invite_router
+    from .test_automation_originate_ha import register_shared_phone
+
+    # This fixture normally freezes its directory. Exercise both live reads
+    # on the provider -> registered account route.
+    peer_snapshot.async_build_peer_snapshot.side_effect = async_build_peer_snapshot
+    monkeypatch.setattr(invite_router, "_roster_from_peers", roster_from_peers)
+    registrar = _integration_services(lab.hass).get("registrar")
+    read = registrar.registered_roster_entries
+    original, = registrar.registered_contacts("bedroom0")
+    advertised_host = config.async_advertise_host
+    snapshots = []
+
+    def bindings(**kwargs):
+        rows = read(**kwargs)
+        snapshots.append(next(row.sip_uri for row in rows if row.id == "bedroom0"))
+        return rows
+
+    async def replace_contact(hass):
+        if registrar.registered_contacts("bedroom0") == (original,):
+            await register_shared_phone(lab, 0, network=True, expires=0)
+            await register_shared_phone(lab, 0, network=True, contact_user="new-binding")
+        return await advertised_host(hass)
+
+    monkeypatch.setattr(registrar, "registered_roster_entries", bindings)
+    monkeypatch.setattr(config, "async_advertise_host", replace_contact)
+    async with incoming(lab, "UDP", destination="bedroom0") as (caller, _):
+        state = await invite(lab, caller)
+        if state == "ringing":
+            state = await caller.wait_for_final(timeout=3)
+        assert state == "in_call"
+        request, = lab.phones[0].invites
+        current, = registrar.registered_contacts("bedroom0")
+        assert request.uri == current.contact_uri != original.contact_uri
+        assert not lab.phones[1].invites
+    assert snapshots[0] == original.contact_uri and snapshots[-1] == current.contact_uri
+    # Admission and Dial each discover peers and validate the post-await Contact.
+    assert len(snapshots) <= 4
 
 
 @pytest.mark.parametrize("transport", ["UDP", "TCP"])

@@ -19,6 +19,7 @@ from ..runtime.entry import endpoint_directory, sip_registrar
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
+    from ...core.sip import SipUri
     from ...pbx.plan.peer import Peer
     from ...pbx.plan.roster import RosterEntry
 
@@ -28,6 +29,16 @@ def registered_roster_entries(hass: HomeAssistant) -> list[RosterEntry]:
 
     registrar = sip_registrar(hass)
     return list(registrar.registered_roster_entries()) if registrar is not None and registrar.enabled else []
+
+
+def registered_address(row: RosterEntry) -> SipUri:
+    """Reuse the registrar's parsed primary Contact only for that exact address."""
+    from ...core.sip import parse_sip_uri
+
+    primary = row.sip_contacts.primary
+    if primary is not None and str(primary.uri) == row.sip_uri:
+        return primary.uri
+    return parse_sip_uri(row.sip_uri)
 
 
 def merge_registered_entries(entries, registered_entries, endpoint_registry):
@@ -65,7 +76,8 @@ def merge_registered_entries(entries, registered_entries, endpoint_registry):
     return [row for row in entries if row is not None]
 
 
-def assemble_directory_entries(hass: HomeAssistant, peers: list[Peer], registered_entries) -> list:
+def directory_candidates(hass: HomeAssistant, peers: list[Peer], registered_entries, endpoint_registry) -> list:
+    """Resolve declarations and Contact overlays before applying presentation fields."""
     from ..configuration.assist_profiles import profiles
     from ..configuration.entry import config_entry
     from ..configuration.const import CONF_ASSIST_ENDPOINT_ENABLED, CONF_ASSIST_EXTENSION
@@ -113,7 +125,6 @@ def assemble_directory_entries(hass: HomeAssistant, peers: list[Peer], registere
         )
     manual_entries = manual_roster_entries(hass)
     entries = merge_roster_overrides(entries, manual_entries)
-    endpoint_registry = endpoint_directory(hass)
     entries = merge_registered_entries(entries, registered_entries, endpoint_registry)
     assist = assist_config(hass)
     if assist.get(CONF_ASSIST_ENDPOINT_ENABLED) and assist.get(CONF_ASSIST_EXTENSION):
@@ -141,15 +152,22 @@ def assemble_directory_entries(hass: HomeAssistant, peers: list[Peer], registere
                 metadata={"auto": bool(group.auto)},
             )
         )
-    # Endpoint policies require HA to see the call before the target rings.
-    # Keep physical addressing intact for negotiation; only set the existing
-    # routing hint consumed by ESP phonebooks.
+    return entries
+
+
+def endpoint_route_fields(entry, endpoint):
+    """Apply the account policy without changing the address used for negotiation."""
+    return (entry.ha_bridge or endpoint.policy.requires_ha_routing,
+            {**entry.metadata, "call_policy": endpoint.policy.public_data()})
+
+
+def assemble_directory_entries(hass: HomeAssistant, peers: list[Peer], registered_entries) -> list:
+    """Complete routing rows when no live directory is available for composition."""
+    endpoint_registry = endpoint_directory(hass)
+    entries = directory_candidates(hass, peers, registered_entries, endpoint_registry)
     for index, entry in enumerate(entries):
-        endpoint = endpoint_registry.get((entry.metadata or {}).get("endpoint_id", ""))
+        endpoint = endpoint_registry.get(entry.reference.endpoint_id)
         if endpoint is not None:
-            entries[index] = replace(
-                entry,
-                ha_bridge=entry.ha_bridge or endpoint.policy.requires_ha_routing,
-                metadata={**entry.metadata, "call_policy": endpoint.policy.public_data()},
-            )
+            bridge, metadata = endpoint_route_fields(entry, endpoint)
+            entries[index] = replace(entry, ha_bridge=bridge, metadata=metadata)
     return entries

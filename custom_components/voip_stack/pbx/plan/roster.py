@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 import json
 from ..account.identity import normalize_roster_key
 from collections.abc import Iterable, Mapping
+from typing import NamedTuple
 from urllib.parse import unquote
 
 from .directory import (
@@ -293,9 +294,25 @@ def duplicate_numeric_extensions(entries: list[RosterEntry]) -> dict[str, tuple[
     }
 
 
-def find_entry(entries: Iterable[RosterEntry], target: str, *, include_extension: bool = True,
-               include_number: bool = True, literal_only: bool = False,
-               include_internal_ids: bool = False) -> RosterEntry | None:
+class PeerAliases(NamedTuple):
+    """The public aliases of a discovered peer, without directory or media state."""
+
+    id: str
+    name: str
+    extension: str
+    reference: DirectoryReference
+    account_username: str = ""
+    number: str = ""
+
+    @property
+    def dial_name(self) -> str:
+        return self.name
+
+
+def find_entry[T: (RosterEntry, PeerAliases)](
+    entries: Iterable[T], target: str, *, include_extension: bool = True,
+    include_number: bool = True, literal_only: bool = False, include_internal_ids: bool = False,
+) -> T | None:
     """Resolve exact public aliases first, then the shared legacy spelling.
 
     Internal references are an explicit adapter for persisted membership,
@@ -306,7 +323,7 @@ def find_entry(entries: Iterable[RosterEntry], target: str, *, include_extension
     if not raw:
         return None
 
-    def aliases(entry: RosterEntry, *, internal: bool, contact_number: bool = True) -> list[str]:
+    def aliases(entry: T, *, internal: bool, contact_number: bool = True) -> list[str]:
         values = [entry.account_username, entry.id, entry.dial_name]
         if include_extension:
             values.append(entry.extension)

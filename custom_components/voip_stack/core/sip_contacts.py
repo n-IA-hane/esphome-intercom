@@ -208,11 +208,16 @@ class SipContactCatalog:
     ) -> SipContactCatalog:
         account = username or identity
         bindings = {lease.uri: lease for lease in leases if lease.account_username.casefold() == account.casefold()}
-        media = ContactMedia.from_record(record, bindings.get(uri),
-            declared_preferences=record.get("registered") is not True)
         rows = record.get("sip_contacts")
+        registered = bool(record.get("registered"))
+
+        def account_media() -> ContactMedia:
+            return ContactMedia.from_record(record, bindings.get(uri),
+                declared_preferences=record.get("registered") is not True)
+
         try:
             if rows is None:
+                media = account_media()
                 primary = None
                 if uri:
                     address = parse_sip_uri(uri)
@@ -224,9 +229,9 @@ class SipContactCatalog:
             # A registration row projects the best binding at its top level.
             # No sibling can inherit that binding's receive ceiling, codecs or UA.
             inherited = {key: value for key, value in record.items() if key not in _BINDING_FIELDS}
-            if media.registered:
+            if registered:
                 inherited.pop("sip_profile", None)
-            elif not media.known and "sip_video_codec" in record:
+            elif not record.get("sip_capabilities_known") and "sip_video_codec" in record:
                 inherited["sip_video_codec"] = record["sip_video_codec"]
             unique: dict[str, SipContact] = {}
             for row in rows:
@@ -257,11 +262,13 @@ class SipContactCatalog:
             primary = unique.get(uri.lower()) if uri else None
             if primary is None and declared:
                 primary = declared[0]
-            return cls(account, media.registered, declared, primary, primary.media if primary is not None else ContactMedia.from_record(inherited))
+            # The primary binding already carries the account's effective media.
+            return cls(account, registered, declared, primary,
+                       primary.media if primary is not None else ContactMedia.from_record(inherited))
         except (TypeError, ValueError) as error:
             # Import/export also handles old malformed rows. Refusal belongs to
             # the operation that attempts to dial them, before allocating ports.
-            return cls(account, media.registered, () if rows is not None else None, None, media, str(error))
+            return cls(account, registered, () if rows is not None else None, None, account_media(), str(error))
 
 
 def _transport(uri: SipUri) -> str:

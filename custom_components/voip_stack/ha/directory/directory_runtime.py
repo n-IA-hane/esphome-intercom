@@ -16,7 +16,7 @@ from ...pbx.plan.directory import DirectoryReference, GroupDestination, GroupKin
 from ...pbx.plan.phone_directory import PhoneDirectory, public_metadata
 from ...pbx.plan.directory_aliases import service_directory_reference
 from ...pbx.account.phone_endpoint import EndpointAvailability, PhoneEndpoint
-from .entries import assemble_directory_entries, merge_registered_entries
+from .entries import assemble_directory_entries, directory_candidates, endpoint_route_fields, merge_registered_entries
 from ...pbx.plan.roster import RosterEntry
 from ..runtime.entry import require_runtime_data, runtime_data
 
@@ -80,7 +80,7 @@ def routing_snapshot(runtime, *, entries=None):
     return result
 
 
-def _endpoint_entry(endpoint):
+def _endpoint_entry(endpoint, *, include_policy=True):
     browser = endpoint.kind.is_legacy_browser
     return RosterEntry(id=endpoint.username or endpoint.sip_uri_user, name=endpoint.name,
         account_username=endpoint.username or endpoint.sip_uri_user,
@@ -92,7 +92,8 @@ def _endpoint_entry(endpoint):
                   "capabilities": sorted(endpoint.capabilities), "registered": False,
                   "availability": endpoint.availability.value,
                   "ring_group": endpoint.ring_group, "conference_group": endpoint.conference_group,
-                  "conference_ring": endpoint.conference_ring, "call_policy": endpoint.policy.public_data()})
+                  "conference_ring": endpoint.conference_ring,
+                  **({"call_policy": endpoint.policy.public_data()} if include_policy else {})})
 
 
 def compose_directory_entries(hass, peers, registered):
@@ -108,7 +109,7 @@ def compose_directory_entries(hass, peers, registered):
         if isinstance(endpoint, PhoneEndpoint):
             peer = replace(peer, endpoint_id=endpoint.endpoint_id, endpoint_kind=endpoint.kind.value)
         normalized.append(peer)
-    candidates = assemble_directory_entries(hass, normalized, registered)
+    candidates = directory_candidates(hass, normalized, registered, runtime.endpoints)
     entries = {}
     for row in candidates:
         if row.metadata.get("auto") and row.addressing.group_label:
@@ -117,7 +118,7 @@ def compose_directory_entries(hass, peers, registered):
         entries[identity] = row
     for endpoint in runtime.endpoints.endpoints:
         if isinstance(endpoint, PhoneEndpoint) and endpoint.endpoint_id.casefold() not in entries:
-            entries[endpoint.endpoint_id.casefold()] = _endpoint_entry(endpoint)
+            entries[endpoint.endpoint_id.casefold()] = _endpoint_entry(endpoint, include_policy=False)
     if runtime.queues is not None:
         runtime.queues.refresh()
         for row in runtime.queues.roster_entries():
@@ -145,8 +146,12 @@ def compose_directory_entries(hass, peers, registered):
     owners = destination_owners(entry) if entry is not None and visibility else {}
     result = []
     for row in entries.values():
-        metadata = public_metadata(row.metadata)
         endpoint = runtime.endpoints.get(row.reference.endpoint_id)
+        # Capture forwarding policy in the final row, without building and
+        # decoding another complete Contact catalog for this intermediate step.
+        bridge, fields = (endpoint_route_fields(row, endpoint) if endpoint is not None
+                          else (row.ha_bridge, row.metadata))
+        metadata = public_metadata(fields)
         if row.addressing.group_label or row.addressing.service_label in {"ring_group", "conference"}:
             kind = "group"
             identity = row.reference.endpoint_id or f"group:{row.addressing.group_label or 'explicit'}:{row.id}"
@@ -202,7 +207,8 @@ def compose_directory_entries(hass, peers, registered):
         reference = replace(row.reference, endpoint_id=str(identity), endpoint_kind=kind)
         listing = metadata.get("directory_destination") or metadata.get("contact_source")
         revision = runtime.contacts.revision if visibility and listing else ""
-        result.append(replace(row, metadata=metadata, reference=reference, visible_to=viewers, listing_revision=revision,
+        result.append(replace(row, metadata=metadata, ha_bridge=bridge, reference=reference,
+            visible_to=viewers, listing_revision=revision,
             linked_contact_id=linked_contact_id,
             account_username=row.id if kind in {"esphome", "browser", LEGACY_ACCOUNT_CARD_MODE, "sip_account"} else ""))
     return result

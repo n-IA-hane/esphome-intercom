@@ -564,14 +564,22 @@ async def test_contact_trigger_rejects_conflicting_disabled_and_stale_selection(
 
 
 @pytest.mark.parametrize("field", ["destination_device", "destination_entity"])
-async def test_contact_trigger_resolves_current_identity_without_stale_name_fallback(hass, field):
+async def test_contact_trigger_resolves_current_identity_without_stale_name_fallback(hass, field, monkeypatch):
+    from unittest.mock import Mock
+
     from custom_components.voip_stack.ha.automation.automation_routing import matches_call
+    from custom_components.voip_stack.ha.configuration import contact_devices
 
     entry, subentry = contact_entry(hass)
     selected = contact_selection(hass, entry, subentry, field)
     options = {field: selected}
     payload = {"state": "ringing", "direction": "incoming", "route_kind": "automation", "callee": "Welcome"}
+    resolve = Mock(wraps=contact_devices.automation_contact_records)
+    monkeypatch.setattr(contact_devices, "automation_contact_records", resolve)
+    assert not matches_call({**payload, "event_type": "account_offered"}, options, hass=hass)
+    resolve.assert_not_called()
     assert matches_call(payload, options, hass=hass)
+    resolve.assert_called_once_with(entry)
     hass.config_entries.async_update_subentry(entry, subentry, title="Renamed IVR",
         data={**subentry.data, "name": "Renamed IVR"})
     assert matches_call({**payload, "callee": "Renamed IVR"}, options, hass=hass)

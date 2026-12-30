@@ -140,13 +140,16 @@ def matches_call(payload: dict, options: dict, *, hass=None) -> bool:
     if options.get("original_caller_account") and payload.get("ingress") != "extension":
         return False
     event_kind = automation_event_type(payload)
+    selected_contact = bool(options.get("destination_device") or options.get("destination_entity"))
+    if selected_contact and event_kind == "account_offered":
+        return False
     if (hass is not None
-            and (payload.get("route_kind") == "automation" or event_kind == "automation_requested")
+            and (selected_contact or payload.get("route_kind") == "automation" or event_kind == "automation_requested")
             and event_kind in {"ringing", "automation_requested"}):
         from .automation_contact_device import automation_request_is_admitted
         if not automation_request_is_admitted(hass, payload):
             return False
-    if any(options.get(key) for key in ("destination_device", "destination_entity")):
+    if selected_contact:
         if hass is None:
             return False
         from .automation_contact_device import (

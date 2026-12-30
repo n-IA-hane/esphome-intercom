@@ -11,10 +11,7 @@ from homeassistant.exceptions import ServiceValidationError
 
 from ...pbx.plan.directory import DirectoryService
 from ...pbx.plan.roster import RosterEntry
-from ..configuration.contact_devices import (
-    automation_contact_id_for_device, automation_contact_id_for_entity, automation_contact_records,
-)
-from ..runtime.event_types import automation_event_type
+from ..configuration.contact_devices import automation_contact_for_device, automation_contact_for_entity
 
 
 def resolve_automation_contact_selection(hass, options) -> RosterEntry:
@@ -31,13 +28,10 @@ def resolve_automation_contact_selection(hass, options) -> RosterEntry:
     if entry is None:
         raise ValueError("The PBX is not configured")
     key = selected[0]
-    resolver = automation_contact_id_for_device if key == "destination_device" else automation_contact_id_for_entity
-    identity = resolver(hass, options[key], entry.entry_id)
-    if identity is None:
+    resolver = automation_contact_for_device if key == "destination_device" else automation_contact_for_entity
+    contact = resolver(hass, options[key], entry.entry_id)
+    if contact is None:
         raise ValueError("Select an enabled Automation contact device or call event")
-    contact = automation_contact_records(entry).get(identity)
-    if contact is None or not contact.enabled:
-        raise ValueError("The Automation contact is unavailable")
     return contact
 
 
@@ -65,16 +59,10 @@ def automation_request_is_admitted(hass, payload) -> bool:
 
 def automation_contact_matches_destination(hass, contact: RosterEntry, payload) -> bool:
     """Match a real incoming application, not mutable Event Entity state."""
-    if automation_event_type(payload) == "account_offered":
-        return False
-
     from ..runtime.entry import runtime_data
 
     runtime = runtime_data(hass)
     registry = runtime.sip if runtime is not None else None
-    if (automation_event_type(payload) in {"ringing", "automation_requested"}
-            and not automation_request_is_admitted(hass, payload)):
-        return False
     application = registry.resource_for(str(payload.get("call_id") or ""), "automation") if registry else None
     if application is not None:
         return (not application.outgoing
