@@ -155,7 +155,8 @@ reserves a place and counts toward the maximum wait. If the condition is
 satisfied during the grace period, normal distribution starts. Once admitted,
 only the waiting condition applies. **Wait without operators** (`no_agent_wait`)
 starts when that condition fails and resets when it recovers. It also applies
-while an offer is ringing. Zero makes the corresponding decision immediate.
+while an offer is ringing and while the welcome is playing, so a long greeting
+does not postpone it. Zero makes the corresponding decision immediate.
 
 To let callers leave a message when that timer expires, enable the
 [SalesMail mailbox](VOICEMAIL.md) and choose `voicemail.SalesMail` under
@@ -193,7 +194,9 @@ play a specific recording for that place. An empty position applies to all
 other places. Use only one row for each event or specific position.
 
 **Welcome** plays once. The position and periodic messages repeat at the
-**Announcement interval** (30 seconds by default). A configured exit
+**Announcement interval** (30 seconds by default). Hold music resumes from
+where it stopped, and callers a message does not concern hear no
+interruption. A configured exit
 recording or speech plays before leaving. A prompt on an otherwise refused
 entry answers the call so the message can be heard. With no prompt the
 existing unanswered fallback behavior is preserved. Operator confirmations

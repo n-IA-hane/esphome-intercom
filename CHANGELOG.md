@@ -44,6 +44,26 @@
   to use them without a language model.
 - Assist can also call or offer a fax or another number of the same person.
 
+### Calls and queues behave as you set them
+
+- **Wait without operators** now also counts while the queue greeting plays. A
+  long greeting could let the total wait expire first and skip the destination
+  you chose for a queue without operators.
+- Hold music continues between queue announcements. It used to start again at
+  every interval, even for callers who do not hear that announcement.
+- Holding **Decline** or **Hang up** while the call changes no longer ends the
+  next one, on the phone card, on a mirrored ESP and on the minimized call.
+- The dashboard says why a call failed, for example **Busy** or **No answer**,
+  for a few seconds after its tiles return.
+- With **Provide advanced call details**, Assist receives the steps of a
+  forwarded call in the right order. A queue that had passed the call to an
+  extension without an answer was missing.
+- A desk phone's **Provisioning** sensor now tells an update that was requested
+  from one that was never confirmed or was refused. All three looked like a file
+  waiting for the phone.
+- An ESP with every line taken stays in the SIP account's phone list and shows
+  how many lines are in use, instead of disappearing.
+
 ### Choose where a call goes from one searchable list
 
 - Each forwarding rule in the phone card now opens Home Assistant's own
