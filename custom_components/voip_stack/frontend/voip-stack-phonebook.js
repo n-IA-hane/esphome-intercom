@@ -62,6 +62,12 @@ export class AccountDirectory {
         ? {...row, metadata:{...row.metadata, linked_contact_id:scope.links.get(row.id)}} : row);
   }
 
+  // Photos are scoped to this account's favorites, never the public roster.
+  static favoritePhotos(quick) {
+    return new Map((quick?.items || []).filter(item => item.kind === "contact" && item.photo_url)
+      .map(item => [item.id, item.photo_url]));
+  }
+
   // Resolve only published rows. A number is an explicit choice, even when
   // the contact also has a primary number, an extension or a SIP address.
   static ordered(rows, quick) {

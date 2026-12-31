@@ -269,8 +269,7 @@ class VoipStackDashboardCard extends HTMLElement {
     const rows = scope?.contacts.length ? [...this._common.rows, ...scope.contacts] : this._common.rows;
     if (refresh || changed) this._directory = AccountDirectory.bookRows(rows, scope);
     this._quick = scope?.quick;
-    const photos = new Map((this._quick?.items || []).filter(item => item.kind === "contact" && item.photo_url)
-      .map(item => [item.id, item.photo_url]));
+    const photos = AccountDirectory.favoritePhotos(this._quick);
     const targets = photos.size ? rows.map(row => photos.has(row.id)
       ? {...row, photo_url:photos.get(row.id)} : row) : rows;
     this._ordered = AccountDirectory.ordered(targets, this._quick);

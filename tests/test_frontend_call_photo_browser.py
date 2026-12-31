@@ -1,4 +1,4 @@
-"""Standalone SIP controls present only the photo authorized for the current call."""
+"""Standalone SIP controls show the photos authorized for a call or favorite."""
 
 import pytest
 
@@ -32,6 +32,42 @@ def sip_photo(card_page):
       window.revoke=()=>engine._resetPhoneStateSubscription('permissions_revoked');
     }""")
     return page
+
+
+def test_favorite_photos_follow_selection_and_revocation_without_changing_the_number(sip_photo):
+    page = sip_photo
+    page.evaluate("""async () => {
+      const {voipStackEngine: engine} = await import('/voip-stack-engine.js?v=dev');
+      engine._phoneStateRevision = 1;
+      engine._phoneStateFailed = false;
+      card._rosterEntries = [
+        {id:'raven',name:'Raven',extension:'102',metadata:{endpoint_id:'raven',endpoint_kind:'sip_account'}},
+        {id:'courier',name:'Courier',number:'+12025550146',metadata:{endpoint_id:'contact:courier',contact_source:'manual'}}
+      ];
+      window.publish = (phone, external) => {
+        engine._phoneStates.set('raven',{endpoint_id:'raven',photo:phone,availability:'available'});
+        card._setFavorites({custom:true,items:[
+          {id:'raven',kind:'sip_account',key:'r',label:'102'},
+          {id:'courier',kind:'contact',key:'c',number:'+12025550146',label:'Mobile',photo_url:external}
+        ]});
+        card._render();
+      };
+      publish('/api/voip_stack/contact_photo/test/raven.jpg','/api/voip_stack/contact_photo/test/courier.jpg');
+    }""")
+    picker = page.locator(".destination-select")
+    avatar = picker.locator("selectedcontent .destination-avatar")
+    supported = page.evaluate("typeof HTMLSelectedContentElement !== 'undefined' && CSS.supports('appearance','base-select')")
+    if supported:
+        assert "raven.jpg" in avatar.get_attribute("style")
+    picker.select_option("+12025550146")
+    if supported:
+        assert "courier.jpg" in avatar.get_attribute("style")
+        page.evaluate("publish('', '/api/voip_stack/contact_photo/test/changed.jpg')")
+        assert "changed.jpg" in avatar.get_attribute("style")
+    page.evaluate("publish('', 'https://example.invalid/forbidden.jpg')")
+    assert picker.locator(".destination-avatar").count() == 0
+    assert picker.input_value() == "+12025550146"
+    assert picker.locator("option:checked").inner_text() == "Courier · Mobile"
 
 
 @pytest.mark.parametrize("width", [240, 340, 480])

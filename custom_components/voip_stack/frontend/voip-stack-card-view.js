@@ -12,6 +12,36 @@
 
 export const OUTDATED_CARD = "An older version of this card is open. Refresh the page or clear the frontend cache.";
 
+const CONTACT_PHOTO = /^\/api\/voip_stack\/contact_photo\/[\w-]+\/[\w-]+\.jpg$/;
+export const destinationPortraits = typeof HTMLSelectedContentElement !== "undefined" &&
+  CSS.supports("appearance", "base-select");
+const { dashboardIconFor } = destinationPortraits
+  ? await import(`./voip-stack-dashboard-model.js${new URL(import.meta.url).search}`) : {};
+export { dashboardIconFor };
+
+export function destinationPhoto(url) {
+  return CONTACT_PHOTO.test(url) ? url : "";
+}
+
+// The native select clones the chosen option into <selectedcontent>. A failed
+// photo leaves the same icon visible in both places, without event handlers.
+export function decorateDestination(option, target) {
+  const badge = document.createElement("span");
+  badge.className = "destination-avatar";
+  badge.setAttribute("aria-hidden", "true");
+  const icon = document.createElement("ha-icon");
+  icon.setAttribute("icon", option.dataset.phonebook ? "mdi:book-search-outline" : target?.icon || "mdi:contacts");
+  badge.append(icon);
+  if (target?.portrait) badge.style.setProperty("--portrait", `url("${target.portrait}")`);
+  if (target?.quickLabel) {
+    const number = document.createElement("span");
+    number.className = "destination-number";
+    number.textContent = target.quickLabel;
+    option.setAttribute("aria-label", option.textContent);
+    option.replaceChildren(badge, target.name + " ", number);
+  } else option.prepend(badge);
+}
+
 export function installWheelScrollHandoff(scroller) {
   scroller.addEventListener("wheel", (event) => {
     if (event.ctrlKey || !event.deltaY) return;
@@ -412,6 +442,37 @@ export function buildMainCardSkeleton(cardVersion) {
       .destination-select option {
         color: CanvasText;
         background-color: Canvas;
+      }
+      .destination-select.portraits, .destination-select.portraits::picker(select) {
+        appearance: base-select; border-radius: 14px; color: var(--primary-text-color);
+        font: inherit; text-align: start;
+      }
+      .destination-select.portraits { padding: 7px 12px; cursor: pointer; }
+      .destination-select.portraits > button { flex: 1; min-width: 0; }
+      .destination-select.portraits::picker(select) {
+        padding: 5px; margin-block: 5px; border: 1px solid var(--divider-color);
+        background: var(--primary-background-color, Canvas); box-shadow: 0 10px 24px #0004;
+      }
+      .destination-select.portraits :is(selectedcontent,option) {
+        display: flex; align-items: center; gap: 10px; white-space: normal; overflow-wrap: anywhere;
+        color: inherit; background: transparent;
+      }
+      .destination-select.portraits option { padding: 5px; border-radius: 10px; }
+      .destination-select.portraits option:checked, .destination-select.portraits option:hover {
+        background: color-mix(in srgb, var(--primary-color) 20%, transparent);
+      }
+      .destination-select.portraits option:focus-visible { outline: 1px solid var(--primary-color); }
+      .destination-select.portraits option::checkmark { display: none; }
+      .destination-number { color: var(--secondary-text-color); font-size: .94em; }
+      .destination-select.portraits option .destination-number { margin-inline-start: auto; }
+      .destination-avatar {
+        position: relative; display: grid; place-items: center; flex: none;
+        width: 36px; height: 36px; --mdc-icon-size: 21px; border-radius: 10px;
+        background: color-mix(in srgb, currentColor 8%, transparent);
+      }
+      .destination-avatar::after {
+        content: ""; position: absolute; inset: 0; border-radius: inherit;
+        background: var(--portrait, none) center / cover;
       }
       .destination-select[hidden] { display: none; }
       .destination-label {
@@ -1249,7 +1310,7 @@ export function buildMainCardSkeleton(cardVersion) {
     let photo;
     function renderCallPhoto(url, incoming) {
       // Only accept the local contact photo capability issued by HA.
-      if (!/^\/api\/voip_stack\/contact_photo\/[\w-]+\/[\w-]+\.jpg$/.test(url)) {
+      if (!CONTACT_PHOTO.test(url)) {
         photo?.remove();
         photo = null;
         return;
