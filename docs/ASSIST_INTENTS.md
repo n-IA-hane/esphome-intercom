@@ -304,8 +304,8 @@ internal phone call and in Home Assistant's own Assist chat, where it is the
 only phone command offered.
 
 The assistant searches the phonebook with one tool, `VoipFindContact`. It finds
-part of a name, a company, an email address, an extension or a number, and
-returns up to five people. Do not expose the
+part of a name, a company, an extension or a number, and returns up to five
+people with their email address. Do not expose the
 [contact entities](CONTACT_SOURCES.md#show-people-as-home-assistant-devices) to
 Assist: with hundreds of contacts every request would carry the whole list.
 

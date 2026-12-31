@@ -18,7 +18,9 @@ added. A removed or renamed one needs an entry on this page.
   names its own contact must choose one of its numbers instead.
 - **Contacts with several numbers.** VoIP Stack no longer marks the first number
   as preferred on its own. Without an account and without a **Preferred** number,
-  the name alone is refused by phones and automations. Existing marks stay.
+  the name alone is refused by phones and automations. Existing marks stay. A
+  speed dial key saved for such a contact is refused too: mark a number as
+  **Preferred** or choose one of its numbers for the key.
   [See what a name calls](DIALING_CONTACTS.md#what-a-name-calls).
 - **Queue keys.** Newly generated keys use `queuelogin+1002` and
   `queuepause+1002`. Existing keys with a hyphen continue to work.

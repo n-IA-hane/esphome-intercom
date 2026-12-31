@@ -281,16 +281,20 @@ class ContactBook:
         return self._alphabetical
 
     def named(self, name: str, viewer: str = "") -> tuple[Contact, ...]:
-        """Visible contacts with this name, from the highest priority source that has one."""
+        """Visible contacts with this name that come first.
+
+        ``mobile+Alex`` must mean the person that ``Alex`` alone calls: a linked or saved
+        contact first, then an imported or synced one by source priority.
+        """
         if self._names is None:
             self._names = {}
             for original, public in self._published_by_id.values():
                 self._names.setdefault(normalize_roster_key(public.display_name()), []).append((original, public))
-        visible = [(self._tier_of[original.source_id], public)
+        visible = [((not (original.account_links or original.has_route()), self._tier_of[original.source_id]), public)
                    for original, public in self._names.get(normalize_roster_key(name), ())
                    if not original.visible_to or viewer in original.visible_to]
-        best = min((tier for tier, _ in visible), default=None)
-        return tuple(public for tier, public in visible if tier == best)
+        best = min((rank for rank, _ in visible), default=None)
+        return tuple(public for rank, public in visible if rank == best)
 
     def share_rank(self, contact_id: str) -> int | None:
         return self._rank_by_id.get(contact_id)

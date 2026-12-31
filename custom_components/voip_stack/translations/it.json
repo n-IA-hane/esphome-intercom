@@ -2784,6 +2784,9 @@
     "contact_number_ambiguous": {
       "message": "{contact} ha più numeri pubblici di tipo {number}. Modificali nel pannello Contatti."
     },
+    "phonebook_unavailable": {
+      "message": "La rubrica non è disponibile mentre VoIP Stack non è in funzione. Riprova quando è attivo."
+    },
     "message_no_sip_client": {
       "message": "Nessun telefono SIP registrato su questo account. Per ricevere messaggi collega un telefono SIP o un softphone."
     },

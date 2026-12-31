@@ -132,12 +132,41 @@ async def test_two_people_with_one_name_are_never_guessed(calls):
     assert called(calls.route("Alex")) == "dan"  # Another account only carries the same label.
     assert called(calls.route("500")) == "alex-500"
     await calls.publish(person("x", "Alex", number(HOME, "home")))
-    assert called(calls.route("Alex")) == "ambiguous_destination"
+    assert {called(calls.route(t)) for t in ("Alex", "mobile+Alex", "home+Alex")} == {"ambiguous_destination"}
     calls.store.remove_manual(["x"])
     await calls.publish(person("d", "Alex", number(MOBILE, "cell"), links=[desk]),
                         person("y", "Alex", number(HOME, "home"), links=[other]))
     assert called(calls.route("Alex")) == "ambiguous_destination"
     assert called(calls.route("418")) == "dan"
+
+
+async def test_a_type_before_the_name_means_the_person_the_name_calls(calls):
+    """``mobile+Alex`` never falls back to another Alex who happens to have a mobile."""
+    desk = account(calls, "dan", "418", "Desk")
+    alex = lambda identity, *numbers, **options: person(identity, "Alex", *numbers, **options)  # noqa: E731
+    home, mobile = number(HOME, "home"), number(MOBILE, "cell")
+
+    await calls.publish(alex("linked", home, links=[desk]), alex("listed", mobile, directory_only=True))
+    assert [called(calls.route(t)) for t in ("Alex", "home+Alex", "mobile+Alex")] == ["dan", HOME, "route_not_found"]
+
+    calls.store.remove_manual(["linked", "listed"])
+    await calls.publish(alex("saved", home), alex("listed", mobile, directory_only=True))
+    assert [called(calls.route(t)) for t in ("Alex", "home+Alex", "mobile+Alex")] == [HOME, HOME, "route_not_found"]
+
+    calls.store.remove_manual(["saved", "listed"])
+    await calls.publish(alex("one", home, directory_only=True), alex("two", mobile, directory_only=True))
+    assert {called(calls.route(t)) for t in ("Alex", "home+Alex", "mobile+Alex")} == {"ambiguous_destination"}
+
+    # The same person saved twice with one number is still a single destination.
+    calls.store.remove_manual(["one", "two"])
+    await calls.publish(alex("one", mobile, directory_only=True), alex("two", mobile, directory_only=True))
+    assert {called(calls.route(t)) for t in ("Alex", "mobile+Alex")} == {MOBILE}
+
+
+async def test_an_extension_on_a_contact_does_not_choose_between_its_numbers(calls):
+    await calls.publish(person("e", "Extra", number(OFFICE, "work"), number(MOBILE, "cell"), extension="733"))
+    assert called(calls.route("Extra")) == "ambiguous_destination"
+    assert called(calls.route("mobile+Extra")) == MOBILE
 
 
 async def test_a_login_keeps_its_own_meaning_when_a_person_has_that_name(calls):

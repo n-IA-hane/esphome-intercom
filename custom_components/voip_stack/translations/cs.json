@@ -2784,6 +2784,9 @@
     "contact_number_ambiguous": {
       "message": "{contact} má více veřejných čísel typu {number}. Upravte je v panelu Kontakty."
     },
+    "phonebook_unavailable": {
+      "message": "Telefonní seznam není dostupný, dokud VoIP Stack neběží. Zkuste to pak znovu."
+    },
     "message_no_sip_client": {
       "message": "K tomuto účtu není registrován žádný telefon SIP. Pro příjem zpráv připojte telefon SIP nebo softphone."
     },

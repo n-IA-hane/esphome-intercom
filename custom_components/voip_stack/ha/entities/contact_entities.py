@@ -14,9 +14,12 @@ publishes is shown: no private number, hidden contact or restricted contact.
 
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import datetime
+from itertools import islice
 import logging
 from typing import Any, NamedTuple
 from types import SimpleNamespace
@@ -24,7 +27,7 @@ from types import SimpleNamespace
 from homeassistant.components.image import ImageEntity
 from homeassistant.components.select import SelectEntity
 from homeassistant.components.sensor import SensorEntity
-from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigEntry
+from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -45,6 +48,7 @@ from ..contacts.projection import number_labels, publishable_target, remote_dial
 from ..contacts.quick import card_key, number_key
 from ..contacts.websocket import delete_contacts
 from ..runtime.entry import runtime_data
+from ..runtime.errors import service_error
 from ..runtime.phonebook import CONTACTS_UPDATED
 from ..services.contact_update import device_contact, require_manual, update_contact
 from ..web.authorization import async_require_service_admin
@@ -54,6 +58,7 @@ _LOGGER = logging.getLogger(__name__)
 
 CONTACT_MODEL = "Phonebook contact"
 CONTACT_PLATFORMS = [Platform.IMAGE, Platform.SELECT, Platform.SENSOR]
+CHANGED_TOGETHER = 50
 
 
 class Person(NamedTuple):
@@ -139,7 +144,10 @@ class ContactEntities:
         self.standalone = is_contacts_entry(entry)
         self._add: dict[str, Any] = {}
         self._live: dict[str, ContactEntity] = {}
-        self._names: dict[str, str] = {}
+        self._stale: list[tuple[Any, Any, Any]] = []
+        self._missing: dict[str, Row] = {}
+        self._working = False
+        self._accounts: dict[str, DeviceInfo] = {}
         self._shown: tuple | None = None
 
     @callback
@@ -161,35 +169,77 @@ class ContactEntities:
             for row in entry.subentries.values())
         return getattr(getattr(runtime, "directory", None), "contact_book", None), accounts
 
+    @property
+    def _unloading(self) -> bool:
+        """The platforms close before the listeners do. Nothing can be added in between."""
+        return self.entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
+
     @callback
     def sync(self) -> None:
         inputs = self._inputs()
-        if self._shown is not None and self._shown[0] is inputs[0] and self._shown[1] == inputs[1]:
+        if self._unloading or (self._shown is not None and self._shown[0] is inputs[0] and self._shown[1] == inputs[1]):
             return
         if (everyone := shared_people(self.hass)) is None:
             return  # The PBX is loading. What is shown stays until its phonebook is ready.
         people = [person for person in everyone if bool(person.subentry_id) is not self.standalone]
-        devices = self._contact_devices(people) if self.standalone else self._account_devices(people)
+        self._stale = []
+        if self.standalone:
+            self._sync_devices(people)
+        else:
+            self._accounts = self._account_devices(people)
+        ready = [person for person in people if self.standalone or person.subentry_id in self._accounts]
         # An account can be configured before its phone is ready. Its rebuild must not be skipped.
-        self._shown = inputs if all((person.subentry_id or person.key) in devices for person in people) else None
-        wanted = {row.unique_id: row for person in people if (person.subentry_id or person.key) in devices
-                  for row in person_rows(person)}
-        self._remove_stale(wanted)
-        added: dict[tuple[str, str], list[ContactEntity]] = {}
+        self._shown = inputs if len(ready) == len(people) else None
+        wanted = {row.unique_id: row for person in ready for row in person_rows(person)}
+        self._forget_stale(wanted)
+        self._missing = {}
         for unique_id, row in wanted.items():
             if (live := self._live.get(unique_id)) is not None:
                 live.refresh(row)
-                continue
-            person = row.person
-            entity = self._live[unique_id] = _ENTITIES[row.platform](
-                self.hass, row, devices[person.subentry_id or person.key])
-            added.setdefault((row.platform, row.subentry_id), []).append(entity)
-        for (platform, subentry_id), entities in added.items():
-            self._add[platform](entities, config_subentry_id=subentry_id or None)
+            else:
+                self._missing[unique_id] = row
+        if (self._stale or self._missing) and not self._working:
+            self.entry.async_create_task(self.hass, self._work(), "contact entities")
         if not self.standalone and len(people) < len(everyone):
             self._offer_devices()
 
-    def _remove_stale(self, wanted: dict[str, Row]) -> None:
+    async def _work(self) -> None:
+        """Remove and add a few at a time, so that a large phonebook never holds up a call."""
+        self._working = True
+        try:
+            while (self._stale or self._missing) and not self._unloading:
+                if self._stale:
+                    for registry, remove, record in self._stale[:CHANGED_TOGETHER]:
+                        # The other entry can have taken over the same entity ID in the meantime.
+                        current = registry.async_get(record.id)
+                        if current is not None and current.config_entry_id == record.config_entry_id:
+                            remove(getattr(current, "entity_id", current.id))
+                    del self._stale[:CHANGED_TOGETHER]
+                else:
+                    await self._add_missing(list(islice(self._missing, CHANGED_TOGETHER)))
+                await asyncio.sleep(0)
+        finally:
+            self._working = False
+
+    async def _add_missing(self, unique_ids: list[str]) -> None:
+        photos = getattr(runtime_data(self.hass), "contact_photos", None)
+        pictures = {row.value for unique_id in unique_ids if (row := self._missing[unique_id]).platform is Platform.IMAGE}
+        saved = await photos.async_stored_at(pictures) if photos and pictures else dict.fromkeys(pictures)
+        added: dict[tuple[str, str], list[ContactEntity]] = {}
+        for unique_id in unique_ids:
+            # The phonebook can change while the photo files are read.
+            row = self._missing.get(unique_id)
+            if row is None or self._stale or self._unloading or (row.platform is Platform.IMAGE and row.value not in saved):
+                continue
+            del self._missing[unique_id]
+            entity = self._live[unique_id] = _ENTITIES[row.platform](self.hass, row, self._device(row.person))
+            if isinstance(entity, ContactPhoto):
+                entity.saved_at(saved[row.value])
+            added.setdefault((row.platform, row.subentry_id), []).append(entity)
+        for (platform, subentry_id), entities in added.items():
+            self._add[platform](entities, config_subentry_id=subentry_id or None)
+
+    def _forget_stale(self, wanted: dict[str, Row]) -> None:
         """Drop what the phonebook no longer has, and rows that must be created again elsewhere."""
         registry = er.async_get(self.hass)
         for record in er.async_entries_for_config_entry(registry, self.entry.entry_id):
@@ -197,15 +247,16 @@ class ContactEntities:
                 continue
             row, live = wanted.get(record.unique_id), self._live.get(record.unique_id)
             if row is None or (live is not None and live.row != row):
-                self._live.pop(record.unique_id, None)
-                registry.async_remove(record.entity_id)
-        for unique_id in self._live.keys() - wanted.keys():
-            del self._live[unique_id]  # Never registered: the user disabled or removed it.
+                self._stale.append((registry, registry.async_remove, record))
+        for unique_id, live in tuple(self._live.items()):
+            if wanted.get(unique_id) != live.row:
+                # Its record may be gone already: the user removed it, or it went with a deleted account.
+                del self._live[unique_id]
         for unique_id in wanted.keys() - self._live.keys():
             # Linking moves a person between the two entries. HA remembers the entity IDs.
             entity_id = registry.async_get_entity_id(wanted[unique_id].platform, DOMAIN, unique_id)
-            if entity_id and registry.async_get(entity_id).config_entry_id != self.entry.entry_id:
-                registry.async_remove(entity_id)
+            if entity_id and (record := registry.async_get(entity_id)).config_entry_id != self.entry.entry_id:
+                self._stale.append((registry, registry.async_remove, record))
 
     def _account_devices(self, people: list[Person]) -> dict[str, DeviceInfo]:
         endpoints = runtime_data(self.hass).endpoints
@@ -214,18 +265,20 @@ class ContactEntities:
                 if subentry_id in wanted and (endpoint := endpoints.get(endpoint_id)) is not None
                 and (info := endpoint_device_info(endpoint)) is not None}
 
-    def _contact_devices(self, people: list[Person]) -> dict[str, DeviceInfo]:
+    def _device(self, person: Person) -> DeviceInfo:
+        """Home Assistant creates the device together with its first entity."""
+        if not self.standalone:
+            return self._accounts[person.subentry_id]
+        return DeviceInfo(identifiers={(DOMAIN, person.key)}, name=person.owner.display_name(),
+                          manufacturer="VoIP Stack", model=CONTACT_MODEL, entry_type=dr.DeviceEntryType.SERVICE)
+
+    def _sync_devices(self, people: list[Person]) -> None:
         registry, names = dr.async_get(self.hass), {person.key: person.owner.display_name() for person in people}
         for device in dr.async_entries_for_config_entry(registry, self.entry.entry_id):
-            if CONTACT_PREFIX + contact_device_key(device) not in names:
-                registry.async_remove_device(device.id)
-        for key, name in names.items():
-            if self._names.get(key) != name:
-                registry.async_get_or_create(
-                    config_entry_id=self.entry.entry_id, identifiers={(DOMAIN, key)}, name=name,
-                    manufacturer="VoIP Stack", model=CONTACT_MODEL, entry_type=dr.DeviceEntryType.SERVICE)
-        self._names = names
-        return {key: DeviceInfo(identifiers={(DOMAIN, key)}) for key in names}
+            if (name := names.get(CONTACT_PREFIX + contact_device_key(device))) is None:
+                self._stale.append((registry, registry.async_remove_device, device))
+            elif name != device.name:
+                registry.async_update_device(device.id, name=name)
 
     def _offer_devices(self) -> None:
         """Propose the second entry once. Home Assistant remembers an ignored proposal."""
@@ -272,6 +325,8 @@ async def async_setup_contacts_entry(hass: HomeAssistant, entry: ConfigEntry) ->
 
 async def async_remove_contact_device(hass: HomeAssistant, device) -> bool:
     """Deleting the device deletes the contact, as in the Contacts panel."""
+    if shared_people(hass) is None:
+        raise service_error("The phonebook is not available", "phonebook_unavailable")
     contact = device_contact(hass, device)
     if contact is None:
         return True
@@ -336,18 +391,14 @@ class ContactPhoto(ContactEntity, ImageEntity):
 
     def __init__(self, hass: HomeAssistant, row: Row, device: DeviceInfo) -> None:
         ImageEntity.__init__(self, hass)
-        self._stored = False
         ContactEntity.__init__(self, hass, row, device)
 
     def show(self, row: Row) -> None:
-        if self._stored:
-            self._attr_image_last_updated = dt_util.utcnow()
+        self._attr_image_last_updated = dt_util.utcnow()
 
-    async def async_added_to_hass(self) -> None:
-        # The file time keeps the state unchanged across restarts.
-        photos = runtime_data(self.hass).contact_photos
-        self._attr_image_last_updated = await photos.async_stored_at(self.row.value) if photos else None
-        self._stored = True
+    def saved_at(self, saved: datetime | None) -> None:
+        """The file time keeps the state unchanged across restarts."""
+        self._attr_image_last_updated = saved
 
     async def async_image(self) -> bytes | None:
         photos = getattr(runtime_data(self.hass), "contact_photos", None)

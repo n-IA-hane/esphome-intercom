@@ -2784,6 +2784,9 @@
     "contact_number_ambiguous": {
       "message": "{contact} a plusieurs numéros publics de type {number}. Modifiez-les dans le panneau Contacts."
     },
+    "phonebook_unavailable": {
+      "message": "L'annuaire n'est pas disponible tant que VoIP Stack n'est pas en marche. Réessayez ensuite."
+    },
     "message_no_sip_client": {
       "message": "Aucun téléphone SIP enregistré sur ce compte. Connectez un téléphone SIP ou un softphone pour recevoir les messages."
     },

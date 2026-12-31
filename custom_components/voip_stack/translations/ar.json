@@ -2784,6 +2784,9 @@
     "contact_number_ambiguous": {
       "message": "لدى {contact} عدة أرقام عامة من النوع {number}. عدّلها في لوحة جهات الاتصال."
     },
+    "phonebook_unavailable": {
+      "message": "دليل الهاتف غير متاح أثناء توقف VoIP Stack. حاول مرة أخرى عندما يعمل."
+    },
     "message_no_sip_client": {
       "message": "لا يوجد هاتف SIP مسجل على هذا الحساب. اربط هاتف SIP أو هاتفًا برمجيًا لتلقي الرسائل."
     },

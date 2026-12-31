@@ -27,7 +27,7 @@ def programmable_dial_targets(runtime):
     directory = getattr(runtime, "directory", None)
     for entry in directory.snapshot() if directory is not None else ():
         reference = contact_key_reference(entry) or entry.reference.endpoint_id or entry.id
-        if entry.enabled and reference not in disabled:
+        if entry.enabled and reference not in disabled and not entry.choose_number:
             targets[str(reference)] = entry.display_name
         else:
             targets.pop(str(reference), None)

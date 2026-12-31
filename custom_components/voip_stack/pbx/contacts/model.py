@@ -173,7 +173,7 @@ class Contact:
 
     def needs_number_choice(self) -> bool:
         """The name alone selects nothing: several public numbers, no default and no other address."""
-        return bool(not self.extension and not self.sip_uris and self.default_number() is None
+        return bool(not self.sip_uris and self.default_number() is None
                     and any(not n.private for n in self.numbers))
 
     def preferred_number(self) -> ContactNumber | None:

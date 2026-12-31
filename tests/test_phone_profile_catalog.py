@@ -88,6 +88,17 @@ def test_speed_dial_catalog_keeps_offline_phones_and_omits_disabled_phones(snaps
     assert profile_keys.programmable_dial_targets(runtime) == {"sip:offline": "Offline"}
 
 
+def test_a_key_is_not_offered_a_contact_that_still_needs_a_number_choice():
+    from custom_components.voip_stack.pbx.plan import phone_directory as directory_module
+    from custom_components.voip_stack.pbx.plan import roster as roster_module
+    directory = directory_module.PhoneDirectory([
+        roster_module.RosterEntry("contact:one", name="One Number", number="+9613222222"),
+        roster_module.RosterEntry("contact:many", name="Many Numbers", number="+9611555501", choose_number=True),
+    ])
+    runtime = SimpleNamespace(endpoints=SimpleNamespace(endpoints=()), directory=directory)
+    assert list(profile_keys.programmable_dial_targets(runtime).values()) == ["One Number"]
+
+
 @pytest.mark.parametrize("collision", ["numeric_name", "duplicate_extension"])
 def test_speed_dial_uses_an_alias_that_reaches_the_selected_group(real_assets, collision):
     from custom_components.voip_stack.pbx.plan import phone_directory as directory_module

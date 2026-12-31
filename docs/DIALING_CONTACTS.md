@@ -40,9 +40,12 @@ To choose, put the type before the name. `mobile+Alex` calls the mobile and
 numbers of the same type are refused too, because either could be wrong.
 [The list of readable addresses](FEATURE_ADDRESSES.md) has more examples.
 
-A name never reaches a private number or a contact hidden from the caller. If
-two people share a name, give one of them a different name or dial the number.
-An account name, extension or group with the same text always comes first.
+A name never reaches a private number. Hiding a contact only removes it from
+the caller's lists: whoever knows its name or number can still dial it. If two
+people share a name, give one of them a different name or dial the number. A
+linked or saved contact comes before an imported one with the same name, also
+after `mobile+`. An account name, extension or group with the same text always
+comes first.
 
 The standalone **VoIP phonebook** card displays SIP lines with their
 extensions or logins. Its telephone links open the device's dialer.

@@ -198,7 +198,7 @@ class PhoneDirectory:
         if self._contact_book is None:
             return None
         route, name = parse_person_route(target) or (None, target)
-        found: dict[str, RosterEntry] = {}
+        people: list[dict[str, RosterEntry]] = []
         for contact in self._contact_book.named(name, viewer):
             if route is None:
                 default = contact.default_number()
@@ -207,13 +207,16 @@ class PhoneDirectory:
                 numbers = (default,) if default else ()
             else:
                 numbers = tuple(n for n in contact.numbers if route.of(n.label) is route)
-            for item in numbers:
-                if number := dialable(item.raw):
-                    found[item.e164 or number] = RosterEntry(
-                        id=contact.id, name=contact.display_name(), number=number,
-                        metadata={"contact_source": contact.source_id})
-        if len(found) > 1:
-            raise RosterError("Several numbers match this person")
+            people.append({item.e164 or number: RosterEntry(
+                id=contact.id, name=contact.display_name(), number=number,
+                metadata={"contact_source": contact.source_id})
+                for item in numbers if (number := dialable(item.raw))})
+        if not people:
+            return None
+        found = people[0]
+        if len(found) > 1 or any(other.keys() != found.keys() for other in people):
+            # A number found on only one of two people with this name could be the wrong person's.
+            raise RosterError("Several people or numbers match this name")
         return next(iter(found.values()), None)
 
     def resolve_reference(self, target: str) -> RosterEntry | None:

@@ -199,6 +199,7 @@ class PhoneStateObserver:
         self.media_listeners = set()
         self.projection_listeners = set()
         self.access_unsubscribers = []
+        self.registry_change = None
         self.unsubscribers = []
         self.previous = {}
         self.dialogs = {}
@@ -316,8 +317,9 @@ class PhoneStateObserver:
             from homeassistant.helpers.entity_registry import EVENT_ENTITY_REGISTRY_UPDATED
 
             self.access_unsubscribers = [
-                self.hass.bus.async_listen(name, self._access_changed)
-                for name in (EVENT_USER_UPDATED, EVENT_USER_REMOVED, EVENT_ENTITY_REGISTRY_UPDATED)
+                self.hass.bus.async_listen(EVENT_USER_UPDATED, self._access_changed),
+                self.hass.bus.async_listen(EVENT_USER_REMOVED, self._access_changed),
+                self.hass.bus.async_listen(EVENT_ENTITY_REGISTRY_UPDATED, self._registry_changed),
             ]
 
             store = require_runtime_data(self.hass).contacts
@@ -352,6 +354,20 @@ class PhoneStateObserver:
         for unsubscribe in self.access_unsubscribers:
             unsubscribe()
         self.access_unsubscribers.clear()
+        if self.registry_change is not None:
+            self.registry_change.cancel()
+            self.registry_change = None
+
+    @callback
+    def _registry_changed(self, event):
+        """Entities added together are one access change for every open card."""
+        if self.registry_change is None:
+            self.registry_change = self.hass.loop.call_soon(self._registry_settled, event)
+
+    @callback
+    def _registry_settled(self, event):
+        self.registry_change = None
+        self._access_changed(event)
 
     @callback
     def _access_changed(self, event):

@@ -19,7 +19,7 @@ MOBILE_PROMPT = (
     "Set mobile_position only for a mobile explicitly chosen by position, starting at one."
 )
 FIND_CONTACT_DESCRIPTION = (
-    "Look up people in the phonebook by name, company, email address, extension or number. "
+    "Look up people in the phonebook by name, company, extension or number. "
     "Each result lists the numbers by type. The default is what the name alone calls. "
     "Say a number or email address only when asked for it. "
     "To call or transfer, use the phone tool with the person's name, never with a number found here. "

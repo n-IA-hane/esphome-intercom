@@ -2784,6 +2784,9 @@
     "contact_number_ambiguous": {
       "message": "{contact} has several public numbers of type {number}. Change them in the Contacts panel."
     },
+    "phonebook_unavailable": {
+      "message": "The phonebook is not available while VoIP Stack is not running. Try again when it is."
+    },
     "message_no_sip_client": {
       "message": "No SIP phone is registered on this account. Connect a SIP phone or softphone to receive messages."
     },

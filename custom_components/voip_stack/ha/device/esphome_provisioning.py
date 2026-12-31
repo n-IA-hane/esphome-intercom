@@ -25,10 +25,11 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_state_change_event
 
 from ..configuration.config import transport_config
-from ..configuration.const import CONF_REGISTRAR_ENABLED
+from ..configuration.const import CONF_REGISTRAR_ENABLED, DOMAIN
 from ..runtime.esphome_inventory import (
     connected, connected_address, device_info, entity_role, runtime_for_entry, slugify_route_id,
 )
+from ..configuration.device_identifiers import CONTACT_PREFIX
 from ..configuration.device_selection import account_device_fields, async_ensure_account_device
 from ..configuration.change_signature import entry_configuration_signature
 from .esphome_native import ProvisioningActions
@@ -294,21 +295,26 @@ class EspHomeProvisioner:
 
     @callback
     def _device_changed(self, event):
-        self._identity_retry_signature = None
         device_id = event.data["device_id"]
         if event.data["action"] == "remove":
-            if event.data["device"]["config_entry_id"] == self.entry.entry_id:
+            if self._own_device(event.data["device"]["config_entry_id"], event.data["device"]["identifiers"]):
                 return
+            self._identity_retry_signature = None
             async_sync_esphome_endpoint_collision_issue(self.hass, device_id)
             async_sync_esphome_account_name_issue(self.hass, device_id)
             self._removed_devices.add(device_id)
             self._refresh_accounts()
         else:
             device = dr.async_get(self.hass).async_get(device_id)
-            if device is not None and device.config_entry_id == self.entry.entry_id:
-                # Publishing a PBX service device must not interrupt ESPHome enrollment.
+            if device is not None and self._own_device(device.config_entry_id, device.identifiers):
                 return
+            self._identity_retry_signature = None
         self.schedule()
+
+    def _own_device(self, config_entry_id, identifiers):
+        """A PBX service or a phonebook contact must not interrupt ESPHome enrollment."""
+        return config_entry_id == self.entry.entry_id or any(
+            domain == DOMAIN and str(value).startswith(CONTACT_PREFIX) for domain, value, *_ in identifiers)
 
     @callback
     def _entry_changed(self, change, entry):

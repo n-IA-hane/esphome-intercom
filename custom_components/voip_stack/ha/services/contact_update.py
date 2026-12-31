@@ -43,11 +43,11 @@ def update_contact(hass, entry, runtime, contact: Contact, changes: Mapping[str,
         _set_default(contact, raw["numbers"], wanted.strip())
     try:
         updated, _links, _accounts = admitted_contact(hass, entry, runtime, raw, contact)
+        runtime.contacts.upsert_manual([updated])
     except ContactRouteConflict as err:
         raise service_error(str(err), "contact_route_conflict", **err.placeholders) from err
     except ValueError as err:
         raise ServiceValidationError(str(err)) from err
-    runtime.contacts.upsert_manual([updated])
 
 
 def device_contact(hass: HomeAssistant, device: DeviceEntry) -> Contact | None:
@@ -101,6 +101,8 @@ def _set_default(contact: Contact, numbers: list[dict[str, Any]], wanted: str) -
         return
     rows = (_public(numbers, PersonRoute(wanted)) if wanted in PersonRoute
             else [n for n in public if dialable(n["raw"]) == dialable(wanted)])
+    if len({dialable(n["raw"]) for n in rows}) == 1:
+        rows = rows[:1]  # The same number saved under two types is one choice.
     chosen = _one(contact, rows, wanted)
     for row in numbers:
         row["preferred"] = row is chosen

@@ -1,7 +1,10 @@
 """The shared phonebook as Home Assistant devices, through the real flow, registries and actions."""
 
+import asyncio
 from dataclasses import replace
+from datetime import UTC, datetime
 import io
+from types import SimpleNamespace
 
 from PIL import Image
 import pytest
@@ -223,6 +226,127 @@ async def test_the_photo_is_served_and_follows_a_new_picture(book, hass_client):
     await photos.async_remove_all()
 
 
+async def test_a_photo_removed_while_its_file_is_read_leaves_nothing(book):
+    reading, answer = asyncio.Event(), asyncio.Event()
+
+    async def stored_at(pids):
+        reading.set()
+        await answer.wait()
+        return dict.fromkeys(pids, datetime(2026, 1, 1, tzinfo=UTC))
+
+    book.runtime.contact_photos = SimpleNamespace(async_stored_at=stored_at)
+    await book.publish(person("b", "Bob", number(HOME, "home")))
+    entry = await book.add()
+    adding = asyncio.create_task(book.publish(*(
+        replace(person(name.lower(), name, number(raw, "cell")), photo=digit * 40)
+        for name, raw, digit in (("Alex", MOBILE, "a"), ("Dan", OTHER, "b")))))
+    await reading.wait()
+    book.store.remove_manual(["alex"])
+    removing = asyncio.create_task(book.publish())
+    for _ in range(20):
+        await asyncio.sleep(0)
+    answer.set()
+    await asyncio.gather(adding, removing)
+    await book.hass.async_block_till_done()
+    assert book.shown("Alex") is None
+    assert book.shown("Dan")[1]["contact_photo"] == "2026-01-01T00:00:00+00:00"
+    rows = er.async_entries_for_config_entry(er.async_get(book.hass), entry.entry_id)
+    assert len(rows) == 5 and all(book.hass.states.get(row.entity_id) for row in rows)
+    book.runtime.contact_photos = None
+
+
+async def test_deleting_the_main_account_moves_the_person_to_the_next_one(book):
+    main, second = account(book, "dan", "405", "Dan desk"), account(book, "dan-mobile", "401", "Dan softphone")
+    await book.publish(person("d", "Dan Example", number(MOBILE, "cell"), links=[main, second]))
+    entity_id = book.entity("Dan desk", "contact_mobile").entity_id
+    book.hass.config_entries.async_remove_subentry(book.entry, main["subentry_id"])
+    await book.hass.async_block_till_done()
+    await book.publish()
+    assert book.shown("Dan softphone")[1] == {"contact_mobile": MOBILE, "contact_default": "extension"}
+    assert book.entity("Dan softphone", "contact_mobile").entity_id == entity_id
+
+
+async def test_a_large_phonebook_is_added_and_removed_in_steps(book, monkeypatch):
+    """Other work runs between the steps, and an open card is told once per step and not once per entity."""
+    from custom_components.voip_stack.ha.entities import contact_entities
+    from custom_components.voip_stack.ha.web.phone_views import phone_views
+
+    monkeypatch.setattr(contact_entities, "CHANGED_TOGETHER", 10)
+    people = [person(f"p{i}", f"Person {i}", number(f"+961 3 {700000 + i}", "cell")) for i in range(60)]
+    await book.publish(*people)
+    already = len(book.hass.states.async_all(("sensor", "select")))
+    told, sizes = [], []
+    release = phone_views(book.hass).observe().subscribe(told.append, kind="projection")
+
+    async def watch():
+        while True:
+            sizes.append(len(book.hass.states.async_all(("sensor", "select"))))
+            await asyncio.sleep(0)
+
+    async def steps(change):
+        told.clear(), sizes.clear()
+        watcher = asyncio.create_task(watch())
+        await change
+        watcher.cancel()
+        return max(abs(after - before) for before, after in zip(sizes, sizes[1:]))
+
+    try:
+        assert await steps(book.add()) <= 10
+        assert len(book.hass.states.async_all(("sensor", "select"))) == already + 120 and 0 < len(told) <= 30
+        assert await steps(book.publish(*(replace(row, share_override="hide") for row in people))) <= 20
+        assert len(book.hass.states.async_all(("sensor", "select"))) == already and 0 < len(told) <= 30
+        assert not [d for d in dr.async_get(book.hass).devices if d.model == "Phonebook contact"]
+    finally:
+        release()
+
+
+async def test_a_change_while_the_entry_unloads_is_shown_when_it_loads_again(book, monkeypatch):
+    await book.publish(person("a", "Alex", number(MOBILE, "cell")))
+    entry = await book.add()
+    unload = book.hass.config_entries.async_unload_platforms
+
+    async def unload_and_change(owner, platforms):
+        done = await unload(owner, platforms)
+        await book.publish(person("b", "Bob", number(HOME, "home")))
+        return done
+
+    with monkeypatch.context() as patch:
+        patch.setattr(book.hass.config_entries, "async_unload_platforms", unload_and_change)
+        assert await book.hass.config_entries.async_unload(entry.entry_id)
+    assert book.shown("Bob") is None
+    assert await book.hass.config_entries.async_setup(entry.entry_id)
+    await book.hass.async_block_till_done()
+    assert [book.shown(name)[1]["contact_default"] for name in ("Alex", "Bob")] == ["mobile", "home"]
+
+
+async def test_contact_devices_do_not_disturb_esphome_enrollment(book, monkeypatch):
+    from custom_components.voip_stack.ha.device.esphome_provisioning import EspHomeProvisioner
+
+    provisioner = EspHomeProvisioner(book.hass, book.entry)
+    scheduled = []
+    monkeypatch.setattr(provisioner, "schedule", lambda *args, **kwargs: scheduled.append(args))
+    release = book.hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, provisioner._device_changed)
+    try:
+        await book.publish(person("a", "Alex", number(MOBILE, "cell")))
+        entry = await book.add()
+        assert book.shown("Alex")
+        await book.hass.config_entries.async_remove(entry.entry_id)
+        await book.hass.async_block_till_done()
+        assert not scheduled and not provisioner._removed_devices
+    finally:
+        release()
+
+
+async def test_one_number_saved_under_two_types_is_one_choice(book, hass_admin_user):
+    await book.publish(person("b", "Bob", number(OFFICE, "work"), number(OFFICE, "home")))
+    await book.add()
+    entity_id = book.entity("Bob", "contact_default").entity_id
+    option, = book.hass.states.get(entity_id).attributes["options"]
+    await book.hass.services.async_call("select", "select_option", {"entity_id": entity_id, "option": option},
+                                        blocking=True, context=Context(user_id=hass_admin_user.id))
+    assert [n.preferred for n in book.store.manual_contact("b").numbers] == [True, False]
+
+
 async def test_two_numbers_of_one_type_can_each_be_the_default(book):
     await book.publish(person("a", "Alex", number(OFFICE, "work", preferred=True), number("+9611555509", "work")))
     await book.add()
@@ -251,7 +375,7 @@ async def test_a_synced_contact_is_shown_but_belongs_to_its_address_book(book):
             "option": book.shown("Synced Person")[1]["contact_default"]}, blocking=True)
 
 
-async def test_deleting_or_renaming_a_device_edits_the_contact(book, hass_ws_client):
+async def test_deleting_or_renaming_a_device_edits_the_contact(book, hass_ws_client, monkeypatch):
     hass = book.hass
     await book.publish(person("a", "Alex", number(MOBILE, "cell")), person("b", "Blair", number(HOME, "home")))
     entry = await book.add()
@@ -267,9 +391,17 @@ async def test_deleting_or_renaming_a_device_edits_the_contact(book, hass_ws_cli
     assert registry.async_get(alex.id).name_by_user is None
     device_registry.async_setup(hass)
     client = await hass_ws_client(hass)
-    await client.send_json_auto_id({"type": "config/device_registry/remove_config_entry",
-                                    "config_entry_id": entry.entry_id, "device_id": blair.id})
-    answer = await client.receive_json()
+
+    async def delete():
+        await client.send_json_auto_id({"type": "config/device_registry/remove_config_entry",
+                                        "config_entry_id": entry.entry_id, "device_id": blair.id})
+        return await client.receive_json()
+
+    # Without the PBX the contact cannot be deleted, so the device must stay too.
+    with monkeypatch.context() as patch:
+        patch.setattr(book.runtime.directory, "closed", True)
+        assert not (await delete())["success"] and registry.async_get(blair.id)
+    answer = await delete()
     assert answer["success"], answer
     await book.publish()
     assert [c.id for c in book.store.contacts()] == ["a"]
