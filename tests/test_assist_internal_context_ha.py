@@ -343,24 +343,41 @@ async def test_remote_hold_during_assist_greeting_preserves_the_conversation(
         await client.close()
 
 
+PHONE = {"via": "phone", "name": "Target Example", "result": "no_answer"}
+QUEUE = {"via": "queue", "name": "Reception", "result": "queue_join_empty"}
+AUTOMATION = {"via": "automation", "name": "On call"}
+GROUP = {"via": "ring_group", "name": "Dispatch", "result": "no_answer"}
+
+
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("path,via,name,cause", [
-    ("direct", None, None, None),
-    ("no_answer", "phone", "Target Example", "no_answer"),
-    ("queue", "queue", "Reception", "queue_join_empty"),
-    ("automation", "automation", "On call", None),
-    ("group", "ring_group", "Dispatch", "no_answer"),
-    ("off", None, None, None),
+@pytest.mark.parametrize("path,steps", [
+    ("direct", []),
+    ("no_answer", [PHONE]),
+    ("queue", [QUEUE]),
+    ("automation", [AUTOMATION]),
+    ("group", [GROUP]),
+    ("off", []),
+    # Every step stays in the order the caller went through it.
+    ("no_answer>group", [PHONE, GROUP]),
+    ("no_answer>automation", [PHONE, AUTOMATION]),
+    ("group>no_answer", [GROUP, PHONE]),
+    ("automation>group", [AUTOMATION, GROUP]),
+    ("queue>no_answer", [QUEUE, PHONE]),
+    ("queue>group>no_answer", [QUEUE, GROUP, PHONE]),
+    ("no_answer>queue>automation", [PHONE, QUEUE, AUTOMATION]),
+    ("queue>automation", [QUEUE, AUTOMATION]),
+    ("no_answer>queue", [PHONE, QUEUE]),
+    ("group>automation", [GROUP, AUTOMATION]),
 ])
 async def test_native_call_context_follows_committed_route_and_ends_on_bye(
-    isolated_room, hass_storage, tmp_path, monkeypatch, path, via, name, cause,
+    isolated_room, hass_storage, tmp_path, monkeypatch, path, steps,
 ):
     """Check the data actually passed to HA, including chat lifetime and no duplicate greeting."""
-    from dataclasses import replace
     import json
     from homeassistant.helpers import chat_session
     from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
     from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from .test_queue_call_ha import declare_reception_queue
 
     room, hass = isolated_room, isolated_room.hass
     hass.config.config_dir = str(tmp_path)
@@ -385,24 +402,25 @@ async def test_native_call_context_follows_committed_route_and_ends_on_bye(
     room.runtime.endpoints.update("bedroom0", name="Target Example", extension="205")
     room.phones[0].auto_answer = False
     dest = "1000"
-    if path == "no_answer":
-        room.runtime.endpoints.update("bedroom0", policy=PhonePolicy.from_data({
-            "ringing_timeout": 1, "no_answer": {"kind": "contact", "target": "1000"}}))
-        dest = "bedroom0"
-    elif path == "automation":
-        room.roster.append(RosterEntry("On call", extension="999", metadata={
-            "virtual_endpoint": "automation", "automation_timeout": 1, "fallback_destination": "1000"}))
-        dest = "999"
-    elif path == "group":
-        room.roster.append(RosterEntry("Dispatch", extension="1010", ha_bridge=True, metadata={
-            "group_type": "ring", "members": ["bedroom0"], "step_timeout": 1, "ring_timeout": 1,
-            "fallback_destination": "1000"}))
-        dest = "1010"
-    elif path == "queue":
-        dest = "401"
-        room.manager.agent_states[room.identity] = dict.fromkeys(("bedroom0", "bedroom1"), "logged_out")
-        room.manager.policies[room.identity] = replace(room.manager.policy(room.identity),
-            join_when="online", fallback_no_agents="1000")
+    for step in reversed(path.split(">")):
+        after = dest
+        if step == "no_answer":
+            room.runtime.endpoints.update("bedroom0", policy=PhonePolicy.from_data({
+                "ringing_timeout": 1, "no_answer": {"kind": "contact", "target": after}}))
+            dest = "bedroom0"
+        elif step == "automation":
+            room.roster.append(RosterEntry("On call", extension="999", metadata={
+                "virtual_endpoint": "automation", "automation_timeout": 1, "fallback_destination": after}))
+            dest = "999"
+        elif step == "group":
+            room.roster.append(RosterEntry("Dispatch", extension="1010", ha_bridge=True, metadata={
+                "group_type": "ring", "members": ["bedroom0"], "step_timeout": 1, "ring_timeout": 1,
+                "fallback_destination": after}))
+            dest = "1010"
+        elif step == "queue":
+            declare_reception_queue(room, join_when="online", fallback_no_agents=after)
+            room.manager.agent_states[room.identity] = dict.fromkeys(("bedroom0", "bedroom1"), "logged_out")
+            dest = "401"
     room.runtime.directory.replace(room.roster)
     try:
         result = await client.invite(target=dest, remote_host="127.0.0.1",
@@ -417,11 +435,8 @@ async def test_native_call_context_follows_committed_route_and_ends_on_bye(
         if received:
             text, conversation_id = received[0]
             assert "Caller Example" in text and "caller_id: 200" in text
-            if via:
-                last = json.loads(text.split("call_path: ")[1])[-1]
-                assert last["via"] == via and last["name"] == name and last.get("result") == cause
-            else:
-                assert "call_path:" not in text
+            told = json.loads(text.split("call_path: ")[1]) if "call_path:" in text else []
+            assert told == steps
         assert not closed
         await client.terminate()
         await wait_until(lambda: not room.calls.sessions)

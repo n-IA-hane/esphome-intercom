@@ -197,7 +197,7 @@ class CallStatePublisher:
                 **details) or projected_phone
         aggregate = dict(projections.get("", ()))
         occurrences = [item for item in activities
-                       if item.kind is not CallActivityKind.PARTICIPANT_RELEASED]
+                       if item.kind not in {CallActivityKind.PARTICIPANT_RELEASED, CallActivityKind.ATTEMPT_FAILED}]
         if occurrences:
             for activity in occurrences:
                 if activity.sequence in consumed:

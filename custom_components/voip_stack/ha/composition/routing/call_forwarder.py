@@ -661,8 +661,11 @@ class _ForwardAdmission:
         self.route_token = session.control.admit_route()
         session.artifacts.forward_claim = self.route_token
         if not self.forward_announced:
+            selection = plan.selection
             session.record_activity(CallActivityKind.FORWARDING,
-                destination=plan.destination, source="automation")
+                destination=plan.destination, source="automation",
+                queue_id=selection.queue_id if selection else "",
+                queue_exit_reason=selection.queue_exit_reason if selection else "")
         if plan.decision.trunk_id:
             session.configure_policy(outbound_trunk_id=plan.decision.trunk_id)
         return replace(source, route_token=self.route_token)

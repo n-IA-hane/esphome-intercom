@@ -77,7 +77,7 @@ def _call_path(hass, request, profile):
 
     session = request.session
     runtime = require_runtime_data(hass)
-    path = []
+    path, groups = [], {}
 
     def add(kind, label="", reason=""):
         row = {"via": kind}
@@ -87,33 +87,36 @@ def _call_path(hass, request, profile):
             row["result"] = reason
         if not path or path[-1] != row:
             path.append(row)
+        return path[-1]
 
     def queue_exit(event):
         if event is not None and event.queue_exit_reason:
             queue = runtime.queues.resolve(event.queue_id) if runtime.queues is not None else None
             add("queue", queue.name if queue else "", event.queue_exit_reason)
 
-    group_failures = {row["destination"]: row.get("reason", "") for row in session.event_context.route_history
-                      if row.get("source") == "ring_group" and row.get("action") == "attempt"}
+    def phone_label(label):
+        if profile.receptionist:
+            # Keep the telephone-only agent inside the configured list.
+            from ..assist.transfer_policy import approved_account
+            if approved_account(runtime, label, profile.destinations, hass=hass) is None:
+                return ""
+        return label
+
+    # One journal tells the steps in the order the caller went through them.
     for event in session.call_activities:
+        queue_exit(event)
         if event.kind == CallActivityKind.AUTOMATION_REQUESTED:
-            queue_exit(event)
             add("automation", event.destination if not profile.receptionist else "")
         elif event.kind == CallActivityKind.TRANSFERRED:
             add("transfer")
         elif event.kind == CallActivityKind.ACCOUNT_OFFERED and event.destination:
-            add("ring_group", event.destination, group_failures.pop(event.destination, ""))
-    for name, result in group_failures.items():
-        add("ring_group", name, result)
-    for route in session.event_context.route_history:
-        if route.get("action") == "attempt" and route.get("source") == "phone":
-            label = route.get("destination", "")
-            if profile.receptionist:
-                # Keep the telephone-only agent inside the configured list.
-                from ..assist.transfer_policy import approved_account
-                if approved_account(runtime, label, profile.destinations, hass=hass) is None:
-                    label = ""
-            add("phone", label, route.get("reason", ""))
+            if event.destination not in groups:
+                groups[event.destination] = add("ring_group", event.destination)
+        elif event.kind == CallActivityKind.ATTEMPT_FAILED and event.source == "ring_group":
+            row = groups.pop(event.destination, None) or add("ring_group", event.destination)
+            row["result"] = event.cause.value
+        elif event.kind == CallActivityKind.ATTEMPT_FAILED:
+            add("phone", phone_label(event.destination), event.cause.value)
     if request.membership_change is not None:
         add("transfer")
     if request.selection is not None and request.selection.from_keypad:

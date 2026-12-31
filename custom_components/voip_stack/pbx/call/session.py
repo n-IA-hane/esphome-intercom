@@ -843,6 +843,13 @@ class CallSession:
         self, kind: CallActivityKind, **facts: Unpack[CallActivityFacts]
     ) -> None:
         """Record an accepted operation; the committed-state observer renders it."""
+        self.journal_activity(kind, **facts)
+        self.state_changed()
+
+    def journal_activity(
+        self, kind: CallActivityKind, **facts: Unpack[CallActivityFacts]
+    ) -> None:
+        """Keep an occurrence in order without announcing a state of its own."""
         from .activity import CallActivity
 
         self.ensure_live()
@@ -855,7 +862,6 @@ class CallSession:
         # synchronous mutation still belongs to the exact committed record.
         self.call_activities = (*self.call_activities[-63:], activity)
         self._pending_activities = (*self._pending_activities, activity)
-        self.state_changed()
 
     @property
     def outbound_line(self) -> str:

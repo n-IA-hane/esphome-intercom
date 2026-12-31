@@ -574,6 +574,10 @@ class CallRegistryOperations(ABC):
                 **({"reason": reason.value} if reason is not None else {}),
             }
         ]
+        if reason is not None and session.live:
+            from .activity import CallActivityKind
+            session.journal_activity(CallActivityKind.ATTEMPT_FAILED, cause=reason,
+                                     **{key: context.route_history[-1][key] for key in ("destination", "source")})
         session.revision += 1
         return [dict(item) for item in context.route_history]
 

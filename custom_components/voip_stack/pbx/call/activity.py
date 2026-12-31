@@ -20,6 +20,8 @@ from .termination import TerminationIntent
 
 class CallActivityKind(StrEnum):
     ACCOUNT_OFFERED = "account_offered"
+    # History only. The route history of the call's events already tells it.
+    ATTEMPT_FAILED = "attempt_failed"
     FORWARDING = "forwarding"
     TRANSFERRED = "transferred"
     PICKED_UP = "picked_up"

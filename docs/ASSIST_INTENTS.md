@@ -76,7 +76,8 @@ message directly. For example, add this to its instructions.
 
 For a forwarded call the same message can include a short `call_path`.
 For example, the assistant can tell that the Sales queue had no operators,
-or that a particular extension did not answer. The selected pipeline may
+or that a particular extension did not answer. The steps are listed in the
+order the caller went through them. The selected pipeline may
 send these details to a cloud provider. Leave **Provide advanced call details**
 off if you prefer to speak first without sending that introduction.
 
