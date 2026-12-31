@@ -42,12 +42,12 @@ async def test_connected_picture_on_the_calling_registration(lab, monkeypatch, r
     monkeypatch.setattr(call_photo, "account_photo_id", photo)
     monkeypatch.setattr(photo_http, "phone_photo_url", lambda h, r, pid, *, png: (picture if png else jpeg) if pid else "")
     monkeypatch.setattr(lab.runtime, "physical_phones", SimpleNamespace(
-        contact_presentation=lambda lease: {"caller_image_png_96"} if managed and lease.account_username == "bedroom1" else set()))
+        contact_presentation=lambda lease: {"picture_header:X-Picture"} if managed and lease.account_username == "bedroom1" else set()))
 
     def capture(raw, address):
         msg = sip.parse_message(raw)
         if msg.method == "UPDATE" or msg.header("CSeq").endswith(" INVITE"):
-            observed.append((msg.status_code or msg.method, msg.header("Caller-Image"), msg.header("Call-Info")))
+            observed.append((msg.status_code or msg.method, msg.header("X-Picture"), msg.header("Call-Info")))
         receive(raw, address)
 
     try:

@@ -85,10 +85,13 @@ the new setting. The PBX sends the name during ringing or early media and
 again at answer. The phone's local directory and caller ID priority can
 affect what appears on its display.
 
-For phones supporting `caller_image_png_96`, check the name and picture together,
-both on an incoming INVITE with From alone and on responses to an outgoing
-call. A handset set to read only asserted names may display an unknown caller
-when an INVITE identifies the caller in From.
+Some handsets read the caller's picture from a header of their own instead of
+`Call-Info`. The profile can name it with `picture_header:<Header-Name>`, at
+most one per model. The PBX then sends a bare link to a 96 pixel PNG, no longer
+than 127 characters. Check the name and picture together, both on an incoming
+INVITE with From alone and on responses to an outgoing call. A handset set to
+read only asserted names may display an unknown caller when an INVITE
+identifies the caller in From.
 
 ## Physical phone, line and extension
 

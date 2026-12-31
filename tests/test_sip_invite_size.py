@@ -46,7 +46,7 @@ MULTIMEDIA_SDP = (
 
 
 def _request(body=MINIMAL_SDP, *, authorization=(), cseq=1, icon="", transport="UDP", answer="", alert="",
-             caller_image_header=False):
+             caller_image_header=""):
     return InviteExchange.compose_request(
         request_uri="sip:003901234567@provider.example.org;user=phone",
         route_set=("<sip:proxy.example.org:5060;lr>",),
@@ -305,7 +305,7 @@ def test_retry_projection_preserves_udp_if_equivalent_compaction_fits(mtu, thres
     assert choose_invite_transport(raw, policy=InviteSizePolicy(), transport="UDP", reserved_bytes=1300) == "UDP"
 
 
-@pytest.mark.parametrize("options,field", [({}, "Call-Info"), ({"caller_image_header": True}, "Caller-Image")])
+@pytest.mark.parametrize("options,field", [({}, "Call-Info"), ({"caller_image_header": "X-Picture"}, "X-Picture")])
 def test_invite_client_selects_one_caller_image_header(options, field):
     url = "https://ha.example.org/api/voip_stack/contact_photo/one/photo.jpg"
     client = sip_client.SipCallClient(local_ip="192.0.2.10", local_name="Reception",
@@ -314,7 +314,7 @@ def test_invite_client_selects_one_caller_image_header(options, field):
     client._pending_contact_uri = client._pending_local_uri = "sip:reception@192.0.2.10"
     client._pending_invite_body = MINIMAL_SDP
     raw = client._build_pending_invite()
-    expected = url if field == "Caller-Image" else f"<{url}>;purpose=icon"
+    expected = url if field == "X-Picture" else f"<{url}>;purpose=icon"
     assert sip.parse_message(raw).header(field) == expected
     assert raw.count(url.encode()) == 1
     assert raw.endswith(MINIMAL_SDP)
@@ -364,15 +364,15 @@ def test_local_alert_is_optional_and_never_changes_auto_answer_or_udp_budget():
 
 def test_caller_image_keeps_autoanswer_and_rejects_unsafe_or_oversized_hints():
     url = "https://ha.example.org/photo.jpg"
-    image = f"Caller-Image: {url}\r\n".encode()
-    decorated = _request(answer="Auto", icon=url, caller_image_header=True)
+    image = f"X-Picture: {url}\r\n".encode()
+    decorated = _request(answer="Auto", icon=url, caller_image_header="X-Picture")
     assert image in decorated and decorated.replace(image, b"") == _request(answer="Auto")
     assert b";answer-after=0" in decorated and b";purpose=icon" not in decorated
     for invalid in ("", "file:///image", url + "\r\nX-Fake: extra", url + " ", url + ">", url + "è", url + "a" * 512):
-        assert _request(icon=invalid, caller_image_header=True) == _request()
+        assert _request(icon=invalid, caller_image_header="X-Picture") == _request()
     full = MULTIMEDIA_SDP + b"a=x-description:" + b"A" * 250 + b"\r\n"
-    assert _request(body=full, icon=url, caller_image_header=True) == _request(body=full)
-    assert image in _request(body=full, icon=url, transport="TCP", caller_image_header=True)
+    assert _request(body=full, icon=url, caller_image_header="X-Picture") == _request(body=full)
+    assert image in _request(body=full, icon=url, transport="TCP", caller_image_header="X-Picture")
     auth = (("Authorization", "Digest " + "x" * 200),)
-    signed = _request(body=MULTIMEDIA_SDP, icon=url, caller_image_header=True, authorization=auth)
+    signed = _request(body=MULTIMEDIA_SDP, icon=url, caller_image_header="X-Picture", authorization=auth)
     assert signed.endswith(MULTIMEDIA_SDP) and image not in signed

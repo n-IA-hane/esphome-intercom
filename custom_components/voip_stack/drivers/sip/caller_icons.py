@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from ...core import sip
 
@@ -10,14 +10,22 @@ from ...core import sip
 WITHHELD = {"anonymous", "restricted", "unavailable", "unknown", "withheld", "private"}
 
 
-def image_header(url: str, *, handset: bool) -> tuple[tuple[str, str], ...]:
-    """The managed phone has a 128-byte image field, including the terminator."""
-    if (not url or len(url) > (127 if handset else 512)
+PICTURE_HEADER = "picture_header:"
+
+
+def picture_header(flags: Iterable[str]) -> str:
+    """The header an installed phone profile reads its picture from, else empty."""
+    return next((flag.removeprefix(PICTURE_HEADER) for flag in flags if flag.startswith(PICTURE_HEADER)), "")
+
+
+def image_header(url: str, header: str = "") -> tuple[tuple[str, str], ...]:
+    """Call-Info is the standard form. A profile's own header carries a short bare link."""
+    if (not url or len(url) > (127 if header else 512)
             or not url.startswith(("http://", "https://")) or not url.isascii()
             or any(ord(c) <= 32 or ord(c) == 127 or c in '<>"' for c in url)):
         return ()
-    if handset:
-        return (("Caller-Image", url),)
+    if header:
+        return ((header, url),)
     return (("Call-Info", f"<{url}>;purpose=icon"),)
 
 

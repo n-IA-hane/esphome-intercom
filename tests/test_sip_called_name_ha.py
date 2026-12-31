@@ -72,7 +72,7 @@ async def test_registered_caller_gets_only_the_listed_number_on_its_own_trunk_ca
         monkeypatch.setattr(sip_listener, "SIP_UDP_SAFE_REQUEST_BYTES", 350)
     if case == "picture" or case.startswith("asserted") or case in {"privacy","hidden","private","ambiguous","unregistered"}:
         from types import SimpleNamespace
-        features = {"caller_image_png_96"} if case == "picture" else {"connected_pai"}
+        features = {"picture_header:X-Picture"} if case == "picture" else {"connected_pai"}
         monkeypatch.setattr(runtime.runtime, "physical_phones", SimpleNamespace(
             contact_presentation=lambda _: features))
     ids = sip.SipDialogIds(call_id=sip.make_call_id("directory"), local_tag=sip.make_tag())
@@ -132,10 +132,10 @@ async def test_registered_caller_gets_only_the_listed_number_on_its_own_trunk_ca
             else:
                 assert not asserted
             if case == "picture":
-                assert reply.header("Caller-Image").endswith(f"/{pid}.png")
+                assert reply.header("X-Picture").endswith(f"/{pid}.png")
                 assert not reply.header("Call-Info")
             else:
-                assert not reply.header("Caller-Image")
+                assert not reply.header("X-Picture")
                 if expected == NAME:
                     assert sip.call_info_icon(reply).endswith(f"/{pid}.jpg")
                 else:

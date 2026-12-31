@@ -22,6 +22,7 @@ from ...sip.caller_identity import outbound_identity
 from .endpoint_routing import EndpointRouteResolver, is_ha_target, logical_endpoint_for_member
 from ....pbx.plan.peer_media_profile import peer_video_codec
 from ....drivers.sip.peer_capabilities import bridge_audio_profile, sip_target_rtp_audio_profile
+from ....drivers.sip.caller_icons import picture_header
 from ....drivers.sip.contact_targets import explicit_udp_address_book_route
 from ....core.media.ports import RtpPortReservation
 from ...media.media_ports import reserve_rtp_ports
@@ -75,25 +76,26 @@ def _incoming_icon(hass, member_entry, uri, invite, source_call_id, source_drive
     from ...runtime.entry import runtime_data
 
     if member_entry is None or not member_entry.sip_contacts.registered:
-        return "", False
+        return "", ""
     contact = next((row for row in member_entry.sip_contacts.contacts()
                     if row.uri == uri and row.lease is not None), None)
     runtime = runtime_data(hass)
     if contact is None or runtime is None or runtime.sip is None:
-        return "", False
+        return "", ""
     # Standard SIP clients (including softphones) can ignore an optional
-    # Call-Info icon. Only a verified vendor profile selects Caller-Image.
+    # Call-Info icon. Only an installed profile can name another header.
     ua = contact.media.user_agent
     if ua.startswith("ESPHome-VoIP-Stack") and "Call-Info-Icon/1" not in ua.split():
-        return "", False
-    png = bool(runtime.physical_phones and "caller_image_png_96" in runtime.physical_phones.contact_presentation(contact.lease))
+        return "", ""
+    header = picture_header(runtime.physical_phones.contact_presentation(contact.lease)) if runtime.physical_phones else ""
+    png = bool(header)
     call_id = source_call_id or (source_driver.session.call_id if source_driver is not None
                                  else getattr(invite, "call_id", ""))
     session = runtime.sip.get_session(call_id) if call_id else None
     if session is None or not session.live:
-        return "", False
+        return "", ""
     if source_driver is not None and (source_driver.session is not session or not source_driver.current()):
-        return "", False
+        return "", ""
 
     from ...directory.call_photo import call_photo_id, caller_photo_visible
     from ...contacts.photo_http import person_photo_url, phone_photo_url
@@ -104,7 +106,7 @@ def _incoming_icon(hass, member_entry, uri, invite, source_call_id, source_drive
     receiver = runtime.endpoints.by_username(contact.lease.account_username)
     source = source_driver.endpoint_id if source_driver else session.participants.source_endpoint_id
     if not receiver or not caller_photo_visible(hass, runtime, session, receiver.endpoint_id, "" if trunk else source):
-        return "", False
+        return "", ""
 
     if trunk or source == session.participants.source_endpoint_id:
         pid = call_photo_id(hass, runtime, session, "recipient", receiver.endpoint_id, offer, "")
@@ -114,8 +116,8 @@ def _incoming_icon(hass, member_entry, uri, invite, source_call_id, source_drive
         # The retained participant owns the next offer during a transfer.
         url = person_photo_url(hass, source, png=True) if png else person_photo_url(hass, source)
     if png and len(url) > 127:
-        return "", False
-    return url, png
+        return "", ""
+    return url, header
 
 
 @dataclass(slots=True)
@@ -471,7 +473,7 @@ class EndpointDialer:
                     self.hass, identity_config, invite=invite, caller_user=caller_user,
                     caller_name=local_name, source_call_id=source_call_id,
                 )
-            icon, image_header = ("", False) if policy.use_trunk_flow else _incoming_icon(
+            icon, image_header = ("", "") if policy.use_trunk_flow else _incoming_icon(
                 self.hass, member_entry, uri, invite, source_call_id, source_driver, local_offer)
             advertised = None if policy.use_trunk_flow else self._advertised_ip(member_entry, uri)
             client = SipCallClient(

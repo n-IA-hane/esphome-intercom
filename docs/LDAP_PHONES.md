@@ -208,8 +208,8 @@ when the incoming mobile number is a secondary number. A hidden caller
 keeps the generic icon. A phone may ignore the SIP image hint.
 
 Registered SIP softphones and ESP screens advertising images receive a JPEG link through
-`Call-Info` with `purpose=icon`. A managed desk phone whose profile
-requests `caller_image_png_96` receives a single `Caller-Image` link
+`Call-Info` with `purpose=icon`. A managed desk phone whose profile names
+[its own picture header](PHONE_PROVISIONING.md#additional-profiles-from-an-installed-integration) receives a PNG link there
 instead. This requires a verified local registration for that device.
 The phone must be able to reach the Home Assistant HTTP server. If the
 link would make a UDP request too large, the call continues without it.
@@ -217,9 +217,9 @@ link would make a UDP request too large, the call continues without it.
 **Outgoing calls.** When a registered phone calls another account, the
 visible picture of the person being called can travel back to the caller
 in `180 Ringing`, `183 Session Progress` and `200 OK`. The usual format is a
-JPEG link in `Call-Info` with `purpose=icon`. A verified profile that needs
-`Caller-Image` gets its PNG link instead. A connected identity UPDATE can
-carry the new party's photo if the caller supports it. A group has no single
+JPEG link in `Call-Info` with `purpose=icon`. A verified profile with its
+own picture header gets a PNG link there instead. A connected identity UPDATE
+can carry the new party's photo if the caller supports it. A group has no single
 photo while several members ring. The PBX checks the registration and
 the viewer's access before offering the image.
 

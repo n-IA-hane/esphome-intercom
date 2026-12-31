@@ -252,6 +252,7 @@ def connected_phone_name(hass, lease, call_id, viewer, user):
 
 def connected_phone_photo(hass, lease, call_id, viewer, user, listed_photo, *, handset):
     """Offer the current callee only to the same registered phone that called."""
+    from ...drivers.sip.caller_icons import picture_header
     from ..configuration.entry import config_entry
     from ..contacts.photo_http import phone_photo_url
 
@@ -260,7 +261,7 @@ def connected_phone_photo(hass, lease, call_id, viewer, user, listed_photo, *, h
     if not runtime:
         return ""
     if handset:
-        if not runtime.physical_phones or "caller_image_png_96" not in runtime.physical_phones.contact_presentation(lease):
+        if not runtime.physical_phones or not picture_header(runtime.physical_phones.contact_presentation(lease)):
             return ""
     else:
         registrar = runtime.services.get("registrar")

@@ -145,7 +145,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         codec_policy=None,
         peer_user_agent: str = "",
         caller_icon: str = "",
-        caller_image_header: bool = False,
+        caller_image_header: str = "",
         incoming_display_name: str = "",
         alert_info: str = "",
         include_dahua_pcm: bool | None = None,

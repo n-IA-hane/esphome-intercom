@@ -74,7 +74,7 @@ async def directory_with_photos(lab, tmp_path):
 
 async def check_photo(client, server, message, expected):
     """An independent HTTP reader uses the exact wire URL, never a photo store lookup."""
-    assert not message.header("Caller-Image")
+    assert not message.header("X-Picture")
     header = message.header("Call-Info")
     if expected is None:
         assert not header

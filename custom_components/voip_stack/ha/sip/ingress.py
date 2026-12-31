@@ -139,7 +139,7 @@ class SipIngressPolicy:
                 and len(result.offer_contact.contact_leases) == 1):
             from functools import lru_cache, partial
             from ...core.sip import parse_sip_uri
-            from ...drivers.sip.caller_icons import icon_identity
+            from ...drivers.sip.caller_icons import icon_identity, picture_header
             from ...drivers.sip.sip_server_state import CalledDisplay
             from ...pbx.plan.router import looks_public_number
             from ..directory.call_photo import connected_phone_name, connected_phone_photo
@@ -147,9 +147,9 @@ class SipIngressPolicy:
             runtime = runtime_data(self.hass)
             phones = runtime.physical_phones if runtime else None
             presentation = phones.contact_presentation(lease) if phones else ()
-            result.icon_updates.handset = "caller_image_png_96" in presentation
+            result.icon_updates.picture_header = picture_header(presentation)
             result.icon_updates.connected = partial(connected_phone_photo, self.hass, lease,
-                result.call_id, result.identified_source_endpoint_id, handset=result.icon_updates.handset)
+                result.call_id, result.identified_source_endpoint_id, handset=bool(result.icon_updates.picture_header))
             number = result.request_uri.user
             public_number = looks_public_number(number)
             asserted = "connected_pai" in presentation

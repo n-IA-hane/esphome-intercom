@@ -47,7 +47,7 @@ pytestmark = [pytest.mark.ha, pytest.mark.parametrize("trunks", [{"audio_codecs"
 HOST = "127.0.0.2"
 NUMBER = "3205550100"
 NAME = "Avery Example"
-FEATURES = frozenset({"connected_pai", "caller_image_png_96"})
+FEATURES = frozenset({"connected_pai", "picture_header:X-Picture"})
 
 
 @pytest.fixture
@@ -201,7 +201,7 @@ async def test_public_mobile_uses_linked_person_in_early_media_and_answer(
         request = await send_authenticated_invite(caller.transport, listener, invite, caller.receive, "400", PASSWORD)
         progress, _ = await caller.receive(status=183)
         assert sip.parse_sip_uri(provider.last_request.uri).user == dialed
-        assert not provider.last_request.header("Caller-Image")
+        assert not provider.last_request.header("X-Picture")
         assert NAME not in provider.last_request.header("P-Asserted-Identity")
         assert progress.body and b"PCMA/8000" in progress.body
         sequence = sip.parse_cseq(request.header("CSeq")).number
@@ -214,7 +214,7 @@ async def test_public_mobile_uses_linked_person_in_early_media_and_answer(
         caller.transport.sendto(sip.build_request("PRACK", prack_uri, prack), listener)
         accepted, _ = await caller.receive(status=200)
         assert accepted.header("CSeq") == f"{sequence + 1} PRACK"
-        if image := progress.header("Caller-Image"):
+        if image := progress.header("X-Picture"):
             await called_directory(image)
         provider.respond(provider.last_request, provider.remote, 200, early)
         answer, _ = await caller.receive(status=200)
@@ -236,15 +236,15 @@ async def test_public_mobile_uses_linked_person_in_early_media_and_answer(
                 assert sip.name_addr_display_name(reply.header("P-Asserted-Identity")) == NAME
                 assert sip.parse_sip_uri(reply.header("P-Asserted-Identity")).user == dialed
                 if public:
-                    assert not reply.header("Caller-Image")
+                    assert not reply.header("X-Picture")
                     assert sip.call_info_icon(reply).endswith(".jpg")
                 else:
                     assert not reply.header("Call-Info")
-                    assert reply.header("Caller-Image")
+                    assert reply.header("X-Picture")
             if not public:
-                await called_directory(answer.header("Caller-Image"))
+                await called_directory(answer.header("X-Picture"))
             assert sip.name_addr_display_name(update.header("From")) == NAME
-            assert update.header("Caller-Image") == answer.header("Caller-Image")
+            assert update.header("X-Picture") == answer.header("X-Picture")
             assert lookup.call_count == 1
         finally:
             send("BYE", sequence + 2)

@@ -1123,7 +1123,7 @@ async def test_restored_phone_first_invite_before_dhcp_only_uses_verified_presen
         await lab.hass.async_block_till_done()
         assert not manager.contact_presentation(lease)
         startup_error = manager.states[lab.identity].get("error")
-        options = frozenset({"explicit_idle", "login_available", "caller_image_png_96", "connected_pai"})
+        options = frozenset({"explicit_idle", "login_available", "picture_header:X-Picture", "connected_pai"})
         remove = async_register_phone_profiles(lab.hass, "test_phones", lambda: lab.profile_bundle,
                                                presentation={"demo/desk": options})
         await lab.hass.async_block_till_done()
@@ -1141,7 +1141,7 @@ async def test_restored_phone_first_invite_before_dhcp_only_uses_verified_presen
             dialog=sip.SipDialogIds(call_id="boot", local_tag="a", branch="z9hG4bK-boot", cseq=1),
             body=b"", transport="UDP", via_sent_by=("192.168.10.1", 5060), caller_icon=url, caller_image_header=image)
         invite = sip.parse_message(packet)
-        assert invite.header("Caller-Image") == "https://pbx.example/caller.png", invite.header("Call-Info")
+        assert invite.header("X-Picture") == "https://pbx.example/caller.png", invite.header("Call-Info")
         assert not startup_error and manager.contact_presentation(lease) == options
         application.refresh_handset_dialogs.assert_called_once_with(binding)
         for lookup in (manager.dialog_presentation, manager.dialog_presentation_batch()):

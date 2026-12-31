@@ -71,7 +71,7 @@ class IconUpdates:
 
     publish: Callable[[str | None], None] | None = field(default=None, repr=False)
     connected: Callable[[str, str], str] | None = field(default=None, repr=False)
-    handset: bool = False
+    picture_header: str = ""
     withheld: bool = False
     response_status: int = 0
     response_image: str = field(default="", repr=False)
@@ -87,7 +87,7 @@ class IconUpdates:
             url = self.connected(user, listed_photo)
             if status:
                 self.response_status, self.response_image = status, url
-        return image_header(url, handset=self.handset)
+        return image_header(url, self.picture_header)
 
 
 @dataclass(frozen=True, slots=True)

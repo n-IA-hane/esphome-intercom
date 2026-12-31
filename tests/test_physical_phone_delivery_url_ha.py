@@ -191,6 +191,24 @@ async def test_method_declares_output_when_other_xml_and_cfg_outputs_are_availab
         lab.runtime.physical_phones = None
 
 
+@pytest.mark.parametrize("flags", [
+    {"picture_header:"},
+    {"picture_header:X Picture"},
+    {"picture_header:X-Picture\r\nVia"},
+    {"picture_header:X-Picture", "picture_header:X-Other"},
+    {"unknown"},
+])
+async def test_a_profile_cannot_register_an_unusable_picture_header(phone_lab, flags):
+    from custom_components.voip_stack.ha.runtime.phone_profiles import async_register_phone_profiles
+    from .test_phone_profile_cache import supplemental_bundle
+
+    with pytest.raises(ValueError, match="invalid_phone_presentation"):
+        async_register_phone_profiles(phone_lab.hass, "desk_profiles", supplemental_bundle,
+                                      presentation={"demo/desk": frozenset(flags)})
+    # A refused registration leaves its name free for a corrected one.
+    async_register_phone_profiles(phone_lab.hass, "desk_profiles", supplemental_bundle)()
+
+
 async def test_local_provider_serves_only_its_pinned_phone_and_withdraws_on_unload(phone_lab, monkeypatch):
     from custom_components.voip_stack.drivers.sip.sip_registrar import SipRegistration
     from custom_components.voip_stack.ha.device.physical_phone_http import PhysicalPhoneView
@@ -201,7 +219,7 @@ async def test_local_provider_serves_only_its_pinned_phone_and_withdraws_on_unlo
 
     lab = phone_lab
     remove = async_register_phone_profiles(lab.hass, "desk_profiles", supplemental_bundle,
-                                          presentation={"demo/desk": frozenset({"explicit_idle", "caller_image_png_96", "connected_pai"})})
+                                          presentation={"demo/desk": frozenset({"explicit_idle", "picture_header:X-Picture", "connected_pai"})})
     assert registration_data(lab.hass).phone_profiles is None
     with pytest.raises(ValueError):
         async_register_phone_profiles(lab.hass, "desk_profiles", supplemental_bundle)
@@ -229,7 +247,7 @@ async def test_local_provider_serves_only_its_pinned_phone_and_withdraws_on_unlo
         contacts = [SipRegistration("first", "sip:first@192.0.2.90", "192.0.2.90", 5060, "UDP", float("inf"))]
         monkeypatch.setattr(lab.registrar, "registered_contacts", lambda username: contacts)
         address = ("192.0.2.90", 5060)
-        assert manager.dialog_presentation("first", address, "UDP") == {"explicit_idle", "caller_image_png_96", "connected_pai"}
+        assert manager.dialog_presentation("first", address, "UDP") == {"explicit_idle", "picture_header:X-Picture", "connected_pai"}
         from unittest.mock import patch
         from custom_components.voip_stack.ha.device import physical_phone_provisioning as provisioning
         from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
@@ -268,7 +286,7 @@ async def test_local_provider_serves_only_its_pinned_phone_and_withdraws_on_unlo
         state = manager.states[identity]
         assert not manager.contact_presentation(lease)
         state.update(device_download_host=address[0], device_download_identity=phone_enrollment_identity(data))
-        assert manager.contact_presentation(lease) == {"explicit_idle", "caller_image_png_96", "connected_pai"}
+        assert manager.contact_presentation(lease) == {"explicit_idle", "picture_header:X-Picture", "connected_pai"}
         assert not manager.contact_presentation(ContactLease("first", lease.uri, "stale"))
         assert not manager.contact_presentation(ContactLease("first", "sip:first@192.0.2.91", lease.generation))
         state.update(device_download_host="192.0.2.91")

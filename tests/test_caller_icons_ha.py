@@ -153,7 +153,7 @@ async def test_shared_extension_sends_picture_only_to_the_opted_in_contact(
     if managed:
         selected = next(c.lease for c in row.sip_contacts.contacts() if c.media.user_agent == "DeskPhone/1")
         monkeypatch.setattr(lab.runtime, "physical_phones", SimpleNamespace(
-            contact_presentation=lambda lease: {"caller_image_png_96"} if lease == selected else set()))
+            contact_presentation=lambda lease: {"picture_header:X-Picture"} if lease == selected else set()))
     lab.roster[next(i for i, current in enumerate(lab.roster) if current.id == row.id)] = row
     lab.runtime.directory.replace(lab.roster)
     caller, _ = await lab.caller()
@@ -165,8 +165,8 @@ async def test_shared_extension_sends_picture_only_to_the_opted_in_contact(
             await asyncio.wait_for(phone.invited.wait(), 2)
         assert screen.invites[0].header("Call-Info") == f"<{picture}>;purpose=icon"
         assert desk.invites[0].header("Call-Info") == ("" if managed else f"<{picture}>;purpose=icon")
-        assert not screen.invites[0].header("Caller-Image")
-        assert desk.invites[0].header("Caller-Image") == (png_url if managed else "")
+        assert not screen.invites[0].header("X-Picture")
+        assert desk.invites[0].header("X-Picture") == (png_url if managed else "")
         assert b"L16/16000" in desk.invites[0].body
         desk.answer()
         assert await caller.wait_for_final(timeout=3) == "in_call"

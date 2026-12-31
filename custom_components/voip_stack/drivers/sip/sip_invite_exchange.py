@@ -59,7 +59,7 @@ class InviteExchange:
         remote_uri: str, dialog: sip.SipDialogIds, contact_uri: str,
         body: bytes, transport: str, via_sent_by: tuple[str, int],
         local_name: str, target_display_name: str, answer_mode: str = "",
-        max_forwards: int = 70, caller_icon: str = "", caller_image_header: bool = False,
+        max_forwards: int = 70, caller_icon: str = "", caller_image_header: str = "",
         alert_info: str = "",
         authorization_headers: Iterable[tuple[str, str]] = (),
     ) -> bytes:
@@ -95,7 +95,7 @@ class InviteExchange:
         hints = []
         if not answer_mode and alert_info:
             hints.append(("Alert-Info", f"<http://127.0.0.1>;info={alert_key(alert_info)}"))
-        hints.extend(image_header(caller_icon, handset=caller_image_header))
+        hints.extend(image_header(caller_icon, caller_image_header))
         while hints:
             decorated = sip.build_request("INVITE", routing.request_uri, [*headers, *hints], body)
             if transport.upper() != "UDP" or len(decorated) <= SIP_UDP_SAFE_REQUEST_BYTES:
