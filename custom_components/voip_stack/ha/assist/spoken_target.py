@@ -5,7 +5,7 @@ import re
 
 _PREFIX = re.compile(
     r"^(?:(?:il\s+)?telefono\s+(?:(?:del|della|dello|dei|degli|delle|di)\s+|dell['\u2019]\s*)?"
-    r"|(?:il|lo|la|gli|le)\s+|l['\u2019]\s*)", re.IGNORECASE,
+    r"|(?:il|lo|la|gli|le|the)\s+|l['\u2019]\s*)", re.IGNORECASE,
 )
 
 

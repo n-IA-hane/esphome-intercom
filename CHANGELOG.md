@@ -27,6 +27,11 @@ phone card and the dashboard until it is refreshed. The note stays hidden
 during a call. It works from this version onward and needs the automatic
 frontend resource; an address added by hand carries no version to compare.
 
+### Say "Call the kitchen"
+
+- In English, "Call the kitchen" now reaches a contact or an area named
+  Kitchen. A contact whose real name starts with "The" still comes first.
+
 ### Dial numbers written with spaces
 
 A number such as `+1 (202) 555-0114` reached the provider with its spaces and

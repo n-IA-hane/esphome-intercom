@@ -364,6 +364,16 @@ async def test_italian_phone_phrase_after_literal_miss(hass, contact_directory, 
     assert result.canonical == "Ufficio"
 
 
+@pytest.mark.parametrize(("phrase", "names", "expected"), [
+    ("the kitchen", ("Kitchen",), "Kitchen"),
+    ("the raven", ("Raven", "The Raven"), "The Raven"),
+])
+async def test_english_article_after_literal_miss(hass, contact_directory, phrase, names, expected):
+    contact_directory([RosterEntry(name) for name in names])
+    result = await assist_intents._resolve_contact_or_area(hass, phrase)
+    assert result.canonical == expected
+
+
 async def test_article_in_real_contact_wins_over_short_form(hass, contact_directory):
     contact_directory([RosterEntry("Ufficio"), RosterEntry("L'Ufficio")])
     result = await assist_intents._resolve_contact_or_area(hass, "l'ufficio")

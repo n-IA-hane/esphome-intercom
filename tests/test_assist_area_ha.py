@@ -144,7 +144,8 @@ async def test_real_italian_area_question_and_explicit_choice(queue_lab, monkeyp
     assert_call_resources_released(state)
 
 
-async def test_unambiguous_area_rings_both_phones_and_returns_to_assist_on_failure(queue_lab, monkeypatch):
+@pytest.mark.parametrize("spoken", ["Cucina", "la cucina", "the Cucina"])
+async def test_unambiguous_area_rings_both_phones_and_returns_to_assist_on_failure(queue_lab, monkeypatch, spoken):
     state = queue_lab
     kitchen(state, homonym=False)
     client, session, context = await telephone(state, monkeypatch)
@@ -154,7 +155,7 @@ async def test_unambiguous_area_rings_both_phones_and_returns_to_assist_on_failu
     for phone in state.phones:
         phone.final_status = 486
     try:
-        result = (await tool.async_call(state.hass, ToolInput(tool.name, {"destination": "Cucina"}), llm)).data
+        result = (await tool.async_call(state.hass, ToolInput(tool.name, {"destination": spoken}), llm)).data
         assert result == {"status": "not_answered", "resumed": True}
         assert [len(phone.invites) for phone in state.phones] == [1, 1]
         assert session.live and session.control.application is owner and owner.conversation.context is context
