@@ -282,6 +282,8 @@ integration** and choose **VoIP Stack** again, or accept the entry Home Assistan
 proposes. It creates one device per shared contact below the PBX in the same
 page. It has no phones, lines or settings of its own.
 
+<img src="images/contact-device.png" width="512" alt="The device of Alex Example with a photo, email address, home, mobile and work numbers, and Mobile as the default number">
+
 | Entity | Shown when |
 | --- | --- |
 | **Photo** | The contact has a picture |
