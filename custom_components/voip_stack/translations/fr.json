@@ -610,7 +610,6 @@
     },
     "error": {
       "phone_quick_unavailable": "Le compte ou le répertoire est indisponible. Vérifiez la ligne sélectionnée et réessayez.",
-      "phone_quick_reserved": "Cette position suit le compte. Choisissez une autre position ou personnalisez d'abord les touches.",
       "phone_quick_changed": "Le téléphone ou les favoris du compte ont changé. Vérifiez à nouveau les positions.",
       "sip_rtp_port_conflict": "SIP et RTP doivent utiliser des ports différents.",
       "invalid_sip_public_address": "Pour l'accès par Internet, configurez l'URL externe de Home Assistant ou indiquez une adresse IPv4/IPv6 publique ou un nom d'hôte DDNS valide. Si vous indiquez un serveur DNS, utilisez son adresse IPv4/IPv6.",
@@ -715,7 +714,6 @@
     },
     "abort": {
       "phone_quick_unavailable": "Le compte ou le répertoire est indisponible. Vérifiez la ligne sélectionnée et réessayez.",
-      "phone_quick_reserved": "Cette position suit le compte. Choisissez une autre position ou personnalisez d'abord les touches.",
       "phone_quick_changed": "Le téléphone ou les favoris du compte ont changé. Vérifiez à nouveau les positions.",
       "reconfigure_successful": "VoIP Stack reconfiguré avec succès.",
       "already_configured": "VoIP Stack est déjà configuré.",
@@ -850,10 +848,12 @@
             "quick_contacts": {
               "name": "Favoris",
               "data": {
-                "quick_order": "Ordre sur les cartes et les téléphones"
+                "quick_order": "Favoris, dans l'ordre",
+                "quick_reset": "Rétablir la liste initiale"
               },
               "data_description": {
-                "quick_order": "Faites glisser pour réorganiser. Les nouveaux favoris partagés apparaîtront toujours."
+                "quick_order": "Les cartes, les téléphones ESP et les téléphones de bureau de ce compte affichent cette liste dans cet ordre. Faites glisser pour réorganiser, retirez ce qui est inutile ou ajoutez d'autres numéros. Les nouveaux téléphones et services s'ajoutent à la fin.",
+                "quick_reset": "Revenir à tous les téléphones et services que ce compte peut trouver. Les contacts quittent la liste."
               }
             },
             "voicemail_options": {
@@ -1021,6 +1021,7 @@
         "phone_mobile_missing": "Choisissez dans Contacts un numéro associé à ce compte.",
         "phone_mail_recipient": "Vérifiez l'expéditeur SMTP dans Home Assistant.",
         "quick_invalid": "Choisissez un numéro par ligne et supprimez les doublons.",
+        "quick_changed": "Les favoris ont changé pendant que ce formulaire était ouvert. Vérifiez la liste et enregistrez à nouveau.",
         "phone_mail_address": "Ajoutez une adresse dans Contacts et rouvrez ce compte.",
         "phone_mail_sender": "Choisir un expéditeur",
         "phone_mail_requires_voicemail": "Activez la messagerie vocale avant d'envoyer les enregistrements.",
@@ -1535,13 +1536,14 @@
           }
         },
         "bindings": {
-          "title": "Lines and programmable keys",
-          "description": "Available SIP lines ({max_lines}) and programmable keys ({max_keys}) for this profile.\n\n{quick_layout}",
+          "title": "Lignes, favoris et touches",
+          "description": "Lignes SIP disponibles ({max_lines}) et touches programmables ({max_keys}) pour ce profil.",
           "data": {
             "lines": "SIP lines",
-            "keys": "Programmable keys",
-            "inherit_favorites": "Reprendre les favoris du compte",
-            "quick_action": "Favoris sur ce téléphone",
+            "keys": "Touches programmables",
+            "inherit_favorites": "Utiliser les favoris du compte",
+            "reset_favorites": "Rétablir les favoris du compte",
+            "copy_favorites": "Copier une fois les favoris du compte",
             "quick_line": "Compte pour les favoris et le répertoire"
           },
           "sections": {
@@ -1568,9 +1570,10 @@
             }
           },
           "data_description": {
-            "keys": "New keys go at the end of the list. Drag keys to change their order.",
-            "inherit_favorites": "Les touches libres suivent l'ordre de la carte SIP et du tableau de bord. Les changements sont automatiques. Vérifiez la disposition avant de sauvegarder.",
-            "quick_action": "Laissez vide pour conserver la configuration. Suivre met à jour les touches disponibles quand les favoris changent. Copier une fois crée des touches manuelles. Vérifiez les positions avant d'enregistrer.",
+            "keys": "Les nouvelles touches s'ajoutent à la fin de la liste. Faites-les glisser pour changer leur ordre.",
+            "inherit_favorites": "Les touches affichent les favoris du compte dans le même ordre et suivent chaque modification. Ce que vous ajoutez, déplacez, modifiez ou retirez dans la liste ne vaut que pour ce téléphone.\n\n{quick_layout}",
+            "reset_favorites": "Tous les favoris reviennent, dans l'ordre du compte. Les touches ajoutées pour ce téléphone restent à leur place.",
+            "copy_favorites": "Home Assistant ne peut pas effacer les touches de ce modèle : les modifications ultérieures des favoris n'y parviennent pas.",
             "quick_line": "Choisissez une ligne configurée. Sur les téléphones compatibles, le répertoire LDAP utilise aussi le compte suivi. Les touches manuelles conservent leurs lignes."
           }
         },
@@ -1697,7 +1700,7 @@
           "description": "[Ouvrez la configuration automatique]({provisioning_panel_url}) pour copier l'URL de ce téléphone.",
           "menu_options": {
             "user": "Phone settings and model",
-            "bindings": "Lines and key properties"
+            "bindings": "Lignes, favoris et touches"
           }
         },
         "quick_preview": {
@@ -1753,7 +1756,6 @@
         "invalid_account_person": "Choisissez une personne de Home Assistant ou effacez le champ.",
         "phone_quick_changed": "Le téléphone ou les favoris du compte ont changé. Vérifiez à nouveau les positions.",
         "phone_quick_unavailable": "Le compte ou le répertoire est indisponible. Vérifiez la ligne sélectionnée et réessayez.",
-        "phone_quick_reserved": "Cette position suit le compte. Choisissez une autre position ou personnalisez d'abord les touches.",
         "phone_mail_recipient": "Vérifiez l'expéditeur SMTP dans Home Assistant.",
         "phone_mail_address": "Ajoutez une adresse dans Contacts et rouvrez ce compte.",
         "phone_mail_sender": "Choisir un expéditeur",
@@ -2066,7 +2068,8 @@
           "overview_label": "Key {value}"
         },
         "function": {
-          "name": "Function"
+          "name": "Fonction",
+          "description": "Laissez vide pour un choix automatique : état du téléphone pour un téléphone, numérotation rapide pour le reste."
         },
         "line": {
           "name": "SIP account used by this key",
@@ -2074,14 +2077,18 @@
           "description": "Only needed when this phone has more than one configured SIP account."
         },
         "target": {
-          "name": "Other directory destination or number",
-          "description": "For speed dial, choose a directory entry or enter a number. For phone status (BLF), choose the phone above. For parking, enter the slot."
+          "name": "Autre destination du répertoire ou numéro",
+          "description": "Choisissez une entrée du répertoire ou saisissez un numéro. Pour le parcage, saisissez l'emplacement."
         },
         "label": {
-          "name": "Key label (optional)"
+          "name": "Libellé de la touche"
         },
         "target_device": {
-          "name": "Phone or queue"
+          "name": "Téléphone ou file d'attente",
+          "description": "Choisissez ici un téléphone ou une file d'attente. Pour le reste, utilisez le champ suivant."
+        },
+        "detail": {
+          "name": "S'applique à"
         }
       }
     },
@@ -2343,21 +2350,20 @@
     "physical_phone_quick_action": {
       "options": {
         "page": "Page",
-        "follow": "Suivre ce compte",
-        "copy": "Copier une fois",
-        "personalize": "Personnaliser ces touches",
-        "restore": "Suivre à nouveau ce compte",
-        "stop": "Arrêter le suivi et vider les touches automatiques",
-        "active": "Touches automatiques",
-        "manual": "Touches manuelles conservées",
-        "empty": "Vide",
+        "follow": "Utiliser les favoris du compte",
+        "copy": "Copier une fois les favoris du compte",
+        "stop": "Ne plus utiliser les favoris du compte",
+        "active": "Favoris du compte",
+        "manual": "Touches propres à ce téléphone",
+        "own": "Ce téléphone uniquement",
+        "own_note": "Cette touche ne vaut que pour ce téléphone. Les favoris du compte ne changent pas.",
+        "without": "Favoris retirés de ce téléphone",
+        "free": "Touches libres",
         "overflow": "Favoris sans touche disponible sur ce téléphone",
         "conflicts": "Déjà attribués ou incompatibles",
-        "follow_notice": "Home Assistant gérera toutes les positions automatiques indiquées, y compris les positions vides. Les changements apportés aux favoris pourront les remplir ou les vider sans autre confirmation.",
-        "copy_notice": "La copie crée des touches manuelles indépendantes. Selon le profil, il faudra peut-être les effacer directement sur le téléphone.",
-        "personalize_notice": "Ces touches deviennent modifiables et ne suivent plus les changements du compte.",
-        "stop_notice": "Seules les positions automatiques indiquées seront vidées. Les touches manuelles resteront en place.",
-        "restore_notice": "Les favoris du compte remplaceront les positions personnalisées indiquées, modifications comprises. Les positions vides pourront ensuite se remplir automatiquement."
+        "follow_notice": "Les favoris occupent les positions indiquées ci-dessus. Les modifications ultérieures du compte les mettent à jour sans autre demande.",
+        "copy_notice": "Des touches indépendantes sont créées. Pour les effacer plus tard, il faudra peut-être passer par les réglages du téléphone.",
+        "stop_notice": "Les touches qui affichent des favoris sont effacées. Les touches propres à ce téléphone restent en place."
       }
     },
     "forward_failure": {
@@ -4639,7 +4645,7 @@
     },
     "add_contact": {
       "name": "Add Phonebook Contact",
-      "description": "Add or replace one manual contact in the central JSON phonebook.",
+      "description": "Ajoute ou remplace un contact manuel dans l'annuaire JSON central. Un nouveau contact figure d'abord dans les favoris de chaque compte SIP.",
       "fields": {
         "type": {
           "name": "Contact type"

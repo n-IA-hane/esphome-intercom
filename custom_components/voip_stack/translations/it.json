@@ -610,7 +610,6 @@
     },
     "error": {
       "phone_quick_unavailable": "L'account o la rubrica non sono disponibili. Controlla la linea selezionata e riprova.",
-      "phone_quick_reserved": "Questa posizione segue l'account. Scegline un'altra o personalizza prima i tasti.",
       "phone_quick_changed": "Il telefono o i rapidi dell'account sono cambiati. Ricontrolla le posizioni.",
       "sip_rtp_port_conflict": "SIP e RTP devono usare porte diverse.",
       "invalid_sip_public_address": "Per l'accesso da Internet, configura l'URL esterno di Home Assistant o inserisci un indirizzo IPv4/IPv6 pubblico valido o un nome host DDNS valido. Se specifichi un server DNS, usa il suo indirizzo IPv4/IPv6.",
@@ -715,7 +714,6 @@
     },
     "abort": {
       "phone_quick_unavailable": "L'account o la rubrica non sono disponibili. Controlla la linea selezionata e riprova.",
-      "phone_quick_reserved": "Questa posizione segue l'account. Scegline un'altra o personalizza prima i tasti.",
       "phone_quick_changed": "Il telefono o i rapidi dell'account sono cambiati. Ricontrolla le posizioni.",
       "reconfigure_successful": "VoIP Stack riconfigurato correttamente.",
       "already_configured": "VoIP Stack è già configurato.",
@@ -850,10 +848,12 @@
             "quick_contacts": {
               "name": "Preferiti",
               "data": {
-                "quick_order": "Ordine sulle card e sui telefoni"
+                "quick_order": "Preferiti, in ordine",
+                "quick_reset": "Ripristina l'elenco iniziale"
               },
               "data_description": {
-                "quick_order": "Trascina per riordinare. Continuerai a vedere i nuovi preferiti comuni."
+                "quick_order": "Le card, i telefoni ESP e i telefoni da tavolo di questo account mostrano questo elenco in quest'ordine. Trascina per riordinare, togli quello che non serve o aggiungi altri numeri. I nuovi telefoni e servizi si aggiungono in fondo.",
+                "quick_reset": "Torna a tutti i telefoni e servizi che questo account può trovare. I contatti escono dall'elenco."
               }
             },
             "voicemail_options": {
@@ -1021,6 +1021,7 @@
         "phone_mobile_missing": "Scegli un numero associato a questo account in Contatti.",
         "phone_mail_recipient": "Controlla il mittente SMTP in Home Assistant.",
         "quick_invalid": "Scegli un numero per ogni riga ed elimina i doppioni.",
+        "quick_changed": "I preferiti sono cambiati mentre il modulo era aperto. Controlla l'elenco e salva di nuovo.",
         "phone_mail_address": "Aggiungi un indirizzo email in Contatti e riapri questo account.",
         "phone_mail_sender": "Scegli un mittente",
         "phone_mail_requires_voicemail": "Attiva la segreteria prima di inviare le registrazioni.",
@@ -1596,14 +1597,15 @@
           }
         },
         "bindings": {
-          "title": "Linee e tasti programmabili",
-          "description": "Linee SIP disponibili ({max_lines}) e tasti programmabili ({max_keys}) per questo profilo.\n\n{quick_layout}",
+          "title": "Linee, preferiti e tasti",
+          "description": "Linee SIP disponibili ({max_lines}) e tasti programmabili ({max_keys}) per questo profilo.",
           "data": {
             "lines": "Linee SIP",
             "keys": "Tasti programmabili",
-            "inherit_favorites": "Eredita i preferiti dell'account",
-            "quick_action": "Rapidi su questo telefono",
-            "quick_line": "Account per rapidi e rubrica"
+            "inherit_favorites": "Usa i preferiti dell'account",
+            "reset_favorites": "Rimetti i preferiti dell'account",
+            "copy_favorites": "Copia una volta i preferiti dell'account",
+            "quick_line": "Account per preferiti e rubrica"
           },
           "sections": {
             "line": {
@@ -1630,8 +1632,9 @@
           },
           "data_description": {
             "keys": "I nuovi tasti si aggiungono in fondo alla lista. Trascina i tasti per cambiarne l'ordine.",
-            "inherit_favorites": "Compila i tasti liberi nello stesso ordine della card SIP e della Dashboard. Le modifiche successive aggiornano i tasti automaticamente. Controlla la disposizione prima di salvare.",
-            "quick_action": "Lascia vuoto per mantenere la configurazione. Segui aggiorna i tasti disponibili quando cambiano i rapidi dell'account. Copia una volta crea tasti manuali. Controlla le posizioni prima di salvare.",
+            "inherit_favorites": "I tasti mostrano i preferiti dell'account, nello stesso ordine, e seguono ogni modifica. Quello che aggiungi, sposti, cambi o togli nella lista vale solo per questo telefono.\n\n{quick_layout}",
+            "reset_favorites": "Tornano tutti i preferiti, nell'ordine dell'account. I tasti che hai aggiunto per questo telefono restano al loro posto.",
+            "copy_favorites": "Su questo modello Home Assistant non può cancellare i tasti, quindi le modifiche successive ai preferiti non arrivano al telefono.",
             "quick_line": "Scegli una linea configurata. Se segui un account, anche la rubrica LDAP usa quell'account sui telefoni compatibili. I tasti manuali mantengono le proprie linee."
           }
         },
@@ -1758,7 +1761,7 @@
           "description": "[Apri il provisioning]({provisioning_panel_url}) per copiare l'URL di questo telefono.",
           "menu_options": {
             "user": "Impostazioni e modello del telefono",
-            "bindings": "Linee e proprietà dei tasti"
+            "bindings": "Linee, preferiti e tasti"
           }
         },
         "quick_preview": {
@@ -1814,7 +1817,6 @@
         "invalid_account_person": "Scegli una persona di Home Assistant o svuota il campo.",
         "phone_quick_changed": "Il telefono o i rapidi dell'account sono cambiati. Ricontrolla le posizioni.",
         "phone_quick_unavailable": "L'account o la rubrica non sono disponibili. Controlla la linea selezionata e riprova.",
-        "phone_quick_reserved": "Questa posizione segue l'account. Scegline un'altra o personalizza prima i tasti.",
         "phone_mail_recipient": "Controlla il mittente SMTP in Home Assistant.",
         "phone_mail_address": "Aggiungi un indirizzo email in Contatti e riapri questo account.",
         "phone_mail_sender": "Scegli un mittente",
@@ -2066,7 +2068,8 @@
           "overview_label": "Tasto {value}"
         },
         "function": {
-          "name": "Funzione"
+          "name": "Funzione",
+          "description": "Lasciala vuota per la scelta automatica: stato del telefono per un telefono, chiamata rapida per tutto il resto."
         },
         "line": {
           "name": "Account SIP usato dal tasto",
@@ -2075,13 +2078,17 @@
         },
         "target": {
           "name": "Altra destinazione di rubrica o numero",
-          "description": "Per la composizione rapida, scegli una voce della rubrica o inserisci un numero. Per lo stato del telefono (BLF), scegli il telefono nel campo sopra. Per il parcheggio, inserisci la posizione."
+          "description": "Scegli una voce della rubrica o scrivi un numero. Per il parcheggio, scrivi la posizione."
         },
         "label": {
-          "name": "Etichetta sul tasto (facoltativa)"
+          "name": "Etichetta sul tasto"
         },
         "target_device": {
-          "name": "Telefono o coda"
+          "name": "Telefono o coda",
+          "description": "Scegli qui un telefono o una coda. Per tutto il resto usa il campo sotto."
+        },
+        "detail": {
+          "name": "Vale per"
         }
       }
     },
@@ -2343,21 +2350,20 @@
     "physical_phone_quick_action": {
       "options": {
         "page": "Pagina",
-        "follow": "Segui questo account",
-        "copy": "Copia una volta",
-        "personalize": "Personalizza questi tasti",
-        "restore": "Torna a seguire questo account",
-        "stop": "Smetti di seguire e svuota i tasti automatici",
-        "active": "Tasti automatici",
-        "manual": "Tasti manuali mantenuti",
-        "empty": "Vuoto",
+        "follow": "Usa i preferiti dell'account",
+        "copy": "Copia una volta i preferiti dell'account",
+        "stop": "Smetti di usare i preferiti dell'account",
+        "active": "Preferiti dell'account",
+        "manual": "Tasti solo di questo telefono",
+        "own": "Solo questo telefono",
+        "own_note": "Questo tasto vale solo per questo telefono. I preferiti dell'account non cambiano.",
+        "without": "Preferiti tolti da questo telefono",
+        "free": "Tasti liberi",
         "overflow": "Preferiti che restano senza tasto su questo telefono",
         "conflicts": "Già assegnati o incompatibili",
-        "follow_notice": "Home Assistant gestirà tutte le posizioni automatiche elencate, comprese quelle vuote. Le modifiche ai rapidi dell'account potranno riempirle o svuotarle senza chiedere altre conferme.",
-        "copy_notice": "La copia crea tasti manuali indipendenti. Alcuni profili richiedono di cancellarli direttamente sul telefono.",
-        "personalize_notice": "Potrai modificare questi tasti. Le modifiche ai rapidi dell'account non li aggiorneranno più.",
-        "stop_notice": "Verranno svuotate solo le posizioni automatiche indicate. I tasti manuali resteranno al loro posto.",
-        "restore_notice": "I rapidi dell'account sostituiranno i tasti personalizzati indicati, comprese le modifiche. Le posizioni vuote potranno riempirsi automaticamente in seguito."
+        "follow_notice": "I preferiti occupano le posizioni elencate sopra. Le modifiche successive dell'account le aggiornano senza chiedere di nuovo.",
+        "copy_notice": "Crea tasti indipendenti. Per cancellarli in seguito può servire la configurazione del telefono.",
+        "stop_notice": "Cancella i tasti che mostrano i preferiti. I tasti impostati solo su questo telefono restano al loro posto."
       }
     },
     "forward_failure": {
@@ -4639,7 +4645,7 @@
     },
     "add_contact": {
       "name": "Aggiungi contatto alla rubrica",
-      "description": "Aggiunge o sostituisce un contatto manuale nella rubrica JSON centrale.",
+      "description": "Aggiunge o sostituisce un contatto manuale nella rubrica JSON centrale. Un contatto nuovo parte tra i preferiti di ogni account SIP.",
       "fields": {
         "type": {
           "name": "Tipo di contatto"

@@ -93,8 +93,9 @@ async def async_update_phone_service_selectors(hass: HomeAssistant, directory: P
     if (runtime is None or runtime.directory is not directory or directory.closed
             or directory.generation != generation):
         return
-    from ..contacts.projection import pinned_file_numbers, quick_destination
+    from ..contacts.projection import quick_destination, starred_file_numbers
     from ..configuration.mailbox_config import mailbox_options
+    from ..configuration.quick_contacts import list_filter
     from ..configuration.voicemail_config import mailbox_routes_available
 
     entry = native_entry.config_entry(hass)
@@ -104,8 +105,9 @@ async def async_update_phone_service_selectors(hass: HomeAssistant, directory: P
     deposits = {item["value"]: item["label"] for item in mailboxes} if mailboxes and mailbox_routes_available(hass) else {}
     choices = []
     destinations = {}
+    offered = list_filter(runtime)
     for row in rows:
-        if not row.enabled or not row.metadata.get("quick_dial", True) or not row.metadata.get("directory_shared", True):
+        if not row.enabled or not offered(row.id, row.metadata) or not row.metadata.get("directory_shared", True):
             continue
         target = row.id if row.addressing.managed_account else quick_destination(row)
         if target:
@@ -114,7 +116,7 @@ async def async_update_phone_service_selectors(hass: HomeAssistant, directory: P
             key = "voicemail." + row.reference.endpoint_id
             if key in deposits:
                 choices.append({"value": "voicemail." + row.id, "label": deposits[key]})
-    for target, label in pinned_file_numbers(directory):
+    for target, label in starred_file_numbers(directory, offered):
         destinations.setdefault(target, label)
     destination_options = [{"value": target, "label": label}
                            for target, label in sorted(destinations.items(), key=lambda item: (item[1].casefold(), item[0].casefold()))]

@@ -114,8 +114,6 @@ class Contact:
     # Content id of the contact's stored photo, or "" for none.
     photo: str = ""
     account_links: tuple[AccountLink, ...] = ()
-    # Existing manual contacts keep their routes and quick access on upgrade.
-    quick_dial: bool = True
     directory_only: bool = False
     ringtone_id: str = ""
     visible_to: tuple[str, ...] = ()
@@ -167,7 +165,7 @@ class Contact:
             result = [n if n.private else replace(n, preferred=False) for n in result]
         return replace(self, numbers=tuple(result), email=self.email or previous.email,
                        account_links=previous.account_links,
-                       quick_dial=previous.quick_dial, visible_to=previous.visible_to, directory_only=previous.directory_only and not self.extension,
+                       visible_to=previous.visible_to, directory_only=previous.directory_only and not self.extension,
                        ringtone_id=previous.ringtone_id)
 
     def display_name(self) -> str:
@@ -180,11 +178,6 @@ class Contact:
     def names_account(self) -> bool:
         """A linked person answers on SIP unless a public number is explicitly preferred."""
         return bool(self.account_links) and not any(n.preferred and not n.private for n in self.numbers)
-
-    def use_linked_quick_dial(self) -> bool:
-        """A linked card needs an explicit public preference for one-touch number dialing."""
-        return (self.quick_dial and self.source_id == MANUAL_SOURCE and self.names_account()
-                and any(not number.private for number in self.numbers))
 
     def default_number(self) -> ContactNumber | None:
         """The chosen public number, or the only one. Several without a choice have no default."""
@@ -235,7 +228,6 @@ class Contact:
             "remote_etag": self.remote_etag,
             "photo": self.photo,
             **({"visible_to": list(self.visible_to)} if self.visible_to else {}),
-            **({"quick_dial": False} if not self.quick_dial else {}),
             **({"directory_only": True} if self.directory_only else {}),
             **({"ringtone_id": self.ringtone_id} if self.ringtone_id else {}),
             **({"account_links": [link.to_dict() for link in self.account_links]} if self.account_links else {}),
@@ -274,7 +266,6 @@ class Contact:
             remote_uid=str(raw.get("remote_uid", "")),
             remote_etag=str(raw.get("remote_etag", "")),
             photo=raw["photo"] if valid_photo_id(raw.get("photo")) else "",
-            quick_dial=raw.get("quick_dial", True) is True,
             directory_only=raw.get("directory_only") is True,
             ringtone_id=str(raw.get("ringtone_id") or ""),
             account_links=tuple(AccountLink(**link) for link in raw.get("account_links") or ()),

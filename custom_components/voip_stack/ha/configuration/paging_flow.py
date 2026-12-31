@@ -70,7 +70,8 @@ class PagingSubentryFlowHandler(ConfigSubentryFlow):
                 errors["base"] = "invalid_paging_group"
             else:
                 if current is not None:
-                    return self.async_update_and_abort(entry, current, data=data, title=data["name"])
+                    return self.async_update_and_abort(entry, current, data=data, title=data["name"],
+                        reason="reconfigure_successful")
                 return self.async_create_entry(title=data["name"], data=data,
                                                unique_id=f"paging:{data['paging_group_id']}")
         member_field = vol.Optional if labels else vol.Required

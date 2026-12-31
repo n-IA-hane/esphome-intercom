@@ -87,7 +87,7 @@ async def make_server():
 
     started = []
 
-    async def make(directory, reserve=8, photo_uri=None):
+    async def make(directory, reserve=8, photo_uri=None, favorites=None):
         async def authenticate(username, password):
             return username if username in {"kitchen", "desk"} and password == BIND_PASSWORD else None
 
@@ -96,7 +96,7 @@ async def make_server():
             contact_book=lambda: directory.contact_book,
             number_uri=lambda number: str(SipUri(dialable(number), HOST, PORT)),
             esp_reserve_for=lambda principal: reserve if principal == "kitchen" else None,
-            photo_uri=photo_uri)
+            quick_for=None if favorites is None else lambda viewer: favorites, photo_uri=photo_uri)
         await server.async_start("127.0.0.1", 0)
         started.append(server)
         return server
@@ -190,6 +190,7 @@ async def test_sensor_carries_only_shared_set(hass, sensor_lab):
 
 async def test_contact_email_is_absent_from_the_sensor_card_esp_and_ldap(hass, sensor_lab, make_server):
     from custom_components.voip_stack.ha.contacts.projection import shared_set_signature
+    from custom_components.voip_stack.ha.contacts.quick import number_key
     from custom_components.voip_stack.ha.contacts.runtime import export_contacts
     from custom_components.voip_stack.ha.web.phonebook_search import directory_page
 
@@ -200,7 +201,6 @@ async def test_contact_email_is_absent_from_the_sensor_card_esp_and_ldap(hass, s
     dad = contact(source, "dad", "Dad", DAD, email=address)
     lab.store.upsert_manual([local])
     lab.store.replace_partition(source, [dad, contact(source, "empty", "No target", email=address)])
-    lab.store.set_presentation([(source, dad.id)], quick_dial=True, ringtone_id=None)
     await hass.async_block_till_done()
     book = lab.runtime.directory.contact_book
     assert {c.name for c in book.shared()} == {"Pal", "Dad"}
@@ -216,10 +216,11 @@ async def test_contact_email_is_absent_from_the_sensor_card_esp_and_ldap(hass, s
         rows = await query(server, user, attributes=("*",))
         assert {attrs["cn"][0] for _, attrs in contacts_only(rows)} == {"Pal", "Dad"}
         assert address not in str(rows)
-    signature = shared_set_signature(book, 8)
-    lab.store.upsert_manual([replace(local, email="new@example.org")])
+    stars = [number_key(card, card.numbers[0]) for card in lab.store.contacts() if card.numbers]
+    signature = shared_set_signature(book, 8, "desk", stars)
+    lab.store.upsert_manual([replace(lab.store.manual_contact("pal"), email="new@example.org")])
     await hass.async_block_till_done()
-    assert shared_set_signature(lab.runtime.directory.contact_book, 8) == signature
+    assert shared_set_signature(lab.runtime.directory.contact_book, 8, "desk", stars) == signature
 
 
 async def test_remote_contact_without_number_uses_its_sip_uri_on_the_sensor(hass, sensor_lab):
@@ -410,9 +411,11 @@ async def test_ldap_without_photo_is_unchanged(make_server):
 
 def test_signature_changes_with_photo_and_categories():
     from custom_components.voip_stack.ha.contacts.projection import shared_set_signature
+    from custom_components.voip_stack.ha.contacts.quick import number_key
 
     def signature(**fields):
-        return shared_set_signature(book_of([contact("src", "dad", "Dad", DAD, **fields)], src="all"), 8)
+        dad = contact("src", "dad", "Dad", DAD, **fields)
+        return shared_set_signature(book_of([dad], src="all"), 8, "desk", [number_key(dad, dad.numbers[0])])
 
     base = signature()
     assert signature(photo=PHOTO) != base
@@ -453,40 +456,45 @@ async def test_oversized_contact_record_skipped(make_server):
     assert {"Desk", "Kitchen"} <= {attrs["cn"][0] for _, attrs in rows if "cn" in attrs}
 
 
-# --- ESP budget -----------------------------------------------------------------------------
+# --- ESP favorites --------------------------------------------------------------------------
 
 
-async def test_esp_budget_keeps_internal_and_trims_contacts(make_server):
-    directory = make_directory(21, book_of(many(50), src="all"))  # kitchen + desk + 19 users
-    rows = await query(await make_server(directory), "kitchen")
+def starred(directory, contacts):
+    """The favorites of the kitchen: every other extension, then these contacts."""
+    from custom_components.voip_stack.ha.contacts.projection import remote_roster_entry
+    from custom_components.voip_stack.ha.contacts.quick import destination_key, number_key
+
+    rows = [{"key": destination_key(row.id), "id": row.id} for row in directory.snapshot() if row.id != "kitchen"]
+    return [*rows, *({"key": number_key(card, card.numbers[0]), "id": remote_roster_entry(card)["id"],
+                      "number": card.numbers[0].raw}
+                     for card in contacts)]
+
+
+async def test_an_esp_receives_the_first_favorites_that_fit(make_server):
+    cards = many(50)
+    directory = make_directory(21, book_of(cards, src="all"))  # kitchen + desk + 19 users
+    server = await make_server(directory, favorites=starred(directory, cards))
+    rows = await query(server, "kitchen")
     contacts = contacts_only(rows)
     internal = [attrs for dn, attrs in rows if attrs.get("ou") not in {None, ("contact",)}]
-    # Own row not counted: 21 other internal rows + 8 reserve leaves 35 contacts, the lowest ranks.
-    assert len(internal) == 22 and "Kitchen" in {attrs["cn"][0] for attrs in internal}
-    assert {attrs["cn"][0] for _, attrs in contacts} == {f"Ann {index:02d}" for index in range(35)}
-
-
-async def test_esp_own_row_is_excluded_for_a_sip_account_kind_esp(make_server):
-    """A managed ESP is a sip_account in the directory: still not counted (64 - 21 - 8 = 35)."""
-    directory = make_directory(21, book_of(many(50), src="all"))
-    rows = await query(await make_server(directory), "kitchen")
-    own = [attrs for _, attrs in rows if attrs.get("uid") == ("kitchen",)]
-    assert own and own[0]["ou"] == ("sip_account",)
-    assert len(contacts_only(rows)) == 64 - 21 - 8 == 35
-
-
-async def test_esp_budget_ignores_container_rows(make_server):
-    directory = make_directory(21, book_of(many(50), src="all"))
-    rows = await query(await make_server(directory), "kitchen", filter=tlv(0x87, b"ou"))
-    assert any(dn.startswith("ou=") for dn, _ in rows)  # the containers match this filter
+    # 64 slots less eight for the contacts in its own YAML: 21 extensions leave 35, in the chosen order.
+    assert len(internal) == 21 and "Kitchen" not in {attrs["cn"][0] for attrs in internal}
+    assert [attrs["cn"][0] for _, attrs in contacts] == [f"Ann {index:02d}" for index in range(35)]
+    # The containers match this filter and take no slot.
+    rows = await query(server, "kitchen", filter=tlv(0x87, b"ou"))
+    assert any(dn.startswith("ou=") for dn, _ in rows)
     assert len([1 for _, attrs in contacts_only(rows) if "uid" in attrs]) == 35
 
 
-async def test_esp_budget_zero_when_internal_fills(make_server):
-    directory = make_directory(61, book_of(many(10), src="all"))  # own row not counted: 61 others
-    rows = await query(await make_server(directory), "kitchen")
-    assert contacts_only(rows) == []
-    assert len(rows) == 62 and "kitchen" in {attrs["uid"][0] for _, attrs in rows}
+async def test_an_esp_receives_only_favorites_in_the_order_of_its_account(make_server):
+    cards = many(80)
+    directory = make_directory(10, book_of(cards, src="all"))
+    wanted = [cards[70], cards[3], cards[12]]
+    server = await make_server(directory, favorites=[*starred(directory, wanted)[-3:], *starred(directory, ())])
+    first = await query(server, "kitchen")
+    assert first == await query(server, "kitchen")
+    names = [attrs["cn"][0] for _, attrs in first if "uid" in attrs]
+    assert names[:3] == [card.name for card in wanted] and len(names) == 3 + 10
 
 
 async def test_desk_phone_gets_full_shared_set(make_server):
@@ -511,7 +519,8 @@ async def test_large_ldap_directory_paging_respects_each_limit(
     import ldap3
 
     contacts = many(900)
-    server = await make_server(make_directory(1, book_of(contacts, src="all")))
+    directory = make_directory(1, book_of(contacts, src="all"))
+    server = await make_server(directory, favorites=starred(directory, contacts))
     principal = "uid=kitchen,ou=espbooks," if view == "esp" else "uid=desk,ou=accounts,"
 
     def read_pages():
@@ -542,35 +551,16 @@ async def test_large_ldap_directory_paging_respects_each_limit(
     if view == "desk" and not final_code:
         assert set(received) == expected
     if view == "esp":
-        # A filter matching only shared contacts leaves 64 slots less eight reserved.
-        assert set(received) == set(sorted(expected)[:56])
+        # A filter matching only contacts leaves 64 slots less eight reserved.
+        assert received == [item.name for item in contacts[:56]]
 
 
-async def test_esp_budget_order_is_stable(make_server):
-    directory = make_directory(10, book_of(many(80), src="all"))
-    server = await make_server(directory)
-    first = [dn for dn, _ in await query(server, "kitchen")]
-    second = [dn for dn, _ in await query(server, "kitchen")]
-    assert first == second and len(contacts_only(await query(server, "kitchen"))) == 64 - 10 - 8
-
-
-async def test_esp_budget_admits_manual_contacts_before_remote(make_server):
-    from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE
-
-    mine = manual_contact("zed", "Zed", "+9613000003")
-    items = [*many(80), mine]
-    directory = make_directory(50, book_of(items, **{MANUAL_SOURCE: "all", "src": "all"}), [manual_row(mine)])
-    rows = await query(await make_server(directory), "kitchen")
-    names = [attrs["cn"][0] for _, attrs in contacts_only(rows)]
-    assert len(names) == 64 - 50 - 8 and "Zed" in names  # manual outranks "Ann xx"
-
-
-async def test_filters_apply_before_budget(make_server):
-    items = [*many(50), contact("src", "dad", "Dad", DAD)]
-    directory = make_directory(21, book_of(items, src="all"))
-    server = await make_server(directory)
+async def test_a_search_on_an_esp_finds_a_favorite_beyond_the_first_page(make_server):
+    cards = [*many(60), contact("src", "dad", "Dad", DAD)]
+    directory = make_directory(21, book_of(cards, src="all"))
+    server = await make_server(directory, favorites=starred(directory, cards))
     unfiltered = {attrs["cn"][0] for _, attrs in contacts_only(await query(server, "kitchen"))}
-    assert "Dad" not in unfiltered  # rank 50 is beyond the 35-entry budget
+    assert "Dad" not in unfiltered
     prefix = tlv(0xA4, tlv(4, b"cn") + tlv(0x30, tlv(0x80, b"da")))
     rows = await query(server, "kitchen", filter=prefix)
     assert [attrs["cn"][0] for _, attrs in rows] == ["Dad"]
@@ -644,10 +634,11 @@ async def test_phone_services_budget_only_managed_esp_accounts(managed):
         await owner.async_close()
 
 async def test_same_account_desk_and_esp_have_distinct_ldap_views(make_server):
-    directory = make_directory(1, book_of(many(80), src="all"))
-    server = await make_server(directory)
+    cards = many(80)
+    directory = make_directory(1, book_of(cards, src="all"))
+    server = await make_server(directory, favorites=starred(directory, cards[:5]))
     assert len(contacts_only(await query(server, "kitchen", managed=False))) == 80
-    assert len(contacts_only(await query(server, "kitchen"))) == 55
+    assert len(contacts_only(await query(server, "kitchen"))) == 5
 
 
 async def test_long_optional_categories_do_not_drop_a_dialable_contact(make_server):

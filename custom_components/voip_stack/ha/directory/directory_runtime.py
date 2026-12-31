@@ -211,8 +211,6 @@ def compose_directory_entries(hass, peers, registered):
             mode = visibility(owner)
             metadata["directory_destination"] = True
             viewers = runtime.contacts.destination_viewers(owner)
-            if mode != "quick":
-                metadata["quick_dial"] = False
             if mode == "hidden" or viewers:
                 metadata["directory_shared"] = False
         reference = replace(row.reference, endpoint_id=str(identity), endpoint_kind=kind)
@@ -258,11 +256,11 @@ async def async_refresh_directory(hass, *, peers=None, registered=None, prepare_
     directory.advertise_host = host
     directory.replace(entries, refresh_generation=generation)
     store = getattr(runtime, "contacts", None)
-    if book is not None and store and store.quick.legacy:
+    if book is not None and store and store.favorites_before is not None:
         from ..configuration.entry import config_entry
-        from ..configuration.quick_contacts import migrate_quick
+        from ..configuration.favorites_upgrade import upgrade_favorites
 
-        migrate_quick(config_entry(hass))
+        upgrade_favorites(config_entry(hass))
     return directory.snapshot()
 
 

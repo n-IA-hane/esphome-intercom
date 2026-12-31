@@ -24,7 +24,7 @@ const MAILBOX_ERRORS = {
 const AUDIENCE = {
   share: "Everyone",
   hide: "Nobody",
-  selected: "Selected extensions only",
+  selected: "Only selected accounts",
   inherit: "Use address book settings",
 };
 
@@ -42,7 +42,7 @@ function visibilityDraft(item, synced = false) {
   else if (destination) mode = destination === "hidden" ? "hide" : "share";
   else if (item?.share_override === "hide") mode = "hide";
   else if (synced && item?.share_override !== "share") mode = "inherit";
-  return {mode, ids, synced, destination, quick: destination ? destination === "quick" : item?.quick_dial !== false};
+  return {mode, ids, synced, destination};
 }
 
 // Keep the mode explicit even when the last chip is removed. An empty
@@ -662,10 +662,9 @@ class ContactsPanel extends HTMLElement {
     this.bulkSound = h("div", {class: "bulk-sound"});
     this.quickActions = h("div", { class: "toolbar bulk-actions", hidden: true },
       ...[true, false].map(value => h("button", {
-        type: "button", textContent: t(value ? "Add to favorites" : "Remove from favorites"),
-        onclick: () => this.updateSelected({quick_dial: value}),
-      })), this.bulkSound,
-      h("small", {class: "muted", textContent: t("Shared favorites respect each account's choices for these numbers.")}));
+        type: "button", "aria-haspopup": "dialog", textContent: t(value ? "Add to favorites" : "Remove from favorites"),
+        onclick: () => this.openBulkFavorites(value),
+      })), this.bulkSound);
     this.espLine = h("p", { class: "esp-line" });
     this.listBox = h("div");
     this.filterLabel = h("summary");
@@ -679,10 +678,9 @@ class ContactsPanel extends HTMLElement {
         h("p", {textContent: t("Save a name and number to recognize callers and find them in the phonebook.")}),
         h("p", {textContent: t("Open VoIP Stack to set up phones, forwarding, groups or a doorbell.")}),
         h("p", {textContent: t("Choose who can find each entry in the phonebook. Hiding a destination keeps it active for direct dialing by number or name.")}),
-        h("p", {textContent: t(this.quickRevision ? "Shared favorites respect each account's choices for these numbers." : "Call without opening Phonebook. Use the Dashboard tile, the call menu or Favorites on an ESP phone.")}),
+        h("p", {textContent: t("Every account has one list of favorites. Its cards, ESP phones and desk phone keys show it in the same order. A star adds an entry to that list.")}),
         h("p", {textContent: t("Hidden contacts still identify callers. Only administrators can browse them here.")}),
-        h("strong", {textContent: t("ESP phone storage")}), this.espLine,
-        h("p", {textContent: t("The estimate uses 64 slots per ESP phone. This limit only affects the phone's directory. The PBX keeps all contacts.")})),
+        this.espLine),
       this.categoryFilters,
       h("details", {class: "extra filter-options", open: Boolean(this.kindFilter || this.sourceFilter || this.sharedFilter)},
         this.filterLabel, h("div", {class: "toolbar filters"}, this.kindSelect, this.sourceSelect, this.sharedSelect)),
@@ -767,14 +765,11 @@ class ContactsPanel extends HTMLElement {
       .filter(Boolean).join(" · ");
   }
 
-  espLeftOut() { return new Set(this.sourcesData?.esp?.left_out || []); }
-
   renderList() {
     if (!this.listBox) return;
     const t = (text) => this.translate(text);
     this.renderCategories();
-    const leftOut = this.espLeftOut();
-    const rows = this.items.map((item) => this.renderRow(item, leftOut));
+    const rows = this.items.map((item) => this.renderRow(item));
     const parts = [];
     if (this.listError) parts.push(h("p", { role: "alert", class: "error", textContent: this.listError }));
     if (!rows.length && !this.listBusy && !this.listError) {
@@ -810,7 +805,7 @@ class ContactsPanel extends HTMLElement {
     this.listBox.replaceChildren(...parts);
     this.updateSelection();
     const esp = this.sourcesData?.esp;
-    this.espLine.textContent = esp ? this.espSummary(esp) : "";
+    this.espLine.textContent = esp ? this.fmt("ESP phones show the first {budget} favorites of their account.", esp) : "";
   }
 
   updateSelection() {
@@ -823,14 +818,14 @@ class ContactsPanel extends HTMLElement {
     const entries = this.allResults
       ? this.addressBookCount - this.items.filter(row => supportsPresentation(row) && this.selected.has(selectionKey(row))).length
       : this.items.filter(row => supportsPresentation(row) && this.selected.has(selectionKey(row))).length;
-    this.quickActions.hidden = !count || !this.sourcesData?.entry_id ||
-      !(this.visibilityRevision ? entries > 0 : onlyManual);
-    if (!this.quickActions.hidden && this.visibilityRevision && this.bulkSounds !== this.sourcesData.ringtones) {
+    this.quickActions.hidden = !count || !this.sourcesData?.entry_id;
+    this.bulkSound.hidden = !entries;
+    if (!this.quickActions.hidden && this.bulkSounds !== this.sourcesData.ringtones) {
       this.bulkSounds = this.sourcesData.ringtones;
       const picker = this.soundPicker("", () => {});
       this.bulkSound.replaceChildren(...(picker ? [picker,
         h("button", {type: "button", textContent: this.translate("Apply ringtone"),
-          onclick: () => this.updateSelected({ringtone_id: picker.value})})] : []));
+          onclick: () => this.updateSelected({ringtone_id: picker.value}, "Apply ringtone")})] : []));
     }
     this.selectAll.hidden = !this.visibilityRevision || this.total < 2;
     this.selectAll.disabled = this.listBusy;
@@ -841,21 +836,12 @@ class ContactsPanel extends HTMLElement {
     this.bulkVisibility.textContent = this.fmt("Change visibility · {count}", {count});
   }
 
-  espSummary(esp) {
-    if (esp.shared === 0) {
-      return this.fmt("ESP phone directory · {internal} internal destinations · {budget} slots available for address book contacts", esp);
-    }
-    return this.fmt("ESP phone directory · {internal} internal destinations · {shown} of {total} shared address book contacts fit", {
-      internal: esp.internal, shown: Math.min(esp.budget, esp.shared), total: esp.shared,
-    });
-  }
-
-  renderRow(item, leftOut) {
+  renderRow(item) {
     const t = (text) => this.translate(text);
     const manual = item.source_id === MANUAL;
     const managed = item.source_id === SUBENTRY || item.source_id === DIRECTORY;
     const privateLinked = manual && item.accounts?.length && item.numbers?.length && !this.hasPublicNumber(item);
-    const configurable = managed ? (item.subentry_id || item.kind === "assist") && ["quick", "book", "hidden"].includes(item.directory_visibility)
+    const configurable = managed ? (item.subentry_id || item.kind === "assist") && item.directory_visibility
       : (this.sourcesData?.entry_id || item.visible_to?.length) && item.enabled && (!manual || this.hasPublicNumber(item));
     const hasEditor = item.source_id === SUBENTRY || (managed && (item.subentry_id || item.kind === "assist"));
     const badges = [];
@@ -870,7 +856,6 @@ class ContactsPanel extends HTMLElement {
     }
     if (!item.enabled) badges.push(h("span", { class: "badge", textContent: t("Disabled") }));
     if (item.duplicate_of) badges.push(h("span", { class: "badge warn", textContent: t("Duplicate") }));
-    if (item.shared && !managed && leftOut.has(item.id)) badges.push(h("span", { class: "badge warn", textContent: t("Not on ESP handsets") }));
     const name = item.display_name || item.name || item.id;
     const actions = [];
     const synced = !managed && (!manual || this.sourcesData?.settings?.manual_share_mode === "caller_id_only");
@@ -878,12 +863,12 @@ class ContactsPanel extends HTMLElement {
     let visibility = configurable ? this.visibilityButton(item, name, synced, open) : null;
     let quick;
     if (item.assignments?.length) {
-      const summary = this.favoriteSummary(item.assignments);
-      const selected = item.assignments.some(row => row.selected.length);
+      const {selected, total, summary} = this.favoriteSummary(item.assignments,
+        item.account_links?.map(link => link.subentry_id));
       quick = h("button", {type: "button", class: "quick-button", "aria-haspopup": "dialog",
         "aria-label": [t("Favorites"), name, summary].join(" · "),
         title: t("Manage assignments"), onclick: () => open(true)},
-        icon(selected ? "star" : "star-outline"), summary);
+        icon(!selected ? "star-outline" : selected < total ? "star-half-full" : "star"), summary);
     }
     if (manual) {
       actions.push(h("button", {
@@ -937,8 +922,7 @@ class ContactsPanel extends HTMLElement {
       h("div", {class: "contact-visibility"}, h("small", {textContent: t("Phonebook")}),
         visibility || (privateLinked ? t("Private numbers") : this.accountOnly(item) ? "" : t(item.shared ? "Everyone" : "Nobody"))),
       h("div", {class: "contact-quick"}, h("small", {textContent: t("Favorites")}),
-        quick || (privateLinked || this.accountOnly(item) ? "" : t(!item.assignments && item.shared && item.quick_dial !== false
-          ? "In shared favorites" : "Nobody"))),
+        quick || (privateLinked || this.accountOnly(item) ? "" : t("Nobody"))),
       actions.length ? h("div", { class: "actions" }, actions) : null);
   }
 
@@ -951,10 +935,7 @@ class ContactsPanel extends HTMLElement {
       ? state.ids.length === 1 ? t("1 extension") : this.fmt("{count} extensions", {count: state.ids.length})
       : t(AUDIENCE[state.mode]);
     const hidden = state.mode === "hide" || (state.mode === "inherit" && !item.shared);
-    const detail = item.assignments ? "" : hidden ? state.destination ? t("Direct dialing only") : ""
-      : t(state.quick ? "In shared favorites" : "Phonebook only");
-    const status = state.mode === "inherit" && item.assignments ? t(hidden ? "Nobody" : "Everyone")
-      : [audience, detail].filter(Boolean).join(" · ");
+    const status = state.mode === "inherit" ? t(hidden ? "Nobody" : "Everyone") : audience;
     return h("button", {
       type: "button", class: "visibility-button", "aria-haspopup": "dialog",
       "aria-label": this.fmt("Phonebook visibility for {name}", { name }) + " · " + status,
@@ -962,11 +943,14 @@ class ContactsPanel extends HTMLElement {
     }, icon(hidden ? "eye-off-outline" : "eye-outline"), status);
   }
 
-  favoriteSummary(rows) {
-    const eligible = new Set(rows.flatMap(row => row.eligible));
-    const selected = new Set(rows.flatMap(row => row.selected));
-    return eligible.size ? this.fmt("{count} of {total}", {count: selected.size, total: eligible.size})
-      : this.translate("No eligible extensions.");
+  // A star kept by an account that cannot see the entry waits, so it does not count.
+  // The person's own extension only counts when it keeps one of their other numbers.
+  favoriteSummary(rows, own = []) {
+    const starred = new Set(rows.flatMap(row => row.selected.filter(id => row.eligible.includes(id))));
+    const total = new Set([...rows.flatMap(row => row.eligible).filter(id => !own.includes(id)), ...starred]).size;
+    const selected = starred.size;
+    return {selected, total, summary: total ? this.fmt("{count} of {total}", {count: selected, total})
+      : this.translate("No eligible extensions.")};
   }
 
   bulkSelection() {
@@ -978,11 +962,7 @@ class ContactsPanel extends HTMLElement {
       [this.allResults ? "exclude" : "targets"]: refs};
   }
 
-  async updateSelected(settings) {
-    if (!this.visibilityRevision) {
-      return this.updateVisibility(this.items.filter(row => row.source_id === MANUAL &&
-        this.selected.has(selectionKey(row))), settings);
-    }
+  async updateSelected(settings, action) {
     if (this.listBusy || this.updatingPresentation) return;
     this.updatingPresentation = true;
     const connection = this.connection;
@@ -993,9 +973,7 @@ class ContactsPanel extends HTMLElement {
       const preview = await this.call("bulk_presentation", payload);
       if (!live()) return;
       const message = this.fmt("{selected} selected. Changes for {changed}. Protected or unavailable entries · {protected}.", preview);
-      const action = this.translate("ringtone_id" in settings ? "Apply ringtone" :
-        settings.quick_dial ? "Add to favorites" : "Remove from favorites");
-      if (!await this.confirm(message, action) || !live()) return;
+      if (!await this.confirm(message, this.translate(action)) || !live()) return;
       await this.call("bulk_presentation", {...payload, confirmation: preview.confirmation});
       if (!live()) return;
       this.allResults = false;
@@ -1072,55 +1050,113 @@ class ContactsPanel extends HTMLElement {
     };
   }
 
-  favoriteFields(item, name, changed, removeAll) {
+  // One star for every account and one for all of them. ``chosen`` changes in place.
+  accountStars(accounts, chosen, changed) {
     const t = text => this.translate(text);
-    const rows = item.assignments;
-    const accounts = this.quickAccounts;
-    const target = h("select", {"aria-label": t("Number"), hidden: rows.length === 1},
-      rows.map(row => h("option", {value: row.key, textContent: row.label || name})));
-    if (rows.some(row => row.key === item.shared_target)) target.value = item.shared_target;
-    const picker = h("div");
-    const note = h("p", {class: "muted", role: "status"});
-    const removeLabel = t("Remove from everyone's favorites");
-    const remove = h("button", {type: "button", class: "danger", textContent: removeLabel});
-    const node = h("fieldset", {class: "favorites"},
-      h("legend", {textContent: t("Who has this in their favorites?")}), target, picker, note, remove);
-    const refresh = () => {
-      const choice = rows[target.selectedIndex];
-      const eligible = new Set(choice.eligible);
-      const selected = new Set(choice.selected);
-      const visible = accounts.filter(account => eligible.has(account.subentry_id));
-      const toggles = visible.map(account => h("input", {type: "checkbox", checked: selected.has(account.subentry_id)}));
-      remove.hidden = !choice.personal_count && !choice.automatic && !selected.size;
-      remove.onclick = async () => {
-        const message = this.fmt("Remove {number} from everyone's favorites, including hidden entries?",
-          {number: [name, choice.label].filter(Boolean).join(" · ")});
-        if (await this.confirm(message, removeLabel, true)) removeAll(choice.key);
-      };
-      const update = () => {
-        const add = [], removeIds = [];
-        toggles.forEach((toggle, index) => {
-          const id = visible[index].subentry_id;
-          if (selected.has(id) !== toggle.checked) (toggle.checked ? add : removeIds).push(id);
-        });
-        const dirty = Boolean(add.length || removeIds.length);
-        target.disabled = remove.disabled = dirty;
-        note.textContent = visible.length ? [
-          this.fmt("{count} of {total}", {count: toggles.filter(toggle => toggle.checked).length, total: visible.length}),
-          t("Each star changes only this number for that account."),
-        ].join(" · ") : "";
-        changed(dirty ? {key: choice.key, add, remove: removeIds} : null);
-      };
-      picker.replaceChildren(...visible.map((account, index) => {
-        const toggle = toggles[index];
-        toggle.onchange = update;
-        return h("label", {class: "choice"}, toggle, icon("star"), icon("star-outline"), this.accountLabel(account));
-      }));
-      if (!visible.length) picker.textContent = t("No eligible extensions.");
+    const star = (label, detail, symbol) => {
+      const input = h("input", {type: "checkbox"});
+      const text = h("small", {textContent: detail});
+      return {input, text, node: h("label", {class: "choice"}, input, icon(symbol), h("span", {textContent: label}), text,
+        icon("star"), icon("star-half-full"), icon("star-outline"))};
+    };
+    const all = star(t("All accounts"), "", "star-circle-outline");
+    const rows = accounts.map(account => ({id: account.subentry_id,
+      ...star(account.name, account.extension, TYPE_ICONS.sip_account)}));
+    const show = () => {
+      for (const row of rows) row.input.checked = chosen.has(row.id);
+      const count = rows.filter(row => row.input.checked).length;
+      all.input.checked = count === rows.length;
+      all.input.indeterminate = count > 0 && count < rows.length;
+      all.text.textContent = this.fmt("{count} of {total}", {count, total: rows.length});
+    };
+    const update = () => { show(); changed(); };
+    all.input.onchange = () => {
+      const fill = rows.some(row => !chosen.has(row.id));
+      for (const row of rows) if (fill) chosen.add(row.id); else chosen.delete(row.id);
       update();
     };
-    target.onchange = refresh;
-    return {node, refresh};
+    for (const row of rows) row.input.onchange = () => {
+      if (row.input.checked) chosen.add(row.id); else chosen.delete(row.id);
+      update();
+    };
+    show();
+    return h("div", {class: "stars"}, all.node, rows.map(row => row.node));
+  }
+
+  favoriteFields(item, name, state, changed) {
+    const t = text => this.translate(text);
+    // The extension of a linked person comes first, like everywhere the name is dialed.
+    const rows = [...item.assignments].sort((a, b) => Boolean(b.linked) - Boolean(a.linked));
+    const label = row => {
+      const number = item.numbers?.find(({raw, e164}) => [e164, raw?.replace(/[^\d+*#]/g, "")].includes(row.label));
+      return number ? `${LABELS.includes(number.label) ? t(LABEL_TEXT[number.label]) : number.label} · ${number.raw}` : row.label || name;
+    };
+    const initial = state && JSON.stringify([state.mode, visibleTo(state)]);
+    // Changes for one number stay pending while another one is on screen.
+    const chosen = new Map(rows.map(row => [row.key, new Set(row.selected)]));
+    const audience = row => {
+      // A linked extension keeps its own audience, whatever happens to the contact.
+      if (!state || row.linked || initial === JSON.stringify([state.mode, visibleTo(state)])) return new Set(row.eligible);
+      if (state.mode === "hide" || (state.mode === "inherit" && !this.sharedByBook(item))) return new Set();
+      const ids = state.mode === "selected" ? state.ids : this.quickAccounts.map(account => account.subentry_id);
+      return new Set(ids.filter(id => id !== item.subentry_id));
+    };
+    const target = h("select", {onchange: () => refresh()},
+      rows.map(row => h("option", {value: row.key, textContent: label(row)})));
+    target.selectedIndex = Math.max(0, rows.findIndex(row => this.favoriteSummary([row]).selected));
+    const picker = h("div");
+    const note = h("p", {class: "muted"});
+    const node = h("fieldset", {class: "favorites"}, h("legend", {textContent: t("Favorite for")}),
+      rows.length > 1 && h("label", {class: "field"}, t("Number in favorites"), target), picker, note);
+    const refresh = () => {
+      const row = rows[target.selectedIndex];
+      const ids = audience(row);
+      const accounts = this.quickAccounts.filter(account => ids.has(account.subentry_id));
+      picker.replaceChildren(...(accounts.length ? [this.accountStars(accounts, chosen.get(row.key), changed)] : []));
+      note.textContent = t(accounts.length ? "Each account keeps its own order. Change it in the SIP account or on its card."
+        : state?.mode === "hide" ? "A hidden entry is in nobody's favorites. Its stars return when you show it again."
+        : "No eligible extensions.");
+    };
+    const changes = () => rows.map(row => {
+      const ids = audience(row), wanted = chosen.get(row.key), saved = new Set(row.selected);
+      return {key: row.key, add: [...ids].filter(id => wanted.has(id) && !saved.has(id)),
+        remove: [...ids].filter(id => saved.has(id) && !wanted.has(id))};
+    }).filter(change => change.add.length || change.remove.length);
+    refresh();
+    return {node, refresh, changes};
+  }
+
+  // Whether the address book itself lists the contact once its own choice is cleared.
+  sharedByBook(item) {
+    const source = this.sourcesData?.sources?.find(row => row.id === item.source_id);
+    const listed = new Set(source?.share_categories?.map(name => name.toLowerCase()));
+    return source?.share_mode === "all" || (source?.share_mode === "categories"
+      && item.categories?.some(name => listed.has(name.toLowerCase())));
+  }
+
+  openBulkFavorites(favorite) {
+    if (this.visibilityDialog?.open || this.listBusy) return;
+    const t = text => this.translate(text);
+    const action = favorite ? "Add to favorites" : "Remove from favorites";
+    const dialog = this.visibilityDialog = h("dialog", {class: "dialog", "aria-labelledby": "favorites-title"});
+    const chosen = new Set(this.quickAccounts.map(account => account.subentry_id));
+    const review = h("button", {type: "button", class: "primary", textContent: t("Review changes")});
+    dialog.append(h("h2", {id: "favorites-title", textContent: t(action)}),
+      h("fieldset", {class: "favorites"}, h("legend", {textContent: t("Favorite for")}),
+        this.accountStars(this.quickAccounts, chosen, () => { review.disabled = !chosen.size; }),
+        h("p", {class: "muted", textContent: t("A contact with several numbers uses its default number. Accounts that cannot see an entry are skipped.")})),
+      h("div", {class: "buttons"},
+        h("button", {type: "button", textContent: t("Cancel"), onclick: () => dialog.close()}), review));
+    dialog.onclose = () => {
+      if (this.visibilityDialog === dialog) this.visibilityDialog = null;
+      dialog.remove();
+    };
+    review.onclick = () => {
+      dialog.close();
+      this.updateSelected({favorite, accounts: [...chosen]}, action);
+    };
+    this.shadowRoot.append(dialog);
+    dialog.showModal();
   }
 
   openVisibility(item, name, synced, {configurable, favorites}) {
@@ -1129,67 +1165,37 @@ class ContactsPanel extends HTMLElement {
     const connection = this.connection;
     const revision = this.quickRevision;
     const state = visibilityDraft(item, synced);
-    const snapshot = () => JSON.stringify([state.mode, visibleTo(state), state.quick]);
+    const snapshot = () => JSON.stringify([state.mode, visibleTo(state)]);
     const initial = snapshot();
-    const initialQuick = state.quick;
-    const previous = state.destination ? {previous: state.destination} : {
-      previous_override: item.share_override ?? "inherit", previous_quick_dial: state.quick,
-    };
     const previousViewers = [...state.ids];
+    const previousOverride = item.share_override ?? "inherit";
     const dialog = this.visibilityDialog = h("dialog", {class: "dialog", "aria-labelledby": "visibility-title"});
     const save = h("button", {type: "button", class: "primary", textContent: t("Save")});
-    const hint = h("p", {class: "muted", textContent: t("Save or cancel your changes before switching sections.")});
-    const submit = async (command, payload) => {
+    const submit = async (command, payload, feedback) => {
       if (!dialog.open || dialog.inert || this.connection !== connection) return;
       dialog.inert = true;
       this.say("");
-      let feedback;
-      const key = payload.key || (initialQuick !== state.quick ? item.shared_target || item.assignments?.[0]?.key : null);
       try {
         await this.call(command, payload);
         if (this.connection !== connection) return;
-        const recipient = item.assignments?.find(row => row.key === key)?.label;
-        feedback = [name, recipient, t(payload.key || initialQuick !== state.quick
-          ? "Favorites updated." : "Visibility updated.")].filter(Boolean).join(" · ");
-        this.say(feedback);
+        this.say(`${name} · ${t(feedback)}`);
       } catch (error) {
         if (this.connection === connection) this.say(this.errorText(error));
       } finally {
         dialog.close();
         if (this.isConnected && this.connection === connection) {
           this.loadSources();
-          await this.loadList({ keep: true });
-          if (feedback && this.toast.textContent === feedback && !this.listError && this.connection === connection) {
-            const current = this.items.find(row => selectionKey(row) === selectionKey(item));
-            const rows = current?.assignments?.filter(row => !key || row.key === key);
-            if (rows?.length) {
-              const ids = new Set(rows.flatMap(r => r.selected));
-              const retained = this.quickAccounts.filter(a => ids.has(a.subentry_id));
-              const detail = key && initialQuick && !state.quick && retained.length === 1
-                ? this.fmt("Still in the favorites of {name}.", {name: this.accountLabel(retained[0])}) : "";
-              this.say([feedback, !key && t("Favorites"), this.favoriteSummary(rows), detail].filter(Boolean).join(" · "));
-            }
-          }
+          this.loadList({keep: true});
         }
       }
     };
-    let changes;
     const update = () => {
-      const modified = configurable && snapshot() !== initial;
-      if (fields) fields.node.inert = fields.node.disabled = Boolean(changes);
-      if (stars) stars.node.disabled = modified;
-      hint.hidden = !fields || !stars || !(modified || changes);
-      save.disabled = !changes && (missingAudience(state) || (Boolean(revision) && !modified));
+      save.disabled = missingAudience(state) || (snapshot() === initial && !stars?.changes().length);
     };
-    const fields = configurable ? this.visibilityFields(state, undefined, update) : null;
-    if (fields && item.assignments?.length) {
-      const primary = item.assignments.find(row => row.key === item.shared_target) || item.assignments[0];
-      if (primary.label) fields.shortcutLabel.append(h("small", {class: "muted", textContent: primary.label}));
-    }
-    const stars = item.assignments?.length ? this.favoriteFields(item, name,
-      value => { changes = value; update(); }, key => submit("remove_all_quick", {key, revision})) : null;
+    const fields = configurable ? this.visibilityFields(state, undefined, () => { stars?.refresh(); update(); }) : null;
+    const stars = item.assignments?.length ? this.favoriteFields(item, name, fields && state, () => update()) : null;
     dialog.append(h("h2", {id: "visibility-title", textContent: name}),
-      ...[fields?.node, stars?.node].filter(Boolean), hint,
+      ...[fields?.node, stars?.node].filter(Boolean),
       h("div", {class: "buttons"},
         h("button", {type: "button", textContent: t("Cancel"), onclick: () => dialog.close()}), save));
     dialog.oncancel = event => { if (dialog.inert) event.preventDefault(); };
@@ -1200,22 +1206,22 @@ class ContactsPanel extends HTMLElement {
     this.shadowRoot.append(dialog);
     dialog.showModal();
     fields?.refresh();
-    stars?.refresh();
-    if (favorites) stars?.node.querySelector("select:not([hidden]),input,button:not([hidden])")?.focus();
+    update();
+    if (favorites) stars?.node.querySelector("select,input")?.focus();
     save.onclick = () => {
       if (save.disabled) return;
-      if (changes) return submit("assign_quick", {revision, ...changes});
-      const audience = {visible_to: visibleTo(state), previous_visible_to: previousViewers, ...previous};
+      const changes = stars?.changes() || [];
+      if (snapshot() === initial) return submit("assign_quick", {revision, favorites: changes}, "Favorites updated.");
+      const audience = {visible_to: visibleTo(state), previous_visible_to: previousViewers, favorites: changes};
       if (state.destination) {
-        return submit("set_destination_visibility", {
-          subentry_id: item.subentry_id || item.id, visibility: state.mode === "hide" ? "hidden" : state.quick ? "quick" : "book",
-          ...audience,
-        });
+        return submit("set_destination_visibility", {subentry_id: item.subentry_id || item.id,
+          previous: state.destination, visibility: state.mode === "hide" ? "hidden" : "visible", ...audience,
+        }, "Visibility updated.");
       }
-      return submit("set_contact_visibility", {
-        contact_id: item.id, source_id: item.source_id, value: state.mode === "selected" ? "share" : state.mode,
-        quick_dial: state.quick, ...audience,
-      });
+      return submit("set_contact_visibility", {contact_id: item.id, source_id: item.source_id,
+        previous_override: previousOverride,
+        value: state.mode === "selected" ? "share" : state.mode, ...audience,
+      }, "Visibility updated.");
     };
   }
 
@@ -1224,21 +1230,15 @@ class ContactsPanel extends HTMLElement {
     const scope = h("select", {"aria-label": t("Who can find this in Phonebook?")},
       Object.entries(AUDIENCE).filter(([mode]) => (mode !== "inherit" || state.synced) &&
         (mode !== "selected" || accounts !== null || state.ids.length))
-        .map(([value, label]) => h("option", {value, textContent: t(value === "selected" && this.quickRevision ? "Only selected accounts" : label)})));
+        .map(([value, label]) => h("option", {value, textContent: t(label)})));
     scope.value = state.mode;
-    const quick = h("input", {type: "checkbox", onchange: () => { state.quick = quick.checked; changed(); }});
     const picker = h("div", {class: "extension-picker"});
     const required = h("p", {class: "error", role: "alert", textContent: t("Select at least one extension.")});
     const help = h("p", {class: "muted", textContent: t(state.destination
       ? "Hiding this destination still allows direct dialing by number or name."
       : "Hidden contacts still identify callers. Only administrators can browse them here.")});
-    const shortcutLabel = h("label", {class: "choice"}, quick,
-      t(this.quickRevision ? "Include in shared favorites" : "Also add to favorites"));
-    const shortcut = h("div", {}, shortcutLabel,
-      h("p", {class: "muted", textContent: t("Shared favorites respect each account's choices for these numbers.")}));
     const node = h("fieldset", {class: "visibility"},
-      h("legend", {textContent: t("Who can find this in Phonebook?")}), scope, picker, required, help,
-      !state.bulk && accounts !== null && shortcut);
+      h("legend", {textContent: t("Who can find this in Phonebook?")}), scope, picker, required, help);
     let blocked = false;
     const refresh = (disabled = blocked) => {
       blocked = disabled;
@@ -1249,14 +1249,11 @@ class ContactsPanel extends HTMLElement {
         this.extensionPicker(picker, accounts, state, refresh);
       }
       required.hidden = !missingAudience(state);
-      shortcut.hidden = disabled || state.mode === "hide";
-      quick.disabled = shortcut.hidden;
-      quick.checked = !quick.disabled && state.quick;
       help.hidden = disabled || state.mode !== "hide";
       changed();
     };
     scope.onchange = () => { state.mode = scope.value; state.changed = true; refresh(); };
-    return {node, refresh, shortcutLabel};
+    return {node, refresh};
   }
 
   async extensionPicker(container, accounts, state, refresh) {
@@ -1627,7 +1624,6 @@ class ContactsPanel extends HTMLElement {
     draft.accountMode = draft.links.length ? "link" : "contact";
     draft.accountExtension = "";
     if (draft.identityAccount) {
-      draft.visibility.quick = false;
       draft.original = this.contactSnapshot(draft);
       draft.originalDetails = this.contactSnapshot(draft, false);
     }
@@ -2021,7 +2017,7 @@ class ContactsPanel extends HTMLElement {
   contactSnapshot(draft, includeIdentity = true) {
     return JSON.stringify([draft.name.trim(), draft.email.trim(), draft.organization.trim(), draft.extension.trim(), draft.sip_uris,
       draft.categories, draft.share_override, includeIdentity && draft.person,
-      draft.links, draft.visibility.quick,
+      draft.links,
       draft.visibility.mode, visibleTo(draft.visibility), draft.ringtone,
       draft.numbers.filter(n => n.raw.trim()).map(n => [n.raw.trim(), n.label, n.preferred, n.number_id, n.private])]);
   }
@@ -2140,7 +2136,7 @@ class ContactsPanel extends HTMLElement {
     const sound = this.soundPicker(draft.ringtone, v => { draft.ringtone = v; });
     const unlinked = h("p", {class: "notice", role: "status"});
     const privacyHelp = h("p", {class: "muted", textContent: t("Hidden numbers stay out of Phonebook and exports. Caller ID and call forwarding still work.")});
-    const refreshQuick = () => {
+    const refreshPrivacy = () => {
       privacyHelp.hidden = !draft.numbers.some(row => row.private && row.raw.trim());
       const blank = !draft.numbers.some(row => row.raw.trim()) && !draft.extension.trim() &&
         !draft.sip_uris.some(uri => uri.trim());
@@ -2156,9 +2152,9 @@ class ContactsPanel extends HTMLElement {
       visibility.node.hidden = blank && draft.accountMode !== "contact";
       visibility.refresh(!draft.enabled || onlyPrivate);
     };
-    this.editDialog.onchange = refreshQuick;
+    this.editDialog.onchange = refreshPrivacy;
     this.editDialog.oninput = event => {
-      if (event.target.type === "text") refreshQuick();
+      if (event.target.type === "text") refreshPrivacy();
     };
     const errorBox = error ? h("p", {role: "alert", class: "error"}, error,
       error === t(MAILBOX_ERRORS.voicemail_transcription_unavailable)
@@ -2192,6 +2188,8 @@ class ContactsPanel extends HTMLElement {
         h("summary", {textContent: t("SIP accounts")}), accounts) : accounts || "", unlinked,
       ...mailboxAccounts.map(row => this.mailboxFields(draft, row)),
       visibility.node, privateOnly, disabledHelp,
+      !draft.id && !draft.links.length && draft.accountMode === "contact" && h("p", {class: "muted",
+        textContent: t("A new contact starts as a favorite of every account. Change its stars in the list.")}),
       h("details", {class: "extra", open: draft.moreOpen ?? (!draft.options || !!(draft.organization || draft.categories.length || draft.ringtone)),
         ontoggle: event => { draft.moreOpen = event.target.open; }},
         h("summary", {textContent: t("More contact details")}),
@@ -2211,7 +2209,7 @@ class ContactsPanel extends HTMLElement {
         h("button", { type: "button", textContent: t("Cancel"), onclick: () => this.editDialog.close() }),
         h("button", { type: "button", class: "primary", textContent: t(draft.accountMode === "create" ? "Review phone login" : "Save"), onclick: () => this.saveDraft() })),
     );
-    refreshQuick();
+    refreshPrivacy();
     if (error) this.editDialog.querySelector('[role="alert"]')?.scrollIntoView({block: "nearest"});
   }
 
@@ -2278,7 +2276,7 @@ class ContactsPanel extends HTMLElement {
       share_override: draft.visibility.mode === "selected" ? "share"
         : draft.visibility.changed ? draft.visibility.mode : draft.share_override,
       ...(draft.hadAudience || visibleTo(draft.visibility).length ? {visible_to: visibleTo(draft.visibility)} : {}),
-      ...(draft.options ? {account_links: draft.links, quick_dial: draft.visibility.quick, ringtone_id: draft.ringtone} : {}),
+      ...(draft.options ? {account_links: draft.links, ringtone_id: draft.ringtone} : {}),
     };
     if (draft.id) contact.id = draft.id;
     const standalone = draft.identityAccount && !draft.id &&
@@ -2376,7 +2374,7 @@ class ContactsPanel extends HTMLElement {
     this.begin("preview");
     this.imp = {
       mode: "merge", format: "", content: "", name: "", preview: null,
-      error: "", notice: "", busy: false, committing: false, result: null, publish: true, quick: false,
+      error: "", notice: "", busy: false, committing: false, result: null, publish: true,
     };
     this.confirmDialog?.close();
     if (this.fileInput) this.fileInput.value = "";
@@ -2513,29 +2511,13 @@ class ContactsPanel extends HTMLElement {
 
   importVisibility() {
     const t = text => this.translate(text);
-    const quickHelp = h("p", {id:"import-quick-help", class:"muted", "aria-live":"polite"});
     const visible = h("input", {type:"checkbox", checked:this.imp.publish, disabled:this.imp.busy,
-      "aria-describedby":"import-sharing-help"});
-    const quick = h("input", {type:"checkbox", checked:this.imp.quick, "aria-describedby":"import-quick-help"});
-    const shortcut = h("label", {class:"choice"}, quick, t("Also add to favorites"));
-    const update = () => {
-      shortcut.hidden = !visible.checked;
-      this.imp.publish = visible.checked;
-      if (!visible.checked) quick.checked = false;
-      quick.disabled = this.imp.busy || !visible.checked;
-      this.imp.quick = quick.checked;
-      quickHelp.hidden = !visible.checked;
-      quickHelp.textContent = t(quick.checked
-        ? "Each new contact gets its own Dashboard tile and a place in the call menu and ESP favorites."
-        : "Leave this off to find contacts in Phonebook without adding a Dashboard tile for each one.");
-    };
-    visible.onchange = quick.onchange = update;
-    update();
+      "aria-describedby":"import-sharing-help", onchange: () => { this.imp.publish = visible.checked; }});
     return h("fieldset", {class:"import-visibility"},
       h("legend", {textContent:t(this.imp.mode === "replace" ? "Contacts from the file" : "New contacts")}),
       h("label", {class:"choice"}, visible, t("List the new contacts in everyone's phonebook")),
       h("p", {id:"import-sharing-help", class:"muted", textContent:t("When off, only administrators can browse these contacts. Caller identification still works.")}),
-      shortcut, quickHelp);
+      h("p", {class:"muted", textContent:t("Imported contacts are not favorites. Select them in the list to add their stars.")}));
   }
 
   renderPreview(preview) {
@@ -2758,7 +2740,7 @@ class ContactsPanel extends HTMLElement {
       if (!ok) { release(); return; }
     }
     const payload = { contacts: preview.contacts, mode: imp.mode };
-    if (preview.visibility_options) Object.assign(payload, {publish: imp.publish, quick_dial: imp.publish && imp.quick});
+    if (preview.visibility_options) Object.assign(payload, {publish: imp.publish});
     if (preview.revision != null) payload.revision = preview.revision;
     if (report.counts.conflicts) payload.skip_conflicts = true;
     try {
@@ -2817,7 +2799,7 @@ class ContactsPanel extends HTMLElement {
       h("label", { class: "field" }, h("span", { textContent: t("Local photo folder") }), this.photoFolder),
       h("p", { id: "folder-hint", class: "muted", textContent: t("For example, enter photos and put 205.jpg in config/voip_stack/photos for extension 205. A unique name also works. Leave blank to disable.") }),
       h("label", { class: "field" }, h("span", { textContent: t("ESP static contact reserve") }), this.espReserve),
-      h("p", { id: "reserve-hint", class: "muted", textContent: this.fmt("Set aside 0 to {max} slots for contacts stored in the ESP firmware. A larger reserve leaves less room for shared contacts.", { max: ESP_RESERVE_MAX }) }),
+      h("p", { id: "reserve-hint", class: "muted", textContent: this.fmt("Set aside 0 to {max} slots for contacts stored in the ESP firmware. A larger reserve leaves less room for favorites.", { max: ESP_RESERVE_MAX }) }),
       this.espBox,
       h("button", { type: "submit", class: "primary", textContent: t("Save settings") }),
       this.settingsNote),
@@ -2870,22 +2852,18 @@ class ContactsPanel extends HTMLElement {
       return;
     }
     const esp = data.esp;
-    const warnings = data.warnings || [];
-    const warning = (code) => h("p", { class: "warn", textContent: t(WARNINGS[code] || code) });
     this.espBox.hidden = !esp;
     if (esp) this.espBox.replaceChildren(
-      h("strong", { textContent: this.espSummary(esp) }),
-      h("p", { class: "muted", textContent: this.fmt("{budget} slots for address book contacts · {reserve} reserved for static contacts", esp) }),
-      h("p", { textContent: t("The estimate uses 64 slots per ESP phone. This limit only affects the phone's directory. The PBX keeps all contacts.") }),
-      ...(esp.left_out?.length ? [h("p", { class: "muted", textContent: this.fmt("{count} shared address book contacts exceed the ESP limit.", { count: esp.left_out.length }) })] : []),
-      ...warnings.filter((code) => code === "esp_budget_exhausted").map(warning),
+      h("strong", { textContent: this.fmt("ESP phones show the first {budget} favorites of their account.", esp) }),
+      ...(esp.reserve ? [h("p", { class: "muted", textContent: this.fmt("{reserve} more slots are kept for contacts written in the phone's own configuration.", esp) })] : []),
+      ...esp.over.map(row => h("p", { class: "warn", textContent: this.fmt("{name} has {total} favorites. Its ESP phones leave out the last ones.", row) })),
     );
     const sources = data.sources;
     this.sourcesBox.replaceChildren(
-      sources.length > 1 && h("p", { textContent: t("Use ↑ and ↓ to change the order. For the same caller number, manual contacts take priority, then address books from top to bottom.") }),
+      ...(sources.length > 1 ? [h("p", { textContent: t("Use ↑ and ↓ to change the order. For the same caller number, manual contacts take priority, then address books from top to bottom.") })] : []),
       sources.length ? h("ul", { class: "list" }, sources.map((source, index) => this.renderSource(source, index, sources))) : h("p", { class: "muted", textContent: t("No address books") }),
       h("p", { class: "muted", textContent: this.fmt("{count} address book contacts are shared with desk phones.", { count: data.shared_count }) }),
-      ...warnings.filter((code) => !esp || code !== "esp_budget_exhausted").map(warning),
+      ...(data.warnings || []).map((code) => h("p", { class: "warn", textContent: t(WARNINGS[code] || code) })),
     );
     if (!this.settingsDirty) {
       this.homeRegion.value = data.settings?.home_region ?? "";
@@ -3007,7 +2985,6 @@ const SHARING = {
 };
 const WARNINGS = {
   desk_phone_result_limit: "More than 256 address book contacts are shared. Some desk phones show only the first 256 results.",
-  esp_budget_exhausted: "Internal destinations already fill the ESP phone directory. No address book contacts fit.",
 };
 
 const STYLE = `
@@ -3073,17 +3050,20 @@ const STYLE = `
   .contact-grid :is(button, a.button, select), .bulk-actions button { padding:6px 10px; overflow-wrap:anywhere; text-align:start }
   .contact-grid :is(.contact-quick, .contact-visibility) > small { display:none; color:var(--secondary-text-color) }
   ha-icon { flex:none; --mdc-icon-size:20px; width:20px; height:20px }
-  ha-icon[icon="mdi:star"] { color:var(--amber-color,#e4a300) }
+  :is(ha-icon[icon="mdi:star"],ha-icon[icon="mdi:star-half-full"]) { color:var(--amber-color,#e4a300) }
   .contact-grid :is(.quick-button,.visibility-button) { width:100%; gap:6px; justify-content:center }
   .contact-grid .actions :is(button,a.button) { justify-content:center; width:44px; border:0 }
   .contact-grid .badges .badge:first-child { border:0; color:var(--secondary-text-color); padding-inline:0 }
-  .favorites .choice { align-items:center; min-height:40px; cursor:pointer }
-  .favorites .choice input { position:absolute; opacity:0; z-index:1; cursor:pointer }
-  .favorites .choice:focus-within { outline:2px solid var(--primary-color) }
-  .favorites .choice:has(:checked) ha-icon[icon="mdi:star-outline"],
-  .favorites .choice:has(:not(:checked)[type=checkbox]) ha-icon[icon="mdi:star"] { display:none }
-  .dialog fieldset:disabled { opacity:.65 }
-  .favorites .choice small { margin-inline-start:auto; text-align:end }
+  .stars { display:grid; gap:8px; margin-block:8px }
+  .stars .choice { position:relative; align-items:center; gap:12px; min-height:44px; margin:0; padding:4px 12px;
+    border:1px solid var(--divider-color,#888); border-radius:12px; cursor:pointer }
+  .stars .choice > span { min-width:0; overflow-wrap:anywhere }
+  .stars .choice input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; z-index:1; cursor:pointer }
+  .stars .choice:focus-within { outline:2px solid var(--primary-color) }
+  .stars .choice:has(:checked:not(:indeterminate)) :is([icon="mdi:star-half-full"],[icon="mdi:star-outline"]),
+  .stars .choice:has(:indeterminate) :is([icon="mdi:star"],[icon="mdi:star-outline"]),
+  .stars .choice:has(:not(:checked,:indeterminate)[type=checkbox]) :is([icon="mdi:star"],[icon="mdi:star-half-full"]) { display:none }
+  .stars .choice small { margin-inline-start:auto; text-align:end; color:var(--secondary-text-color) }
   .favorites select { width:100% }
   .favorites p:empty { display:none }
   .spacer { display:inline-block; width:20px; flex:none }
@@ -3120,8 +3100,6 @@ const STYLE = `
   .dialog :is(input, select, button, legend) { max-width:100% }
   .dialog :is(button, select) { min-height:42px; overflow-wrap:anywhere }
   .dialog .toolbar button { flex:1 1 auto }
-  .dialog .visibility .choice { margin-block:10px; align-items:center }
-  .dialog .visibility .choice small { margin-inline-start:auto; text-align:end }
   .dialog .visibility select { width:100% }
   .dialog .visibility ha-selector { display:block; min-width:0; margin-top:12px }
   .dialog .extension-chip { padding:6px 12px; border-radius:20px; text-align:start }

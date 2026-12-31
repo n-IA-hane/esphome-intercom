@@ -66,15 +66,19 @@ def fallback_choices(options, values):
 
 def destination_options(hass, entry):
     """Take one public directory snapshot for readable destination selectors."""
-    from ..contacts.projection import pinned_file_numbers, quick_destination
+    from ..contacts.projection import quick_destination, starred_file_numbers
+    from .quick_contacts import list_filter
     runtime = getattr(entry, "runtime_data", None)
     directory = getattr(runtime, "directory", None)
     options = {}
     for endpoint in getattr(getattr(runtime, "endpoints", None), "endpoints", ()):
         if endpoint.username:
             options.setdefault(endpoint.username, endpoint.name)
-    for row in directory.snapshot() if directory is not None else ():
-        if not row.enabled or not row.metadata.get("quick_dial", True) or not row.metadata.get("directory_shared", True):
+    if directory is None:
+        return [{"value": value, "label": label} for value, label in options.items()]
+    offered = list_filter(runtime)
+    for row in directory.snapshot():
+        if not row.enabled or not offered(row.id, row.metadata) or not row.metadata.get("directory_shared", True):
             continue
         endpoint = runtime.endpoints.get(row.reference.endpoint_id)
         if endpoint is not None:
@@ -83,7 +87,7 @@ def destination_options(hass, entry):
             value = quick_destination(row)
         if value:
             options.setdefault(value, row.display_name)
-    for value, label in pinned_file_numbers(directory):
+    for value, label in starred_file_numbers(directory, offered):
         options.setdefault(value, label)
     return [{"value": value, "label": label} for value, label in options.items()]
 
@@ -247,7 +251,8 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
                 errors["base"] = "invalid_group"
             else:
                 if self._current is not None:
-                    return self.async_update_and_abort(entry, self._current, data=data, title=data["name"])
+                    return self.async_update_and_abort(entry, self._current, data=data, title=data["name"],
+                        reason="reconfigure_successful")
                 return self.async_create_entry(title=data["name"], data=data, unique_id=f"group:{data['group_id']}")
         fields = {
             vol.Required("name", default=values.get("name", "")): TextSelector(),

@@ -12,7 +12,7 @@ from custom_components.voip_stack.pbx.contacts.book import (
     MANUAL_POLICY,
     ContactBook,
     SourcePolicy,
-    esp_contact_budget,
+    esp_favorites_budget,
     ldap_contact_uid,
 )
 from custom_components.voip_stack.pbx.contacts.model import (
@@ -247,7 +247,7 @@ def test_duplicate_names_distinct_numbers():
     assert book.caller_name("03222222") == "محمد"
 
 
-def test_priority_order_and_rank():
+def test_priority_order():
     policies = {"s1": SourcePolicy("s1", 1, "all"), "s2": SourcePolicy("s2", 2, "all")}
     contacts = [
         mk("a", "s2", "Aaa", "+9613000001"),
@@ -258,10 +258,7 @@ def test_priority_order_and_rank():
     ]
     book = ContactBook(contacts, policies, REGION)
     assert [c.id for c in book.all()] == ["d", "c", "e", "b", "a"]
-    shared = book.shared()
-    for i, c in enumerate(shared):
-        assert book.share_rank(c.id) == i
-    assert book.share_rank("nope") is None
+    assert [c.id for c in book.shared()] == ["d", "c", "e", "b", "a"]
 
 
 def test_search():
@@ -295,7 +292,7 @@ def test_generation_default():
 
 
 def test_esp_budget():
-    assert esp_contact_budget(20, 8) == 36 and esp_contact_budget(60, 8) == 0
+    assert esp_favorites_budget(8) == 56 and esp_favorites_budget(80) == 0
 
 
 def test_ldap_uid_stable_and_distinct():

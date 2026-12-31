@@ -4,9 +4,11 @@ from dataclasses import replace
 
 import pytest
 
+from custom_components.voip_stack.ha.configuration.quick_contacts import quick_view
 from custom_components.voip_stack.ha.contacts.runtime import build_book
 from custom_components.voip_stack.ha.contacts.store import ContactStore
 from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+from .favorite_lists import arrange
 from .test_contacts_websocket_ha import book_lab as book_lab, lab as lab, ws as ws, manual, remote, ok, failed
 from .test_group_configuration_native_ha import add_account
 
@@ -53,15 +55,13 @@ async def test_whole_carddav_source_saves_one_rule_and_an_exclusion_beyond_page_
 
 
 async def test_local_rule_survives_reload_and_current_only_filter_never_changes_the_rule(ws):
-    rows = [replace(manual(str(i), "Alice" if not i else f"Person {i}", f"+1202555000{i}"),
-                    quick_dial=i != 0) for i in range(4)]
+    rows = [manual(str(i), "Alice" if not i else f"Person {i}", f"+1202555000{i}") for i in range(4)]
     ws.store.upsert_manual(rows)
     proposal = await selection(ws, {"source_id":"manual"}, "hide", apply_to_new=True,
                                exclude=[{"source_id":"manual","id":"3"}])
     assert (await commit(ws, proposal))["changed"] == 3
     assert ws.store.manual_share_mode == "caller_id_only"
     assert [row.share_override for row in ws.store.contacts("manual")] == ["inherit","inherit","inherit","share"]
-    assert ws.store.manual_contact("0").quick_dial is False
     await ws.store.async_flush()
     keep = ContactStore(ws.hass,ws.entry.entry_id)
     await keep.async_load()
@@ -72,7 +72,6 @@ async def test_local_rule_survives_reload_and_current_only_filter_never_changes_
     proposal = await selection(ws, {"source_id":"manual","query":"Alice"}, "share")
     failed(await ws.call("bulk_visibility", **proposal,apply_to_new=True),"contact_changed")
     assert (await commit(ws, proposal))["changed"] == 1
-    assert ws.store.manual_contact("0").quick_dial is False
     assert ws.store.manual_share_mode == "caller_id_only"
     assert {row.id for row in ws.runtime.directory.contact_book.shared()} == {"0","3"}
 
@@ -100,11 +99,12 @@ async def test_bulk_preserves_private_rows_viewers_and_rejects_stale_preview(ws)
     failed(await ws.call("bulk_visibility", **{**proposal,"value":"selected"},visible_to=[]),"contact_changed")
 
 
-async def test_current_native_rows_keep_quick_settings_and_no_type_rule(ws):
+async def test_hiding_and_showing_native_rows_keeps_every_star_and_no_type_rule(ws):
     first,_ = add_account(ws,"sales",extension="403")
     second,_ = add_account(ws,"office",extension="404")
     await async_refresh_directory(ws.hass,peers=[])
-    ws.store.set_destination_visibility(first.subentry_id,"book")
+    arrange(ws.hass, second.subentry_id, ())
+    saved = ws.store.quick.snapshot()
     filters = {"kind":"sip_account"}
     proposal = await selection(ws,filters,"hide")
     failed(await ws.call("bulk_visibility",**proposal,apply_to_new=True),"contact_changed")
@@ -112,13 +112,13 @@ async def test_current_native_rows_keep_quick_settings_and_no_type_rule(ws):
     assert ws.store.destination_visibility(first.subentry_id) == "hidden"
     assert ws.store.destination_visibility(second.subentry_id) == "hidden"
     fresh,_ = add_account(ws,"desk",extension="405")
-    assert ws.store.destination_visibility(fresh.subentry_id) == "quick"
+    assert ws.store.destination_visibility(fresh.subentry_id) == "visible"
     await async_refresh_directory(ws.hass,peers=[])
     proposal = await selection(ws,filters,"share")
     await commit(ws,proposal)
-    assert ws.store.destination_visibility(first.subentry_id) == "book"
-    assert ws.store.destination_visibility(second.subentry_id) == "quick"
-    assert not ws.store.quick.snapshot()
+    assert ws.store.destination_visibility(first.subentry_id) == "visible"
+    assert ws.store.destination_visibility(second.subentry_id) == "visible"
+    assert ws.store.quick.snapshot() == saved
 
 
 async def test_selected_accounts_and_explicit_targets_require_a_matching_preview(ws):
@@ -131,7 +131,6 @@ async def test_selected_accounts_and_explicit_targets_require_a_matching_preview
     assert not ws.store.manual_contact("friend").visible_to
     assert (await commit(ws, specific))["changed"] == 1
     assert ws.store.manual_contact("friend").visible_to == (viewer.subentry_id,)
-    assert ws.store.manual_contact("friend").quick_dial
     assert not ws.store.quick.snapshot()
 
 
@@ -168,21 +167,35 @@ async def test_bulk_presentation_checks_the_filter_and_exclusions_over_903_conta
     assert len(last["items"]) == 3 and last["categories"] == {"all": 903, "phonebook": 903}
     assert last["address_book_count"] == 903
     selection = dict(all_results=True, filters=filters, exclude=[{"source_id": "manual", "id": "s1"}])
-    for settings in ({"quick_dial": False}, {"quick_dial": True}, {"ringtone_id": tone.subentry_id}):
+    desk, _ = add_account(ws, "desk", extension="403")
+    other, _ = add_account(ws, "other", extension="404")
+    await async_refresh_directory(ws.hass, peers=[])
+    chosen = {"accounts": [desk.subentry_id]}
+    failed(await ws.call("bulk_presentation", **selection, favorite=True,
+                         revision=ok(await ws.call("list", **filters, include_quick=True))["visibility_revision"]),
+           "invalid_contact")
+
+    def stars(account):
+        return [r["name"] for r in quick_view(ws.hass, account.subentry_id)["items"] if r["kind"] == "contact"]
+
+    # A hidden contact has no star to give. Every visible one gets one star, in the order shown.
+    for settings, changed, starred in (
+        ({"favorite": True, **chosen}, 901, 901), ({"favorite": False, **chosen}, 901, 0),
+        ({"ringtone_id": tone.subentry_id}, 902, 0),
+    ):
         page = ok(await ws.call("list", **filters, include_quick=True, limit=1))
         request = {**selection, **settings, "revision": page["visibility_revision"]}
-        before = len(ws.writes)
+        before, lists = len(ws.writes), ws.store.quick.generation
         preview = ok(await ws.call("bulk_presentation", **request))
-        assert preview["selected"] == 902 and preview["changed"] == (901 if settings.get("quick_dial") else 902)
+        assert preview["selected"] == 902 and preview["changed"] == changed
         assert before == len(ws.writes)
         confirmed = {**request, "confirmation": preview["confirmation"]}
         failed(await ws.call("bulk_presentation", **{**confirmed, "exclude": []}), "contact_changed")
         ok(await ws.call("bulk_presentation", **confirmed))
         failed(await ws.call("bulk_presentation", **confirmed), "contact_changed")
-        assert len(ws.writes) == before + 1
+        # One write each time, and a star never rewrites the address book.
+        assert (len(ws.writes) - before, ws.store.quick.generation != lists) == ((0, True) if "favorite" in settings else (1, False))
+        assert len(stars(desk)) == starred and stars(desk) == sorted(stars(desk)) and not stars(other)
     assert not ws.store.manual_contact("s1").ringtone_id
     assert ws.store.manual_contact("s902").ringtone_id == tone.subentry_id
-    assert ws.store.manual_contact("s902").quick_dial
-    assert not ws.store.manual_contact("s2").quick_dial
     assert ws.store.manual_contact("s2").share_override == "hide"
-    assert not ws.store.quick.snapshot()

@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import replace
 from functools import lru_cache
 import hashlib
-from itertools import chain
 import json
 from typing import Any
 
@@ -96,7 +95,7 @@ def listed_row(row, book: ContactBook | None):
     if not contact.has_directory_target():
         return None
     metadata = {**row.metadata, "contact_numbers": [n.raw for n in contact.numbers],
-                "number_labels": number_labels(contact), "quick_dial": contact.quick_dial}
+                "number_labels": number_labels(contact)}
     preferred = contact.preferred_number()
     return replace(row, metadata=metadata, number=preferred.raw if preferred else "")
 
@@ -122,7 +121,7 @@ def remote_roster_entry(contact: Contact, target=None) -> dict[str, Any]:
             **({"number_labels": labels} if (labels := number_labels(contact)) else {}),
             **({"contact_numbers": list(remote_numbers(contact))} if len(contact.numbers) > 1 else {}),
             **({"categories": sorted(contact.categories)} if contact.categories else {}),
-            **({"quick_dial": False} if not contact.quick_dial else {}),
+            "quick_dial": False,
         },
     }
 
@@ -146,15 +145,16 @@ def quick_destination(row) -> str:
     return row.extension or row.number or row.sip_uri or row.name
 
 
-def pinned_file_numbers(directory):
-    """Offer pinned numbers as literals. No contact name becomes a dial plan alias."""
+def starred_file_numbers(directory, offered):
+    """Offer starred file contacts as literals. No contact name becomes a dial plan alias."""
     from ...pbx.plan.router import looks_public_number
 
     book = getattr(directory, "contact_book", None)
     if book is None:
         return
     for contact in book.shared():
-        if not (contact.directory_only and contact.quick_dial and is_publishable(contact)):
+        if not (contact.directory_only and is_publishable(contact)
+                and offered(contact.id, {"contact_source": MANUAL_SOURCE})):
             continue
         number, _ = remote_dial_target(contact)
         if looks_public_number(number) and directory.resolve(number) is None:
@@ -169,31 +169,25 @@ def public_number_choices(contact: Contact):
             for number in remote_numbers(contact) if number in labels]
 
 
-def shared_set_signature(book: ContactBook | None, esp_reserve: int, viewer: str = "", *,
-                         selected=None, shared=None) -> str:
-    """Hash only the fields delivered to an ESP. Order has its own account revision."""
-    if selected is not None:
-        from .quick import card_key, destination_key, recipients
+def shared_set_signature(book: ContactBook | None, esp_reserve: int, viewer: str, selected) -> str:
+    """Hash only the fields delivered to an ESP for these favorites."""
+    from .quick import card_key, destination_key, recipients, starred_card, starts_starred
 
-        cards = {key.rsplit(".", 1)[0] if key.count(".") == 2 else key for key in selected if key.startswith("c")}
-        rows = []
-        for owner, contact in book.listed_contacts(viewer) if book and selected else ():
-            # A SIP BLF can carry a card's alternatives without a starred TEL.
-            # Only the public, audience-checked projection supplies number data.
-            for link in owner.account_links:
-                key = destination_key(link.subentry_id)
-                if link.subentry_id != viewer and key in selected and contact.numbers:
-                    rows.append([key, public_number_choices(contact)])
-            if cards and card_key(owner) in cards:
-                choices = public_number_choices(contact)
-                rows.extend([item["key"], item["name"], item["number"], item["sip_uri"], item["extension"],
-                             contact.photo, sorted(contact.categories), choices]
-                            for item in recipients(owner, contact) if item["key"] in selected)
-        rows.sort()
-    else:
-        # An automatic line can reuse the public digest and add just its private rows.
-        contacts = chain(() if shared else book.shared(), book.personal(viewer)) if book else ()
-        rows = [[c.source_id, c.id, c.display_name(), *remote_dial_target(c), public_number_choices(c),
-                 c.photo, sorted(c.categories), c.quick_dial] for c in contacts]
-    payload = json.dumps([int(esp_reserve), shared, rows], separators=(",", ":"), ensure_ascii=False)
+    selected = set(selected)
+    cards = {starred_card(key) for key in selected if not starts_starred(key)}
+    rows = []
+    for owner, contact in book.listed_contacts(viewer) if book and selected else ():
+        # A SIP BLF can carry a card's alternatives without a starred TEL.
+        # Only the public, audience-checked projection supplies number data.
+        for link in owner.account_links:
+            key = destination_key(link.subentry_id)
+            if link.subentry_id != viewer and key in selected and contact.numbers:
+                rows.append([key, public_number_choices(contact)])
+        if cards and card_key(owner) in cards:
+            choices = public_number_choices(contact)
+            rows.extend([item["key"], item["name"], item["number"], item["sip_uri"], item["extension"],
+                         contact.photo, sorted(contact.categories), choices]
+                        for item in recipients(owner, contact) if item["key"] in selected)
+    rows.sort()
+    payload = json.dumps([int(esp_reserve), rows], separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(payload.encode()).hexdigest()

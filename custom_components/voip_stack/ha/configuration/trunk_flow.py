@@ -111,7 +111,8 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
                 replaced = replaced | {"ringtone_id"}
             current = entry.subentries[self._current.subentry_id]
             retained = {key: value for key, value in current.data.items() if key not in replaced}
-            result = self.async_update_and_abort(entry, current, data={**retained, **data}, title=self._name)
+            result = self.async_update_and_abort(entry, current, data={**retained, **data}, title=self._name,
+                reason="reconfigure_successful")
         else:
             result = self.async_create_entry(title=self._name, data=data, unique_id=f"trunk:{self._identity}")
         self._saved = True

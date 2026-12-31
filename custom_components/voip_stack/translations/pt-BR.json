@@ -610,7 +610,6 @@
     },
     "error": {
       "phone_quick_unavailable": "A conta ou a agenda está indisponível. Confira a linha selecionada e tente novamente.",
-      "phone_quick_reserved": "Esta posição segue a conta. Escolha outra posição ou personalize as teclas primeiro.",
       "phone_quick_changed": "O telefone ou os favoritos da conta mudaram. Confira as posições novamente.",
       "sip_rtp_port_conflict": "SIP e RTP devem usar portas diferentes.",
       "invalid_sip_public_address": "Para acesso pela Internet, configure a URL externa do Home Assistant ou informe um endereço IPv4/IPv6 público ou um nome de host DDNS válido. Se especificar um servidor DNS, use o endereço IPv4/IPv6 dele.",
@@ -715,7 +714,6 @@
     },
     "abort": {
       "phone_quick_unavailable": "A conta ou a agenda está indisponível. Confira a linha selecionada e tente novamente.",
-      "phone_quick_reserved": "Esta posição segue a conta. Escolha outra posição ou personalize as teclas primeiro.",
       "phone_quick_changed": "O telefone ou os favoritos da conta mudaram. Confira as posições novamente.",
       "reconfigure_successful": "VoIP Stack reconfigurado com sucesso.",
       "already_configured": "O VoIP Stack já está configurado.",
@@ -850,10 +848,12 @@
             "quick_contacts": {
               "name": "Favoritos",
               "data": {
-                "quick_order": "Ordem nos cartões e telefones"
+                "quick_order": "Favoritos, em ordem",
+                "quick_reset": "Restaurar a lista inicial"
               },
               "data_description": {
-                "quick_order": "Arraste para reordenar. Novos favoritos compartilhados continuarão aparecendo."
+                "quick_order": "Os cartões, os telefones ESP e os telefones de mesa desta conta mostram esta lista nesta ordem. Arraste para reordenar, remova o que não precisa ou adicione outros números. Novos telefones e serviços entram no fim.",
+                "quick_reset": "Volta a todos os telefones e serviços que esta conta pode encontrar. Os contatos saem da lista."
               }
             },
             "voicemail_options": {
@@ -1021,6 +1021,7 @@
         "phone_mobile_missing": "Escolha em Contatos um número associado a esta conta.",
         "phone_mail_recipient": "Verifique o remetente SMTP no Home Assistant.",
         "quick_invalid": "Escolha um número para cada linha e remova duplicatas.",
+        "quick_changed": "Os favoritos mudaram enquanto este formulário estava aberto. Confira a lista e salve de novo.",
         "phone_mail_address": "Adicione um e-mail em Contatos e reabra esta conta.",
         "phone_mail_sender": "Escolha um remetente",
         "phone_mail_requires_voicemail": "Ative o correio de voz antes de enviar gravações.",
@@ -1596,13 +1597,14 @@
           }
         },
         "bindings": {
-          "title": "Lines and programmable keys",
-          "description": "Linhas SIP disponíveis ({max_lines}) e teclas programáveis ({max_keys}) para este perfil.\n\n{quick_layout}",
+          "title": "Linhas, favoritos e teclas",
+          "description": "Linhas SIP disponíveis ({max_lines}) e teclas programáveis ({max_keys}) para este perfil.",
           "data": {
             "lines": "SIP lines",
-            "keys": "Programmable keys",
-            "inherit_favorites": "Herdar favoritos da conta",
-            "quick_action": "Favoritos neste telefone",
+            "keys": "Teclas programáveis",
+            "inherit_favorites": "Usar os favoritos da conta",
+            "reset_favorites": "Restaurar os favoritos da conta",
+            "copy_favorites": "Copiar os favoritos da conta uma vez",
             "quick_line": "Conta para favoritos e agenda"
           },
           "sections": {
@@ -1630,8 +1632,9 @@
           },
           "data_description": {
             "keys": "Novas teclas aparecem no fim da lista. Arraste as teclas para mudar a ordem.",
-            "inherit_favorites": "Preencha as teclas livres na ordem do cartão SIP e do painel. As alterações são automáticas. Confira a disposição antes de salvar.",
-            "quick_action": "Deixe em branco para manter a configuração. Seguir atualiza as teclas disponíveis quando os favoritos mudam. Copiar uma vez cria teclas manuais. Confira as posições antes de salvar.",
+            "inherit_favorites": "As teclas mostram os favoritos da conta na mesma ordem e acompanham cada alteração. O que você adicionar, mover, alterar ou remover na lista vale só para este telefone.\n\n{quick_layout}",
+            "reset_favorites": "Todos os favoritos voltam, na ordem da conta. As teclas adicionadas para este telefone continuam no lugar.",
+            "copy_favorites": "O Home Assistant não pode apagar teclas neste modelo, por isso as alterações posteriores nos favoritos não chegam a ele.",
             "quick_line": "Escolha uma linha configurada. Nos telefones compatíveis, a agenda LDAP também usa a conta seguida. As teclas manuais mantêm suas linhas."
           }
         },
@@ -1758,7 +1761,7 @@
           "description": "[Abra o provisionamento]({provisioning_panel_url}) para copiar a URL deste telefone.",
           "menu_options": {
             "user": "Configurações e modelo do telefone",
-            "bindings": "Lines and key properties"
+            "bindings": "Linhas, favoritos e teclas"
           }
         },
         "quick_preview": {
@@ -1814,7 +1817,6 @@
         "invalid_account_person": "Escolha uma pessoa do Home Assistant ou limpe o campo.",
         "phone_quick_changed": "O telefone ou os favoritos da conta mudaram. Confira as posições novamente.",
         "phone_quick_unavailable": "A conta ou a agenda está indisponível. Confira a linha selecionada e tente novamente.",
-        "phone_quick_reserved": "Esta posição segue a conta. Escolha outra posição ou personalize as teclas primeiro.",
         "phone_mail_recipient": "Verifique o remetente SMTP no Home Assistant.",
         "phone_mail_address": "Adicione um e-mail em Contatos e reabra esta conta.",
         "phone_mail_sender": "Escolha um remetente",
@@ -2066,7 +2068,8 @@
           "overview_label": "Key {value}"
         },
         "function": {
-          "name": "Função"
+          "name": "Função",
+          "description": "Deixe em branco para a escolha automática: estado do telefone para um telefone, discagem rápida para o resto."
         },
         "line": {
           "name": "Conta SIP usada por esta tecla",
@@ -2075,13 +2078,17 @@
         },
         "target": {
           "name": "Outro destino da agenda ou número",
-          "description": "Para discagem rápida, escolha uma entrada da agenda ou digite um número. Para monitorar o estado do telefone (BLF), escolha o telefone no campo acima. Para estacionar uma chamada, digite a vaga."
+          "description": "Escolha uma entrada da agenda ou digite um número. Para estacionar uma chamada, digite a vaga."
         },
         "label": {
-          "name": "Rótulo da tecla (opcional)"
+          "name": "Rótulo da tecla"
         },
         "target_device": {
-          "name": "Telefone ou fila"
+          "name": "Telefone ou fila",
+          "description": "Escolha aqui um telefone ou uma fila. Para o resto, use o campo seguinte."
+        },
+        "detail": {
+          "name": "Vale para"
         }
       }
     },
@@ -2343,21 +2350,20 @@
     "physical_phone_quick_action": {
       "options": {
         "page": "Página",
-        "follow": "Seguir esta conta",
-        "copy": "Copiar uma vez",
-        "personalize": "Personalizar estas teclas",
-        "restore": "Voltar a seguir esta conta",
-        "stop": "Parar de seguir e limpar as teclas automáticas",
-        "active": "Teclas automáticas",
-        "manual": "Teclas manuais mantidas",
-        "empty": "Vazia",
+        "follow": "Usar os favoritos da conta",
+        "copy": "Copiar os favoritos da conta uma vez",
+        "stop": "Parar de usar os favoritos da conta",
+        "active": "Favoritos da conta",
+        "manual": "Teclas só deste telefone",
+        "own": "Só este telefone",
+        "own_note": "Esta tecla vale só para este telefone. Os favoritos da conta não mudam.",
+        "without": "Favoritos removidos deste telefone",
+        "free": "Teclas livres",
         "overflow": "Favoritos sem tecla disponível neste telefone",
         "conflicts": "Já atribuídos ou incompatíveis",
-        "follow_notice": "O Home Assistant gerenciará todas as posições automáticas indicadas, inclusive as vazias. Alterações nos favoritos poderão preencher ou limpar essas posições sem pedir nova confirmação.",
-        "copy_notice": "A cópia cria teclas manuais independentes. Dependendo do perfil, talvez seja necessário apagá-las diretamente no telefone.",
-        "personalize_notice": "Estas teclas poderão ser editadas e deixarão de acompanhar as alterações da conta.",
-        "stop_notice": "Apenas as posições automáticas indicadas serão limpas. As teclas manuais ficarão no lugar.",
-        "restore_notice": "Os favoritos da conta substituirão as posições personalizadas indicadas, incluindo as alterações. As posições vazias poderão ser preenchidas automaticamente depois."
+        "follow_notice": "Os favoritos ocupam as posições listadas acima. Alterações posteriores na conta as atualizam sem perguntar de novo.",
+        "copy_notice": "Isso cria teclas independentes. Para apagá-las depois, talvez seja preciso usar as configurações do telefone.",
+        "stop_notice": "Isso apaga as teclas que mostram favoritos. As teclas definidas só neste telefone continuam no lugar."
       }
     },
     "forward_failure": {
@@ -4639,7 +4645,7 @@
     },
     "add_contact": {
       "name": "Adicionar contato à agenda",
-      "description": "Adiciona ou substitui um contato manual na agenda JSON central.",
+      "description": "Adiciona ou substitui um contato manual na agenda JSON central. Um contato novo começa nos favoritos de todas as contas SIP.",
       "fields": {
         "type": {
           "name": "Tipo de contato"

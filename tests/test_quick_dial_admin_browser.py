@@ -1,4 +1,4 @@
-"""An admin can publish contacts without putting them in every quick-dial menu."""
+"""Who finds an entry in Phonebook and who has it among the favorites, from one dialog."""
 
 import json
 
@@ -19,7 +19,7 @@ pytestmark = [pytest.mark.browser_real, pytest.mark.js_runtime]
 def destination_panel(page):
     page.set_viewport_size({"width": 320, "height": 720})
     page.evaluate("""() => {
-        window.mode = "quick";
+        window.mode = "visible";
         window.viewers = [];
         handlers.accounts = async () => ({accounts: [
           {subentry_id: "one", name: "Ufficio", extension: "201", username: "desk", enabled: true, contact_id: "other"},
@@ -49,10 +49,10 @@ def test_internal_destination_visibility_follows_the_server_in_all_languages():
         button = row.locator(".visibility-button")
         dialog = page.get_by_role("dialog")
         for language, limited in (
-            ("en", "Selected extensions only"), ("fr-FR", "Certains postes uniquement"),
-            ("ar", "أرقام داخلية محددة فقط"), ("de-DE", "Nur ausgewählte Nebenstellen"),
-            ("cs-CZ", "Pouze vybrané linky"), ("pt-BR", "Somente alguns ramais"),
-            ("it-IT", "Solo alcuni interni"),
+            ("en", "Only selected accounts"), ("fr-FR", "Comptes sélectionnés uniquement"),
+            ("ar", "الحسابات المحددة فقط"), ("de-DE", "Nur ausgewählte Konten"),
+            ("cs-CZ", "Pouze vybrané účty"), ("pt-BR", "Somente contas selecionadas"),
+            ("it-IT", "Solo alcuni account"),
         ):
             page.evaluate("language => panel.hass = {...panel.hass, language}", language)
             page.locator(".guide summary").click()
@@ -74,25 +74,23 @@ def test_internal_destination_visibility_follows_the_server_in_all_languages():
         expect(other.locator(".contact-visibility")).to_contain_text("Tutti")
         expect(page.locator(".guide")).to_contain_text("digitando il numero o il nome")
         expect(button).to_contain_text("Tutti")
-        previous = "quick"
-        for value in ("book", "hidden", "quick"):
+        previous = "visible"
+        for value in ("hidden", "visible"):
             button.click()
             scope = dialog.get_by_label("Chi lo trova in Rubrica?")
-            assert scope.locator("option").all_text_contents() == ["Tutti", "Nessuno", "Solo alcuni interni"]
+            assert scope.locator("option").all_text_contents() == ["Tutti", "Nessuno", "Solo alcuni account"]
+            save = dialog.get_by_role("button", name="Salva")
+            expect(save).to_be_disabled()
             scope.select_option("hide" if value == "hidden" else "share")
-            quick = dialog.get_by_label("Aggiungi anche ai preferiti")
             if value == "hidden":
-                expect(quick).to_be_disabled()
                 expect(dialog).to_contain_text("digitando il numero o il nome")
-            else:
-                quick.set_checked(value == "quick")
-            dialog.get_by_role("button", name="Salva").click()
+            save.click()
             page.wait_for_function("v => panel.items[0].directory_visibility === v", arg=value)
-            expect(button).to_contain_text({"quick":"Nei preferiti comuni","book":"Solo in rubrica",
-                                            "hidden":"Solo composizione diretta"}[value])
+            expect(button).to_have_text("Nessuno" if value == "hidden" else "Tutti")
             assert calls(page, "set_destination_visibility")[-1] == {
                 "type": "voip_stack/contacts/set_destination_visibility", "subentry_id": "office-id",
                 "visibility": value, "previous": previous, "visible_to": [], "previous_visible_to": [],
+                "favorites": [],
             }
             previous = value
         assert not calls(page, "set_share") and not calls(page, "set_presentation")
@@ -121,7 +119,6 @@ def test_destination_picker_keeps_restrictions_until_explicit_save():
         expect(button).to_contain_text("2 interni")
         assert calls(page, "set_destination_visibility")[-1]["visible_to"] == ["one", "two"]
         button.click()
-        expect(dialog.get_by_label("Aggiungi anche ai preferiti")).to_be_checked()
         dialog.locator(".extension-chip").first.click()
         dialog.locator(".extension-chip").first.click()
         expect(scope).to_have_value("selected")
@@ -132,12 +129,12 @@ def test_destination_picker_keeps_restrictions_until_explicit_save():
         assert len(calls(page, "set_destination_visibility")) == 1
         button.click()
         dialog.locator(".extension-chip").first.click()
-        dialog.get_by_label("Aggiungi anche ai preferiti").uncheck()
         save.click()
         expect(button).to_contain_text("1 interno")
         assert calls(page, "set_destination_visibility")[-1] == {
             "type":"voip_stack/contacts/set_destination_visibility", "subentry_id":"office-id",
-            "previous":"quick", "visibility":"book", "previous_visible_to":["one","two"], "visible_to":["two"],
+            "previous":"visible", "visibility":"visible", "previous_visible_to":["one","two"], "visible_to":["two"],
+            "favorites":[],
         }
         button.click()
         scope.select_option("share")
@@ -157,7 +154,7 @@ def test_concurrent_visibility_change_reloads_the_actual_destination():
         page.evaluate("""() => {
             handlers.set_destination_visibility = async () => {
                 await new Promise(resolve => { window.finishChange = resolve; });
-                window.mode = "book";
+                window.viewers = ["two"];
                 throw new Error("Contacts changed. Refresh and retry.");
             };
         }""")
@@ -170,16 +167,14 @@ def test_concurrent_visibility_change_reloads_the_actual_destination():
         assert dialog.evaluate("el => el.inert")
         expect(dialog.locator("select")).to_have_value("hide")
         page.evaluate("finishChange()")
-        expect(button).to_contain_text("Solo in rubrica")
+        expect(button).to_have_text("1 interno")
         expect(button).to_be_enabled()
         expect(page.locator(".toast")).to_have_text("I contatti sono cambiati. Aggiorna e riprova.")
         browser.close()
 
 
-@pytest.mark.parametrize(
-    "visibility,quick", [(False, False), (True, False), (True, True)]
-)
-def test_file_visibility_is_distinct_from_quick_dial(visibility, quick):
+@pytest.mark.parametrize("visibility", [False, True])
+def test_imported_contacts_can_be_listed_and_never_become_favorites(visibility):
     from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as runner:
@@ -196,17 +191,10 @@ def test_file_visibility_is_distinct_from_quick_dial(visibility, quick):
         pick_json(page)
         panel = page.get_by_role("tabpanel")
         visible = panel.get_by_label("List the new contacts in everyone's phonebook")
-        pinned = panel.get_by_label("Also add to favorites")
         expect(visible).to_be_checked()
-        expect(pinned).not_to_be_checked()
         expect(panel).to_contain_text("Caller identification still works")
-        if not visibility:
-            pinned.check()
-            visible.uncheck()
-            expect(pinned).not_to_be_checked()
-            expect(pinned).to_be_disabled()
-        elif quick:
-            pinned.check()
+        expect(panel).to_contain_text("Imported contacts are not favorites")
+        visible.set_checked(visibility)
         assert panel.evaluate("el=>el.scrollWidth <= el.clientWidth")
         panel.get_by_role("button", name="Import", exact=True).click()
         page.wait_for_function("requests.some(r=>r.type.endsWith('/import_commit'))")
@@ -216,7 +204,6 @@ def test_file_visibility_is_distinct_from_quick_dial(visibility, quick):
                 "mode": "merge",
                 "contacts": [anna()],
                 "publish": visibility,
-                "quick_dial": quick,
             }
         ]
         browser.close()
@@ -267,7 +254,51 @@ def test_save_before_account_settings_only_when_the_contact_changed():
         browser.close()
 
 
-def test_bulk_quick_dial_and_select_ringtone_on_an_existing_contact():
+@pytest.mark.parametrize("favorite", [True, False])
+def test_bulk_stars_ask_for_the_accounts_and_confirm_the_result(favorite):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.set_viewport_size({"width": 360, "height": 740})
+        page.evaluate("""() => {
+          const sources=handlers.sources, list=handlers.list;
+          handlers.sources=async()=>({...await sources(),entry_id:"pbx"});
+          handlers.list=async req=>({...await list(req),visibility_revision:"rows",quick_revision:"stars",
+            quick_accounts:[{subentry_id:"a",name:"Studio",extension:"201"},{subentry_id:"b",name:"Desk",extension:"202"}]});
+          handlers.bulk_presentation=async()=>({selected:1,changed:1,protected:0,confirmation:"seen"});
+        }""")
+        mount(page, "it")
+        page.wait_for_function("panel.sourcesData?.entry_id && panel.quickRevision")
+        page.get_by_role("listitem").filter(has_text="Pizza").get_by_role("checkbox").check()
+        page.get_by_role("button", name="Aggiungi ai preferiti" if favorite else "Rimuovi dai preferiti").click()
+        dialog = page.get_by_role("dialog")
+        everyone = dialog.get_by_role("checkbox", name="Tutti gli account")
+        review = dialog.get_by_role("button", name="Controlla le modifiche")
+        expect(everyone).to_be_checked()
+        everyone.uncheck()
+        expect(review).to_be_disabled()
+        dialog.get_by_role("checkbox", name="Desk 202").check()
+        expect(everyone).to_have_js_property("indeterminate", True)
+        expect(dialog).to_contain_text("1 su 2")
+        assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+        assert not calls(page, "bulk_presentation")
+        review.click()
+        confirm = page.get_by_role("dialog")
+        expect(confirm).to_contain_text("1")
+        confirm.get_by_role("button", name="preferiti").click()
+        expect(page.locator("dialog[open]")).to_have_count(0)
+        payload = {"type": "voip_stack/contacts/bulk_presentation", "filters": {}, "all_results": False,
+                   "revision": "rows", "targets": [{"source_id": "manual", "id": "pizza"}],
+                   "favorite": favorite, "accounts": ["b"]}
+        page.wait_for_function("requests.filter(r => r.type.endsWith('/bulk_presentation')).length === 2")
+        preview, saved = calls(page, "bulk_presentation")
+        assert {**preview, "filters": {}} == payload
+        assert {**saved, "filters": {}} == {**payload, "confirmation": "seen"}
+        browser.close()
+
+
+def test_choosing_a_ringtone_in_the_editor_leaves_the_stars_alone():
     from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as runner:
@@ -276,33 +307,17 @@ def test_bulk_quick_dial_and_select_ringtone_on_an_existing_contact():
           const original=handlers.sources;
           handlers.sources=async()=>({...await original(),entry_id:"pbx",ringtones:[{value:"ring1",label:"Amber"}]});
           handlers.accounts=async()=>({entry_id:"pbx",accounts:[],contact:fixtures.pizza});
-          handlers.set_presentation=async()=>({count:1});
         }""")
         mount(page, "it")
         page.wait_for_function("panel.sourcesData?.entry_id === 'pbx'")
-        page.get_by_role("listitem").filter(has_text="Pizza").get_by_role(
-            "checkbox"
-        ).check()
-        page.get_by_role("button", name="Rimuovi dai preferiti").click()
-        page.wait_for_function("requests.some(r=>r.type.endsWith('/set_presentation'))")
-        (bulk,) = calls(page, "set_presentation")
-        assert (
-            bulk["targets"] == [{"source_id": "manual", "id": "pizza"}]
-            and bulk["quick_dial"] is False
-        )
-        page.get_by_role("listitem").filter(has_text="Pizza").get_by_role(
-            "button", name="Modifica Pizza"
-        ).click()
+        page.get_by_role("listitem").filter(has_text="Pizza").get_by_role("button", name="Modifica Pizza").click()
         dialog = page.get_by_role("dialog")
-        dialog.get_by_label("Aggiungi anche ai preferiti").uncheck()
         dialog.get_by_label("Suoneria", exact=True).select_option("ring1")
         dialog.get_by_role("button", name="Salva", exact=True).click()
         expect(dialog).to_have_count(0)
         (saved,) = calls(page, "save")
-        assert (
-            saved["contact"]["ringtone_id"] == "ring1"
-            and saved["contact"]["quick_dial"] is False
-        )
+        assert saved["contact"]["ringtone_id"] == "ring1"
+        assert "quick_dial" not in saved["contact"] and "favorites" not in saved
         browser.close()
 
 
@@ -386,7 +401,7 @@ def test_contacts_follow_the_home_assistant_user_language_on_each_tab():
         browser.close()
 
 
-def test_visibility_is_independent_of_quick_dial_and_account_creation():
+def test_visibility_is_independent_of_favorites_and_account_creation():
     from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as runner:
@@ -401,7 +416,7 @@ def test_visibility_is_independent_of_quick_dial_and_account_creation():
         row = page.locator('li[data-id="pizza"]')
         row.locator(".visibility-button").click()
         dialog = page.get_by_role("dialog")
-        assert dialog.locator("option").all_text_contents() == ["Tutti", "Nessuno", "Solo alcuni interni"]
+        assert dialog.locator("option").all_text_contents() == ["Tutti", "Nessuno", "Solo alcuni account"]
         dialog.get_by_role("button", name="Annulla").click()
         synced = page.locator('li[data-id="mom"]')
         synced.locator(".visibility-button").click()
@@ -413,29 +428,25 @@ def test_visibility_is_independent_of_quick_dial_and_account_creation():
         dialog.get_by_label("Nome", exact=True).fill("Alex")
         dialog.get_by_label("Numero", exact=True).fill("020000000")
         visible = dialog.get_by_label("Chi lo trova in Rubrica?")
-        quick = dialog.get_by_label("Aggiungi anche ai preferiti")
+        expect(dialog).to_contain_text("Un nuovo contatto parte tra i preferiti di tutti gli account")
         private = dialog.get_by_label("Nascondi questo numero in rubrica e nei file esportati", exact=True)
         visible.select_option("hide")
-        expect(quick).to_be_disabled()
         expect(dialog).to_contain_text("Anche per i contatti nascosti")
         visible.select_option("share")
         private.check()
         expect(dialog.get_by_text("Tutti i numeri sono nascosti.", exact=False)).to_be_visible()
         expect(dialog).to_contain_text("I numeri nascosti non compaiono in rubrica o nei file esportati. Il centralino continua a riconoscere chi chiama e a inoltrare le chiamate a questi numeri.")
         expect(visible).to_be_disabled()
-        expect(quick).not_to_be_checked()
-        expect(quick).to_be_disabled()
         private.uncheck()
         expect(dialog.get_by_text("I numeri nascosti non compaiono", exact=False)).to_be_hidden()
         expect(dialog.get_by_text("Tutti i numeri sono nascosti.", exact=False)).to_be_hidden()
         expect(visible).to_be_enabled()
         expect(visible).to_have_value("share")
-        quick.uncheck()
         dialog.get_by_role("button", name="Salva", exact=True).click()
         page.wait_for_function("requests.some(r => r.type.endsWith('/save'))")
         saved, = calls(page, "save")
         assert "create_account" not in saved and saved["contact"]["account_links"] == []
-        assert saved["contact"]["share_override"] == "share" and not saved["contact"]["quick_dial"]
+        assert saved["contact"]["share_override"] == "share" and "quick_dial" not in saved["contact"]
         assert "visible_to" not in saved["contact"]
         browser.close()
 
@@ -448,14 +459,13 @@ def personal_phonebook(page):
         fixtures.pizza.visible_to = ["old"];
         fixtures.pizza.share_override = "share";
         fixtures.pizza.shared = false;
-        fixtures.pizza.quick_dial = true;
         handlers.accounts = async req => ({entry_id: "pbx", accounts: [
             {subentry_id: "other", name: "Kitchen", extension: "201", username: "kitchen", contact_id: "mom"},
             {subentry_id: "old", name: "Desk", extension: "202", username: "desk", enabled: false},
         ], contact: req.contact_id ? fixtures.pizza : null});
         handlers.set_contact_visibility = async req => {
           Object.assign(req.contact_id === "mom" ? fixtures.mom : fixtures.pizza, {
-            visible_to: req.visible_to, quick_dial: req.quick_dial, share_override: req.value,
+            visible_to: req.visible_to, share_override: req.value,
             shared: req.value === "share" && !req.visible_to.length,
           });
           return {};
@@ -478,7 +488,6 @@ def test_contact_visibility_is_independent_of_linked_accounts_and_source_rules(c
         scope = dialog.get_by_label("Who can find this in Phonebook?")
         if source == "manual":
             expect(scope).to_have_value("selected")
-            expect(dialog.get_by_label("Also add to favorites")).to_be_checked()
             dialog.locator(".extension-chip").click()
         else:
             expect(scope).to_have_value("inherit")
@@ -486,17 +495,14 @@ def test_contact_visibility_is_independent_of_linked_accounts_and_source_rules(c
         add = dialog.get_by_label("Extensions", exact=True)
         expect(add).to_contain_text("Kitchen")
         add.select_option("other")
-        dialog.get_by_label("Also add to favorites").uncheck()
         assert not calls(page, "set_contact_visibility")
         dialog.get_by_role("button", name="Save").click()
         expect(button).to_contain_text("1 extension")
-        expect(button).to_contain_text("Phonebook only")
         assert calls(page, "set_contact_visibility") == [{
             "type": "voip_stack/contacts/set_contact_visibility", "contact_id": contact, "source_id": source,
-            "value": "share", "quick_dial": False, "visible_to": ["other"],
+            "value": "share", "visible_to": ["other"], "favorites": [],
             "previous_visible_to": ["old"] if source == "manual" else [],
             "previous_override": "share" if source == "manual" else "inherit",
-            "previous_quick_dial": True,
         }]
         button.click()
         expect(scope).to_have_value("selected")
@@ -504,10 +510,10 @@ def test_contact_visibility_is_independent_of_linked_accounts_and_source_rules(c
         reset = "inherit" if source != "manual" else "hide"
         scope.select_option(reset)
         dialog.get_by_role("button", name="Save").click()
-        expect(button).to_contain_text("Use address book settings" if source != "manual" else "Nobody")
+        expect(button).to_have_text("Nobody")
         command = calls(page, "set_contact_visibility")[-1]
         assert command["value"] == reset and command["visible_to"] == [] and command["previous_visible_to"] == ["other"]
-        assert command["previous_override"] == "share" and command["previous_quick_dial"] is False
+        assert command["previous_override"] == "share"
         assert not calls(page, "set_share") and not calls(page, "set_presentation")
         browser.close()
 
@@ -521,7 +527,7 @@ def test_stale_visibility_editor_keeps_the_original_choice_until_server_refresh(
         page.evaluate("""id => {
           const sources=handlers.sources;
           handlers.sources=async()=>({...await sources(),entry_id:"pbx"});
-          Object.assign(fixtures[id], {share_override:"share",shared:true,quick_dial:true});
+          Object.assign(fixtures[id], {share_override:"share",shared:true,visible_to:["a"]});
           handlers.set_contact_visibility=async()=>{
             throw {code:"contact_changed",message:"Contacts changed. Refresh and retry."};
           };
@@ -530,16 +536,15 @@ def test_stale_visibility_editor_keeps_the_original_choice_until_server_refresh(
         button = page.locator(f'li[data-id="{contact}"] .visibility-button')
         button.click()
         dialog = page.get_by_role("dialog")
-        # A concurrent editor hides this contact while the open dialog still shows Everyone.
-        page.evaluate("""id => Object.assign(fixtures[id], {share_override:"hide",shared:false})""", contact)
-        dialog.get_by_label("Also add to favorites").uncheck()
+        # A concurrent editor hides this contact while the open dialog still shows one account.
+        page.evaluate("""id => Object.assign(fixtures[id], {share_override:"hide",shared:false,visible_to:[]})""", contact)
+        dialog.get_by_role("combobox").first.select_option("share")
         dialog.get_by_role("button", name="Save").click()
         expect(button).to_contain_text("Nobody")
         expect(page.locator(".toast")).to_have_text("Contacts changed. Refresh and retry.")
         command, = calls(page, "set_contact_visibility")
-        assert command["previous_override"] == "share" and command["previous_quick_dial"] is True
-        assert command["value"] == "share" and command["quick_dial"] is False
-        assert command["previous_visible_to"] == command["visible_to"] == []
+        assert command["previous_override"] == command["value"] == "share"
+        assert command["previous_visible_to"] == ["a"] and command["visible_to"] == []
         browser.close()
 
 
@@ -659,112 +664,240 @@ def test_account_with_no_separate_number_never_looks_like_a_hidden_extension():
         browser.close()
 
 
-def test_quick_assignment_is_per_number_and_distinct_from_visibility():
-    from playwright.sync_api import expect, sync_playwright
+def favorites_panel(page, item, language="en"):
+    """One row, three accounts, and a server that keeps what the panel saves."""
+    page.set_default_timeout(4000)
+    page.evaluate("""item => {
+      const sources = handlers.sources;
+      handlers.sources = async () => ({...await sources(), entry_id: "pbx"});
+      window.row = {...fixtures.pizza, ...item};
+      handlers.accounts = async () => ({entry_id: "pbx", accounts: [
+        {subentry_id:"a", name:"Studio", extension:"201", username:"studio", enabled:true},
+        {subentry_id:"b", name:"Desk", extension:"202", username:"desk", enabled:true},
+        {subentry_id:"c", name:"Kitchen", extension:"203", username:"kitchen", enabled:true}]});
+      window.revision = 1;
+      const save = async ({favorites}) => {
+        for (const change of favorites) {
+          const kept = row.assignments.find(entry => entry.key === change.key);
+          kept.selected = [...kept.selected.filter(id => !change.remove.includes(id)), ...change.add];
+        }
+        window.revision += 1;
+        return {};
+      };
+      handlers.list = async () => ({total:1, quick_revision:"r"+revision, visibility_revision:"v"+revision,
+        quick_accounts:[{subentry_id:"a", name:"Studio", extension:"201"}, {subentry_id:"b", name:"Desk", extension:"202"},
+          {subentry_id:"c", name:"Kitchen", extension:"203"}], items:[structuredClone(row)]});
+      handlers.assign_quick = save;
+      handlers.set_contact_visibility = async request => {
+        Object.assign(row, {share_override:request.value, visible_to:request.visible_to, shared:request.value === "share"});
+        return save(request);
+      };
+      handlers.set_destination_visibility = async request => {
+        Object.assign(row, {directory_visibility:request.visibility, visible_to:request.visible_to});
+        return save(request);
+      };
+    }""", item)
+    mount(page, language)
+    page.wait_for_function("panel.sourcesData?.entry_id && panel.items.length === 1")
+    return page.locator("li.row"), page.get_by_role("dialog")
 
-    with sync_playwright() as runner:
-        browser, page = open_panel(runner)
-        destination_panel(page)
-        page.evaluate("""async () => {
-          handlers.list = async () => ({total:1, quick_revision:'rev1', quick_accounts:[
-            {subentry_id:'one', extension:'401', name:'Office', automatic:true},
-            {subentry_id:'two', extension:'403', name:'Desk', automatic:false}],
-            items:[{...fixtures.desk, id:'office', subentry_id:'office-id', kind:'native',
-              directory_visibility:'book', display_name:'Supplier', assignments:[
-                {key:'office', label:'1234', eligible:['one','two'], selected:['two']},
-                {key:'cell', label:'5678', eligible:['one','two'], selected:[]}]}]});
-          handlers.assign_quick = async () => ({updated:true});
-          await panel.loadList();
-        }""")
-        row = page.locator('li[data-id="office"]')
-        expect(row.locator(".quick-button")).to_have_text("1 su 2")
-        row.get_by_title("Gestisci assegnazioni").click()
-        dialog = page.get_by_role("dialog")
-        dialog.locator(".favorites select").select_option("cell")
-        dialog.get_by_role("checkbox", name="Office · 401").check()
-        expect(dialog.locator(".visibility select").first).to_be_disabled()
-        expect(dialog.locator(".favorites select")).to_be_disabled()
-        expect(dialog.get_by_role("status")).to_contain_text("1 su 2 · Ogni stella modifica solo questo numero")
-        assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
-        dialog.get_by_role("button", name="Salva", exact=True).click()
-        expect(dialog).to_have_count(0)
-        request, = calls(page, "assign_quick")
-        assert request["key"] == "cell" and request["add"] == ["one"] and request["remove"] == []
-        assert not calls(page, "set_destination_visibility")
-        browser.close()
 
-
-def test_shared_visibility_and_favorites_dialog_reviews_global_removal_per_number():
+def test_stars_of_two_numbers_and_the_audience_are_saved_together():
     from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as runner:
         browser, page = open_panel(runner)
         page.set_viewport_size({"width": 320, "height": 720})
-        page.set_default_timeout(4000)
-        page.evaluate("""() => {
-          const sources = handlers.sources;
-          handlers.sources = async () => ({...await sources(), entry_id: "pbx"});
-          const assignments = [
-            {key:"home", label:"1234", automatic:true, personal_count:1, eligible:["a","b"], selected:["a","b"]},
-            {key:"work", label:"5678", automatic:false, personal_count:3, eligible:["a","b"], selected:["b"]}];
-          handlers.list = async () => ({total:1, quick_revision:"revision", quick_accounts:[
-            {subentry_id:"a", extension:"201", name:"Office", automatic:true},
-            {subentry_id:"b", extension:"202", name:"Desk", automatic:false},
-            {subentry_id:"self", extension:"203", name:"Other", automatic:true}],
-            items:[{...fixtures.pizza, quick_dial:true, shared_target:"home", assignments:[...assignments].reverse()}]});
-          handlers.remove_all_quick = async req => {
-            const row = assignments.find(row => row.key === req.key);
-            Object.assign(row, {selected:[], automatic:false, personal_count:0});
-            return {updated:true};
-          };
-        }""")
-        mount(page)
-        page.wait_for_function("panel.sourcesData?.entry_id")
-        row = page.locator('li[data-id="pizza"]')
-        expect(row.locator(".quick-button")).to_have_text("2 of 2")
-        expect(row.locator('ha-icon[icon="mdi:star"]')).to_have_count(1)
-        row.locator(".visibility-button").click()
-        dialog = page.locator("dialog[open]").filter(has=page.locator(".favorites"))
-        favorites = dialog.locator(".favorites")
-        expect(favorites.get_by_role("checkbox")).to_have_count(2)
-        expect(favorites.locator("select")).to_have_value("home")
-        expect(favorites).not_to_contain_text("Default list")
-        expect(favorites).not_to_contain_text("Personal list")
-        default = dialog.locator(".visibility input[type=checkbox]")
-        default.uncheck()
-        expect(favorites.locator("select")).to_be_disabled()
-        default.check()
-        expect(favorites.locator("select")).to_be_enabled()
-        remove = favorites.locator(".danger")
-        remove.click()
-        confirm = page.get_by_role("dialog", name="Please confirm")
-        expect(confirm).to_contain_text("1234")
-        expect(confirm).to_contain_text("everyone's favorites")
-        confirm.get_by_role("button", name="Cancel").click()
-        assert not calls(page, "remove_all_quick")
-        favorites.locator("select").select_option("work")
-        remove.click()
-        expect(confirm).to_contain_text("5678")
-        expect(confirm).to_contain_text("including hidden entries")
-        expect(confirm).not_to_contain_text("default list")
-        confirm.locator(".danger").click()
-        expect(dialog).to_have_count(0)
-        expect(page.locator(".toast")).to_contain_text("5678 · Favorites updated. · 0 of 2")
-        expect(row.locator(".quick-button")).to_have_text("2 of 2")
-        assert calls(page, "remove_all_quick") == [{
-            "type": "voip_stack/contacts/remove_all_quick", "key": "work", "revision": "revision",
-        }]
-        assert not calls(page, "assign_quick") and not calls(page, "set_contact_visibility")
+        everyone = ["a", "b", "c"]
+        row, dialog = favorites_panel(page, {"share_override": "share", "assignments": [
+            {"key": "cell", "label": "5678", "eligible": everyone, "selected": everyone},
+            {"key": "work", "label": "1234", "eligible": everyone, "selected": ["b"]}]})
+        expect(row.locator(".quick-button")).to_have_text("3 of 3")
         row.locator(".quick-button").click()
-        favorites.locator("select").select_option("work")
-        expect(remove).to_be_hidden()
-        expect(favorites.get_by_role("checkbox").last).not_to_be_checked()
-        expect(default).to_be_checked()
+        number = dialog.get_by_label("Number in favorites")
+        everybody = dialog.get_by_role("checkbox", name="All accounts")
+
+        def star(name):
+            return dialog.get_by_role("checkbox", name=name)
+
+        save = dialog.get_by_role("button", name="Save", exact=True)
+        expect(number).to_be_focused()
+        expect(everybody).to_be_checked()
+        expect(save).to_be_disabled()
+        # Cancelling the only change leaves nothing to save.
+        star("Studio 201").uncheck()
+        expect(everybody).to_have_js_property("indeterminate", True)
+        expect(dialog.locator('ha-icon[icon="mdi:star-half-full"]').first).to_be_visible()
+        expect(save).to_be_enabled()
+        star("Studio 201").check()
+        expect(save).to_be_disabled()
+        star("Studio 201").uncheck()
+        number.select_option("work")
+        expect(star("Studio 201")).not_to_be_checked()
+        expect(star("Desk 202")).to_be_checked()
+        everybody.click()
+        expect(star("Kitchen 203")).to_be_checked()
+        # Narrowing the audience drops the stars nobody could use, not the rest.
+        dialog.get_by_label("Who can find this in Phonebook?").select_option("selected")
+        expect(save).to_be_disabled()
+        expect(dialog.locator(".stars")).to_have_count(0)
+        dialog.get_by_label("Extensions", exact=True).select_option("a")
+        expect(dialog.locator(".stars label")).to_have_count(2)
+        expect(star("Studio 201")).to_be_checked()
         assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+        assert not calls(page, "assign_quick") and not calls(page, "set_contact_visibility")
+        save.click()
+        expect(dialog).to_have_count(0)
+        assert calls(page, "set_contact_visibility") == [{
+            "type": "voip_stack/contacts/set_contact_visibility", "contact_id": "pizza", "source_id": "manual",
+            "value": "share", "previous_override": "share", "visible_to": ["a"], "previous_visible_to": [],
+            "favorites": [{"key": "cell", "add": [], "remove": ["a"]}, {"key": "work", "add": ["a"], "remove": []}],
+        }]
+        assert not calls(page, "assign_quick")
         browser.close()
 
 
-def test_contact_star_count_updates_from_card_and_previews_one_number_before_save():
+def test_a_linked_person_opens_on_the_number_that_holds_the_stars():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        everyone = ["a", "b", "c"]
+        person = {"numbers": [{"raw": "+39 333 000 5678", "e164": "+393330005678", "label": "cell"},
+                              {"raw": "055 1234", "e164": "", "label": "work"}],
+                  "account_links": [{"entry_id": "pbx", "subentry_id": "a"}],
+                  "assignments": [{"key": "cell", "label": "+393330005678", "eligible": everyone, "selected": []},
+                                  {"key": "work", "label": "0551234", "eligible": everyone, "selected": []},
+                                  {"key": "phone", "label": "SIP · Studio · 201", "eligible": ["b", "c"],
+                                   "selected": ["b", "c"], "linked": True}]}
+        row, dialog = favorites_panel(page, person)
+        # Studio is this person, so it is not missing from the count.
+        expect(row.locator(".quick-button")).to_have_text("2 of 2")
+        expect(row.locator(".quick-button ha-icon")).to_have_attribute("icon", "mdi:star")
+        row.locator(".quick-button").click()
+        number = dialog.get_by_label("Number in favorites")
+        expect(number.locator("option")).to_have_text(
+            ["SIP · Studio · 201", "Mobile · +39 333 000 5678", "Work · 055 1234"])
+        expect(number).to_have_value("phone")
+        expect(dialog.get_by_role("checkbox", name="All accounts")).to_be_checked()
+        expect(dialog.locator(".stars label")).to_have_count(3)
+        # Their own account can still keep the mobile number.
+        number.select_option("cell")
+        dialog.get_by_role("checkbox", name="Studio 201").check()
+        dialog.get_by_role("button", name="Save", exact=True).click()
+        expect(dialog).to_have_count(0)
+        expect(row.locator(".quick-button")).to_have_text("3 of 3")
+        assert calls(page, "assign_quick")[-1]["favorites"] == [{"key": "cell", "add": ["a"], "remove": []}]
+        # A star on one of the numbers wins over an extension nobody keeps.
+        page.evaluate("() => { row.assignments[2].selected = []; return panel.loadList(); }")
+        row.locator(".quick-button").click()
+        expect(number).to_have_value("cell")
+        browser.close()
+
+
+def test_a_star_on_one_number_never_touches_the_audience():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        row, dialog = favorites_panel(page, {"assignments": [
+            {"key": "home", "label": "1234", "eligible": ["a", "b"], "selected": ["b"]},
+            {"key": "cell", "label": "5678", "eligible": ["a", "b"], "selected": ["c"]}]}, "it")
+        # The star Kitchen kept from before waits outside the count.
+        expect(row.locator(".quick-button")).to_have_text("1 su 2")
+        expect(row.locator(".quick-button ha-icon")).to_have_attribute("icon", "mdi:star-half-full")
+        row.get_by_title("Gestisci assegnazioni").click()
+        dialog.get_by_label("Numero tra i preferiti").select_option("cell")
+        # Kitchen cannot see this number, so it has no star to offer.
+        expect(dialog.get_by_role("checkbox")).to_have_count(3)
+        dialog.get_by_role("checkbox", name="Studio 201").check()
+        dialog.get_by_role("button", name="Salva", exact=True).click()
+        expect(dialog).to_have_count(0)
+        expect(page.locator(".toast")).to_have_text("Pizza · Preferiti aggiornati.")
+        expect(row.locator(".quick-button")).to_have_text("2 su 2")
+        assert calls(page, "assign_quick") == [{"type": "voip_stack/contacts/assign_quick", "revision": "r1",
+                                                "favorites": [{"key": "cell", "add": ["a"], "remove": []}]}]
+        assert not calls(page, "set_contact_visibility")
+        browser.close()
+
+
+def test_hiding_an_entry_keeps_its_stars_for_later():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        row, dialog = favorites_panel(page, {
+            "source_id": "directory", "kind": "queue", "subentry_id": "sales", "directory_visibility": "visible",
+            "assignments": [{"key": "queue", "label": "600", "eligible": ["a", "b", "c"], "selected": ["a", "c"]}]})
+        row.locator(".visibility-button").click()
+        scope = dialog.get_by_label("Who can find this in Phonebook?")
+        save = dialog.get_by_role("button", name="Save", exact=True)
+        dialog.get_by_role("checkbox", name="Desk 202").check()
+        scope.select_option("hide")
+        expect(dialog).to_contain_text("Its stars return when you show it again")
+        expect(dialog.get_by_role("checkbox")).to_have_count(0)
+        save.click()
+        expect(dialog).to_have_count(0)
+        command, = calls(page, "set_destination_visibility")
+        assert command["visibility"] == "hidden" and command["favorites"] == []
+        # Shown again, the same two accounts have it back and a third can join in the same save.
+        page.evaluate("() => { row.assignments[0].eligible = []; return panel.loadList(); }")
+        row.locator(".visibility-button").click()
+        scope.select_option("share")
+        expect(dialog.get_by_role("checkbox", name="Studio 201")).to_be_checked()
+        expect(dialog.get_by_role("checkbox", name="Desk 202")).not_to_be_checked()
+        dialog.get_by_role("checkbox", name="All accounts").click()
+        save.click()
+        expect(dialog).to_have_count(0)
+        command = calls(page, "set_destination_visibility")[-1]
+        assert command["visibility"] == "visible" and command["previous"] == "hidden"
+        assert command["favorites"] == [{"key": "queue", "add": ["b"], "remove": []}]
+        browser.close()
+
+
+def test_an_extension_never_offers_a_star_to_itself():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        row, dialog = favorites_panel(page, {
+            "source_id": "subentry", "kind": "sip_account", "subentry_id": "a", "directory_visibility": "hidden",
+            "assignments": [{"key": "phone", "label": "201", "eligible": [], "selected": ["b"]}]})
+        row.locator(".visibility-button").click()
+        dialog.get_by_label("Who can find this in Phonebook?").select_option("share")
+        expect(dialog.get_by_role("checkbox")).to_have_count(3)
+        expect(dialog.get_by_role("checkbox", name="Studio 201")).to_have_count(0)
+        expect(dialog.get_by_role("checkbox", name="Desk 202")).to_be_checked()
+        browser.close()
+
+
+def test_a_synced_contact_offers_stars_only_when_its_address_book_lists_it():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("""() => {
+          const sources = handlers.sources;
+          handlers.sources = async () => {
+            const data = await sources();
+            return {...data, sources: data.sources.map(row => row.id === "src1"
+              ? {...row, share_mode:"categories", share_categories:["Clients"]} : row)};
+          };
+        }""")
+        for categories, stars in ((["clients"], 4), (["family"], 0)):
+            page.evaluate("panel?.remove()") if stars == 0 else None
+            row, dialog = favorites_panel(page, {
+                "source_id": "src1", "id": "mom", "share_override": "hide", "shared": False, "categories": categories,
+                "assignments": [{"key": "cell", "label": "1234", "eligible": [], "selected": []}]})
+            row.locator(".visibility-button").click()
+            expect(dialog.get_by_role("checkbox")).to_have_count(0)
+            dialog.get_by_label("Who can find this in Phonebook?").select_option("inherit")
+            expect(dialog.get_by_role("checkbox")).to_have_count(stars)
+            dialog.get_by_role("button", name="Cancel").click()
+        browser.close()
+
+
+def test_contact_star_count_follows_the_card_and_saves_against_the_latest_list():
     from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as runner:
@@ -787,10 +920,9 @@ def test_contact_star_count_updates_from_card_and_previews_one_number_before_sav
           window.revision = "rev1";
           handlers.list = async () => ({total:1, quick_revision:revision,
             quick_accounts:eligible.map(id => ({subentry_id:id, name:"Desk "+id, extension:id})),
-            items:[{...fixtures.pizza, quick_dial:true, assignments:[
-              {key:"work", label:"1234", automatic:true, eligible, selected}]}]});
+            items:[{...fixtures.pizza, assignments:[{key:"work", label:"1234", eligible, selected}]}]});
           handlers.assign_quick = async req => {
-            window.selected = selected.filter(id => !req.remove.includes(id));
+            window.selected = selected.filter(id => !req.favorites[0].remove.includes(id));
             window.revision = "rev3";
             notify({revision});
             return {updated:true};
@@ -805,16 +937,14 @@ def test_contact_star_count_updates_from_card_and_previews_one_number_before_sav
         row.click()
         dialog = page.get_by_role("dialog")
         stars = dialog.locator(".favorites")
-        expect(dialog).to_contain_text("Includi nei preferiti comuni")
-        expect(dialog).to_contain_text("Le scelte di ciascun account per questi numeri hanno la precedenza")
-        expect(stars.get_by_role("status")).to_contain_text("5 su 6")
-        stars.get_by_role("checkbox").first.uncheck()
-        expect(stars.get_by_role("status")).to_contain_text("4 su 6")
+        expect(stars).to_contain_text("5 su 6")
+        stars.get_by_role("checkbox", name="Desk a").uncheck()
+        expect(stars).to_contain_text("4 su 6")
         dialog.get_by_role("button", name="Salva", exact=True).click()
         expect(row).to_have_text("4 su 6")
         assert calls(page, "assign_quick") == [{
             "type": "voip_stack/contacts/assign_quick", "revision": "rev2",
-            "key": "work", "add": [], "remove": ["a"],
+            "favorites": [{"key": "work", "add": [], "remove": ["a"]}],
         }]
         assert not calls(page, "set_contact_visibility")
         page.evaluate("panel.remove()")

@@ -2,6 +2,7 @@
 
 import pytest
 
+from .favorite_lists import arrange
 from .test_contact_sharing_ldap_ha import (
     contact,
     manual_contact,
@@ -26,6 +27,10 @@ async def settle(lab):
 
 
 async def test_remote_sync_changes_refresh_the_managed_esp_once(sensor_lab):
+    from custom_components.voip_stack.ha.configuration.destination_visibility import viewer_id
+    from custom_components.voip_stack.ha.configuration.quick_contacts import choices
+    from .test_managed_phones_ha import phone_record
+
     lab = sensor_lab
     owner = await start(lab)
     try:
@@ -35,13 +40,17 @@ async def test_remote_sync_changes_refresh_the_managed_esp_once(sensor_lab):
         assert baseline >= 1
         def configs():
             return [data for name, data in lab.sent if name == "configure_directory"]
-        assert ",ou=accounts," in configs()[-1]["bind_dn"]
+        assert ",ou=espbooks," in configs()[-1]["bind_dn"]
 
+        # A synchronized contact is in the phonebook, not yet among the favorites of the ESP.
         lab.store.replace_partition(shared, [contact(shared, "dad", "Dad", "+961 3 999999")])
         await settle(lab)
+        assert len(refreshes(lab)) == baseline
+        account = viewer_id(lab.entry, phone_record(lab).endpoint_id)
+        arrange(lab.hass, account, [row["key"] for row in choices(lab.entry, account, include_all=True)
+                                    if row["name"] == "Dad"])
+        await settle(lab)
         assert len(refreshes(lab)) == baseline + 1
-
-        assert ",ou=espbooks," in configs()[-1]["bind_dn"]
         # An identical result is a no-op sync: nothing is delivered.
         lab.store.replace_partition(shared, [contact(shared, "dad", "Dad", "+961 3 999999")])
         lab.store.apply_delta(shared, [], [])
@@ -75,7 +84,7 @@ async def test_esp_reserve_change_refreshes_the_managed_esp(sensor_lab):
 
 async def test_custom_esp_refresh_ignores_unselected_contacts_and_reuses_order_members(sensor_lab, monkeypatch):
     from custom_components.voip_stack.ha.configuration.destination_visibility import viewer_id
-    from custom_components.voip_stack.ha.configuration.quick_contacts import choices, save_quick
+    from custom_components.voip_stack.ha.configuration.quick_contacts import choices
     from custom_components.voip_stack.ha.contacts import projection
     from .test_managed_phones_ha import phone_record
 
@@ -91,7 +100,7 @@ async def test_custom_esp_refresh_ignores_unselected_contacts_and_reuses_order_m
         await settle(lab)
         keys = {row["name"]: row["key"] for row in choices(lab.entry, account, include_all=True)}
         order = (keys["Alice"], keys["Bob"])
-        save_quick(lab.hass, account, order)
+        arrange(lab.hass, account, order)
         await settle(lab)
         before = len(refreshes(lab))
         lab.store.apply_delta(shared, [contact(shared, "c", "Charles", "+9613000013")], [])
@@ -101,13 +110,13 @@ async def test_custom_esp_refresh_ignores_unselected_contacts_and_reuses_order_m
         with monkeypatch.context() as patch:
             patch.setattr(projection, "shared_set_signature",
                           lambda *a, **k: pytest.fail("A reorder must not rescan the address book"))
-            save_quick(lab.hass, account, order[::-1])
+            arrange(lab.hass, account, order[::-1])
             await settle(lab)
             assert len(refreshes(lab)) == before + 1
         lab.store.apply_delta(shared, [contact(shared, "a", "Alicia", "+9613000011")], [])
         await settle(lab)
         assert len(refreshes(lab)) == before + 2
-        lab.store.set_contact_visibility(shared, second.id, value="hide", quick_dial=False, visible_to=())
+        lab.store.set_contact_visibility(shared, second.id, value="hide", visible_to=())
         await settle(lab)
         assert len(refreshes(lab)) == before + 3
     finally:

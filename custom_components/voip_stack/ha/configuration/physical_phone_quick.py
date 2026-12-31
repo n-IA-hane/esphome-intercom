@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 import re
 
@@ -57,13 +58,15 @@ def validate_quick_keys(entry, phone, profile, *, previous=None):
             matches = [row["slot"] for row in phone["lines"] if row["endpoint_id"] == phone_endpoint_id(owner)]
             if len(matches) == 1:
                 phone["quick_keys"] = selection = {**selection, "line": matches[0]}
-            elif (not matches and previous and following(previous) == selection
-                  and bound_owner(entry, previous, selection)):
+            elif (not matches and previous and (followed := following(previous))
+                  and followed["account"] == selection["account"] and bound_owner(entry, previous, followed)):
                 # A direct replacement keeps only the slots already approved for
                 # automatic keys. Resolve the incoming account's own visible list.
                 replacement = next((row["endpoint_id"] for row in phone["lines"]
                                     if row["slot"] == selection["line"]), "")
                 if account := viewer_id(entry, replacement):
+                    # What this phone left out belonged to the former account's list.
+                    selection = {key: value for key, value in selection.items() if key != "without"}
                     phone["quick_keys"] = selection = {**selection, "account": account}
     if not bound_owner(entry, phone, selection):
         if not following(phone) and any(key["slot"] in selection["slots"] for key in phone["keys"]):
@@ -74,8 +77,6 @@ def validate_quick_keys(entry, phone, profile, *, previous=None):
         slots = set(selection["slots"])
         if not slots or not slots.issubset(key_positions(phone, profile, automatic=True)):
             raise ValueError("phone_clear_keys_unsupported")
-        if any(key["slot"] in slots for key in phone["keys"]):
-            raise ValueError("phone_quick_reserved")
 
 
 @dataclass(slots=True)
@@ -83,8 +84,10 @@ class KeyLayout:
     """One view for the confirmation dialog and the existing profile renderer."""
 
     keys: list[dict] = field(default_factory=list)
+    items: list[dict] = field(default_factory=list)
     resolved: list[dict] = field(default_factory=list)
     overflow: list[dict] = field(default_factory=list)
+    removed: list[dict] = field(default_factory=list)
     conflicts: int = 0
 
 
@@ -112,24 +115,40 @@ def _destination(runtime, item):
     raise ValueError("invalid_phone_key_target")
 
 
+def reached(runtime, key):
+    """Whom a key calls. A contact and its main number are the same destination."""
+    target = str(key.get("target") or "") if key["function"] in {"blf", "speed_dial"} else ""
+    if target.casefold().startswith("contact:") and runtime.directory is not None:
+        row = runtime.directory.key_contact(target)
+        return row.number or target if row is not None else target
+    endpoint = runtime.endpoints.resolve(target) if target else None
+    return endpoint.endpoint_id if endpoint is not None else target
+
+
 def project_keys(runtime, phone, profile, selection, items, *, sip_lines=()):
-    """Fill confirmed positions in account order, preserving manual keys and commands."""
+    """Fill confirmed positions in account order. A key of the phone keeps its own position."""
     available = key_positions(phone, profile, automatic=selection["mode"] == "follow")
-    confirmed = set(selection["slots"])
+    confirmed = set(selection["slots"]).difference(key["slot"] for key in phone["keys"])
     slots = [slot for slot in available if slot in confirmed]
-    used = {key.get("target") for key in phone["keys"] if key["function"] in {"blf", "speed_dial"}}
-    result = KeyLayout()
-    from collections import Counter
+    used = {reached(runtime, key) for key in phone["keys"]}
+    without = set(selection.get("without", ()))
     counts = Counter(item.get("id") for item in items)
+    result = KeyLayout()
     cursor = 0
-    for index, item in enumerate(items):
-        if cursor == len(slots):
-            result.overflow = items[index:]
-            break
+    for item in items:
+        left_out = item.get("key") in without
+        if cursor == len(slots) and not left_out:
+            result.overflow.append(item)
+            continue
         try:
             target, internal = _destination(runtime, item)
         except ValueError:
-            result.conflicts += 1
+            result.conflicts += not left_out
+            continue
+        if left_out:
+            # A key of the phone can still reach it.
+            if target not in used:
+                result.removed.append(item)
             continue
         if target in used:
             result.conflicts += 1
@@ -151,6 +170,7 @@ def project_keys(runtime, phone, profile, selection, items, *, sip_lines=()):
             except ValueError:
                 continue
             result.keys.append(key)
+            result.items.append(item)
             result.resolved.append(resolved)
             used.add(target)
             cursor = position + 1
@@ -175,48 +195,61 @@ def account_layout(hass, entry, phone, profile, selection, *, sip_lines=()):
     return project_keys(entry.runtime_data, phone, profile, selection, view["items"], sip_lines=sip_lines)
 
 
-def available_actions(phone, profile):
-    """Offer only operations the current projection can complete."""
+def favorites_action(phone, profile):
+    """Follow the account, copy its favorites once where keys cannot be cleared, or neither."""
     if following(phone):
-        return ["follow", "personalize", "stop"]
-    selection = phone.get("quick_keys") or {}
+        return "follow"
     occupied = {row["slot"] for row in phone["keys"]}
-    slots = key_positions(phone, profile, automatic=True)
-    if selection.get("mode") == "personal" and slots:
-        return ["restore"]
-    if slots.keys() - occupied:
-        return ["follow"]
-    return ["copy"] if key_positions(phone, profile, automatic=False).keys() - occupied else []
+    for action, automatic in (("follow", True), ("copy", False)):
+        if key_positions(phone, profile, automatic=automatic).keys() - occupied:
+            return action
+    return ""
+
+
+def favorite_destinations(hass, entry, account):
+    """Whom the account's favorites call, including the ones a phone leaves out."""
+    from .quick_contacts import quick_view
+
+    found = {}
+    for item in quick_view(hass, account)["items"]:
+        try:
+            found[_destination(entry.runtime_data, item)[0]] = item["key"]
+        except ValueError:
+            continue
+    return found
+
+
+def released_keys(previous, phone, profile):
+    """A position whose own key was removed belongs to the favorites again."""
+    kept = {key["slot"] for key in phone["keys"]}
+    freed = {key["slot"] for key in previous["keys"]} - kept
+    slots = set(phone["quick_keys"]["slots"])
+    return [slot for slot in key_positions(phone, profile, automatic=True) if slot in slots or slot in freed]
 
 
 def preview_keys(hass, entry, phone, profile, action, line, account):
     """Construct a private candidate. Only confirmation can acquire new slots."""
-    previous = phone.get("quick_keys") or {}
-    if action not in available_actions(phone, profile):
+    if action != "stop" and (following(phone) or action != favorites_action(phone, profile)):
         raise ValueError("invalid_phone_configuration")
-    manual = phone["keys"]
-    if action == "restore":
-        manual = [key for key in manual if key["slot"] not in previous["slots"]]
-    occupied = {row["slot"] for row in manual}
-    if action in {"personalize", "stop"}:
-        selection = previous
+    if action == "stop":
+        selection = phone["quick_keys"]
     else:
-        slots = key_positions(phone, profile, automatic=action != "copy")
-        selection = {"line": line, "account": account, "mode": "copy" if action == "copy" else "follow",
+        occupied = {row["slot"] for row in phone["keys"]}
+        slots = key_positions(phone, profile, automatic=action == "follow")
+        selection = {"line": line, "account": account, "mode": action,
                      "slots": [slot for slot in slots if slot not in occupied]}
     if not selection["slots"] or not bound_owner(entry, phone, selection):
         raise ValueError("phone_quick_changed")
-    proposed = {**phone, "keys": manual, "quick_keys": selection}
+    proposed = {**phone, "quick_keys": selection}
     if action == "stop":
         keep_directory = len(phone["lines"]) > 1 and "ldap" in profile["capabilities"].get("functions", ())
-        binding = {**selection, "mode": "directory", "slots": []} if keep_directory else None
+        binding = {"mode": "directory", "line": selection["line"], "account": selection["account"],
+                   "slots": []} if keep_directory else None
         return {**proposed, "quick_keys": binding}, selection, KeyLayout()
     layout = account_layout(hass, entry, proposed, profile, selection)
-    if action in {"personalize", "copy"}:
-        # Remember only the origins of converted keys. A later manual addition
-        # on a previously empty button must not be replaced on restoration.
-        proposed["keys"] = [*manual, *layout.keys]
-        selection = {**selection, "slots": [key["slot"] for key in layout.keys]}
-        proposed["quick_keys"] = ({**selection, "mode": "personal" if action == "personalize" else "copy"}
-                                   if selection["slots"] else None)
+    if action == "copy":
+        # Remember only the origins of copied keys: they leave with their account.
+        proposed["keys"] = [*phone["keys"], *layout.keys]
+        slots = [key["slot"] for key in layout.keys]
+        proposed["quick_keys"] = {**selection, "slots": slots} if slots else None
     return proposed, selection, layout

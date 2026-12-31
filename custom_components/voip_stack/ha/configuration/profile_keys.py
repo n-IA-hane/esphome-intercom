@@ -105,7 +105,7 @@ def _key_target(runtime, key, endpoint_id, sip_authority):
                 return aliases, entry.display_name
             raise ValueError("invalid_phone_key_target")
     if function == "speed_dial" and re.fullmatch(r"[+*#0-9]{1,64}", target):
-        return [target], ""
+        return [target], target
     raise ValueError("invalid_phone_key_target")
 
 

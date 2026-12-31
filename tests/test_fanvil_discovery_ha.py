@@ -14,10 +14,10 @@ from custom_components.voip_stack.ha.configuration.physical_phone import (
     FANVIL_MODELS, matches_announced_model, physical_phone_records,
 )
 from custom_components.voip_stack.ha.configuration.physical_phone_quick import account_layout
-from custom_components.voip_stack.ha.configuration.quick_contacts import save_quick
 from custom_components.voip_stack.ha.runtime.entry import registration_data
 from custom_components.voip_stack.ha.runtime.phone_profile_catalog import PhoneProfileCatalog, validate_catalog
 
+from .favorite_lists import arrange
 from .test_physical_phone_dhcp_ha import (
     custom_integration_path as custom_integration_path, discovery_lab as discovery_lab,
     info, native_cache, phone_lab as phone_lab, proposals,
@@ -197,7 +197,7 @@ async def test_discovered_x3u_pro_follows_existing_account_keys(
         return [(key["slot"], key["function"], key["subscription_target"]) for key in layout.resolved]
 
     assert keys() == [("1", "blf", "481")]
-    save_quick(lab.hass, quick_desk.second, (quick_desk.numbers[0], quick_desk.internal))
+    arrange(lab.hass, quick_desk.second, (quick_desk.numbers[0], quick_desk.internal))
     assert keys() == [("1", "speed_dial", ""), ("2", "blf", "481")]
 
 

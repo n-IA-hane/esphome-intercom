@@ -838,24 +838,16 @@ class EspHomeProvisioner:
         config = self._directory_config
         if config is None:
             return None
-        # Retain the old bind DN unless shared address books require an ESP view.
-        # Binding an ordinary desk phone to this same SIP account stays unlimited.
-        book = getattr(self.runtime.directory, "contact_book", None)
-        # A desk phone on the same account can still browse the entire directory.
-        personal = book is not None and (book.shared() or book.has_personal_contacts() or book.has_line_groups())
-        managed = self.runtime.directory is not None and any(
-            row.visible_to or row.metadata.get("quick_dial") is False
-            for row in self.runtime.directory.snapshot())
-        quick = getattr(getattr(self.runtime, "contacts", None), "quick", None)
-        ordered = quick and any(quick.get(owner) is not None for owner in self._directory_accounts(endpoint_id))
-        scope = "espbooks" if personal or managed or ordered else "accounts"
+        # An ESP reads the favorites of its account. A desk phone on the same
+        # account binds to "accounts" and still browses the entire directory.
         return dict(server=host, port=config["ldap_port"], base_dn=config["base_dn"],
-            bind_dn=f"uid={{username}},ou={scope},{config['base_dn']}",
+            bind_dn=f"uid={{username}},ou=espbooks,{config['base_dn']}",
             account_id=MANAGED_ACCOUNT_ID, tls=config["tls"], enabled=config["enabled"])
 
     def _contact_signature(self, directory, endpoint_id):
         """What the contact book shows an ESP, so book-only changes reach it."""
         from ...pbx.contacts.book import DEFAULT_ESP_RESERVE
+        from ..configuration.quick_contacts import esp_quick_items
         from ..contacts.projection import shared_set_signature
         from ..contacts.quick import token
 
@@ -869,33 +861,17 @@ class EspHomeProvisioner:
             self._contact_digests.clear()
 
         def signature(owner):
-            # Reordering changes only the revision. The book generation invalidates shared defaults.
+            # The book generation invalidates names and numbers, the revision any change to the list.
             revision = quick.revision(owner) if quick else ""
-            layout = quick.layout(owner) if quick else None
-            linked = owner and quick and book and book.linked_favorites
-            selected = shared = membership = None
-            if layout is None and not linked:
-                if "" not in self._contact_digests:
-                    self._contact_digests[""] = (None, shared_set_signature(book, reserve))
-                shared = self._contact_digests[""][1]
-                if not owner or not book or not book.has_personal_contacts():
-                    return owner, shared, revision
-            elif layout is not None:
-                membership = token(*sorted(layout.added), "", *sorted(layout.excluded))
             cached = self._contact_digests.get(owner)
-            if cached is None or cached[0] != membership:
-                ordered = None
-                if layout is not None or linked:
-                    from ..configuration.quick_contacts import esp_quick_items
-
-                    ordered = esp_quick_items(self.hass, owner)
-                    if ordered is not None:
-                        selected = {r["key"] for r in ordered}
-                digest = shared_set_signature(book, reserve, owner, selected=selected, shared=shared)
-                if linked and ordered is not None:
-                    digest = token(digest, *(item["key"] for item in ordered))
-                self._contact_digests[owner] = cached = membership, digest
-            return owner, cached[1], revision
+            if cached is None or cached[0] != revision:
+                keys = [item["key"] for item in esp_quick_items(self.hass, owner)] if quick else []
+                members = frozenset(keys)
+                # A new order never reads the address book again.
+                rows = cached[1][members] if cached and members in cached[1] else shared_set_signature(
+                    book, reserve, owner, keys)
+                self._contact_digests[owner] = cached = revision, {members: rows}, token(rows, *keys)
+            return owner, cached[2]
 
         return tuple(signature(viewer) for viewer in self._directory_accounts(endpoint_id))
 

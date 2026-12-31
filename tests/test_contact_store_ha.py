@@ -63,32 +63,28 @@ async def test_native_destination_visibility_persists_only_exceptions(hass, hass
     store = _store(hass)
     await store.async_load()
     owner = "1bff86aed5dd42018092ebfff4de27fb"
-    assert store.destination_visibility(owner) == "quick"
+    assert store.destination_visibility(owner) == "visible"
     calls = []
     store.subscribe(lambda: calls.append((store.revision, store.destination_visibility(owner))))
     original = store.revision
-    store.set_destination_visibility(owner, "quick")
+    store.set_destination_visibility(owner, "visible")
     assert not calls and store.revision == original
-    store.set_destination_visibility(owner, "book")
+    store.set_destination_visibility(owner, "hidden")
     changed = store.revision
-    assert changed != original and calls == [(changed, "book")]
-    store.set_destination_visibility(owner, "book")
+    assert changed != original and calls == [(changed, "hidden")]
+    store.set_destination_visibility(owner, "hidden")
     assert store.revision == changed and len(calls) == 1
     await store.async_flush()
 
     again = _store(hass)
     await again.async_load()
-    assert again.destination_visibility(owner) == "book"
-    assert again.destination_visibility("another-owner") == "quick"
-    again.set_destination_visibility(owner, "hidden")
-    await again.async_flush()
-    await again.async_load()
     assert again.destination_visibility(owner) == "hidden"
-    again.set_destination_visibility(owner, "quick")
+    assert again.destination_visibility("another-owner") == "visible"
+    again.set_destination_visibility(owner, "visible")
     await again.async_flush()
     assert "destination_visibility" not in hass_storage["voip_stack.contacts.e1"]["data"]
     await again.async_load()
-    assert again.destination_visibility(owner) == "quick"
+    assert again.destination_visibility(owner) == "visible"
 
 
 async def test_native_visibility_is_independent_of_contact_sharing(hass, hass_storage):
@@ -99,7 +95,7 @@ async def test_native_visibility_is_independent_of_contact_sharing(hass, hass_st
     store.set_share_override("local", "share")
     store.set_share_override("remote:u1", "hide")
     store.set_destination_visibility("local", "hidden")
-    store.set_destination_visibility("remote:u1", "book")
+    store.set_destination_visibility("remote:u1", "hidden")
     await store.async_flush()
     await store.async_load()
     assert store.manual_contact("local").share_override == "share"
@@ -107,9 +103,9 @@ async def test_native_visibility_is_independent_of_contact_sharing(hass, hass_st
     store.drop_partition("remote")
     store.replace_manual([])
     assert store.destination_visibility("local") == "hidden"
-    assert store.destination_visibility("remote:u1") == "book"
+    assert store.destination_visibility("remote:u1") == "hidden"
     await store.async_remove()
-    assert store.destination_visibility("local") == "quick"
+    assert store.destination_visibility("local") == "visible"
 
 
 async def test_destination_visibility_rejects_bad_writes_and_ignores_invalid_storage(hass, hass_storage):
@@ -117,14 +113,14 @@ async def test_destination_visibility_rejects_bad_writes_and_ignores_invalid_sto
     with pytest.raises(RuntimeError):
         store.set_destination_visibility("owner", "hidden")
     hass_storage["voip_stack.contacts.e1"] = {"version": 1, "data": {"destination_visibility": {
-        "owner": "hidden", "": "hidden", "bad": "hide", "default": "quick", "invalid": [],
+        "owner": "hidden", "": "hidden", "bad": "hide", "default": "quick", "former": "book", "invalid": [],
     }}}
     await store.async_load()
     revision = store.revision
-    for owner, value in (("", "book"), ("  ", "hidden"), ("owner", "hide"), ("owner", "inherit")):
+    for owner, value in (("", "visible"), ("owner", "book"), ("  ", "hidden"), ("owner", "hide"), ("owner", "inherit")):
         with pytest.raises(ValueError):
             store.set_destination_visibility(owner, value)
-    assert store.revision == revision and store.destination_visibility("bad") == "quick"
+    assert store.revision == revision and {store.destination_visibility(o) for o in ("bad", "default", "former")} == {"visible"}
     await store.async_flush()
     assert hass_storage["voip_stack.contacts.e1"]["data"]["destination_visibility"] == {"owner": "hidden"}
 
@@ -457,13 +453,13 @@ async def test_reapplying_individual_and_bulk_choices_preserves_the_book_revisio
     changed = []
     store.subscribe(lambda: changed.append(store.revision))
     for source, identity in ((MANUAL_SOURCE, "local"), ("remote", "remote:card")):
-        store.set_contact_visibility(source, identity, value="share", quick_dial=True, visible_to=())
+        store.set_contact_visibility(source, identity, value="share", visible_to=())
         original = store.revision
         changed.clear()
-        store.set_contact_visibility(source, identity, value="share", quick_dial=True, visible_to=())
+        store.set_contact_visibility(source, identity, value="share", visible_to=())
         store.set_share_override(identity, "share")
-        store.set_presentation([(source, identity)], quick_dial=True, ringtone_id=None)
+        store.set_ringtone([(source, identity)], "")
         assert not changed and store.revision == original
-        store.set_presentation([(source, identity)], quick_dial=False, ringtone_id=None)
+        store.set_ringtone([(source, identity)], "bell")
         assert len(changed) == 1 and store.revision != original
     await store.async_flush()

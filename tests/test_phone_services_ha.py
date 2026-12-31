@@ -59,7 +59,7 @@ async def test_public_entry_setup_starts_ldap_and_privately_configures_native(ph
         assert server is not None and server.port
         configure = [data for action, data in lab.sent if action == "configure_directory"]
         assert configure and configure[-1] == dict(server="127.0.0.1", port=server.port,
-            base_dn="ou=phonebook,dc=voip", bind_dn="uid={username},ou=accounts,ou=phonebook,dc=voip",
+            base_dn="ou=phonebook,dc=voip", bind_dn="uid={username},ou=espbooks,ou=phonebook,dc=voip",
             account_id="ha", tls=False, enabled=True)
         assert any(action == "refresh_ldap_directory" for action, _data in lab.sent)
         assert not lab.events

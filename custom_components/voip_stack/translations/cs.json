@@ -610,7 +610,6 @@
     },
     "error": {
       "phone_quick_unavailable": "Účet nebo telefonní seznam není dostupný. Zkontrolujte vybranou linku a zkuste to znovu.",
-      "phone_quick_reserved": "Tato pozice sleduje účet. Vyberte jinou pozici nebo nejprve upravte tlačítka.",
       "phone_quick_changed": "Telefon nebo oblíbené účtu se změnily. Znovu zkontrolujte pozice.",
       "sip_rtp_port_conflict": "SIP a RTP musí používat různé porty.",
       "invalid_sip_public_address": "Pro přístup přes internet nastavte externí adresu URL Home Assistantu nebo zadejte platnou veřejnou adresu IPv4/IPv6 či název hostitele DDNS. Pokud zadáváte server DNS, použijte jeho adresu IPv4/IPv6.",
@@ -715,7 +714,6 @@
     },
     "abort": {
       "phone_quick_unavailable": "Účet nebo telefonní seznam není dostupný. Zkontrolujte vybranou linku a zkuste to znovu.",
-      "phone_quick_reserved": "Tato pozice sleduje účet. Vyberte jinou pozici nebo nejprve upravte tlačítka.",
       "phone_quick_changed": "Telefon nebo oblíbené účtu se změnily. Znovu zkontrolujte pozice.",
       "reconfigure_successful": "VoIP Stack byl úspěšně překonfigurován.",
       "already_configured": "VoIP Stack je již nakonfigurován.",
@@ -850,10 +848,12 @@
             "quick_contacts": {
               "name": "Oblíbené",
               "data": {
-                "quick_order": "Pořadí na kartách a telefonech"
+                "quick_order": "Oblíbené v pořadí",
+                "quick_reset": "Obnovit výchozí seznam"
               },
               "data_description": {
-                "quick_order": "Přetažením změníte pořadí. Nové sdílené oblíbené se budou nadále zobrazovat."
+                "quick_order": "Karty, telefony ESP a stolní telefony tohoto účtu zobrazují tento seznam v tomto pořadí. Přetažením změníte pořadí, nepotřebné položky odeberte nebo přidejte další čísla. Nové telefony a služby se přidají na konec.",
+                "quick_reset": "Vrátí všechny telefony a služby, které tento účet najde. Kontakty ze seznamu zmizí."
               }
             },
             "voicemail_options": {
@@ -1021,6 +1021,7 @@
         "phone_mobile_missing": "Vyberte v kontaktech číslo propojené s tímto účtem.",
         "phone_mail_recipient": "Zkontrolujte odesílatele SMTP v Home Assistantu.",
         "quick_invalid": "Vyberte číslo pro každý řádek a odstraňte duplicity.",
+        "quick_changed": "Oblíbené se změnily, když byl tento formulář otevřený. Zkontrolujte seznam a uložte ho znovu.",
         "phone_mail_address": "Doplňte e-mail v kontaktech a znovu otevřete tento účet.",
         "phone_mail_sender": "Vyberte odesílatele",
         "phone_mail_requires_voicemail": "Před odesíláním nahrávek zapněte hlasovou schránku.",
@@ -1596,13 +1597,14 @@
           }
         },
         "bindings": {
-          "title": "Lines and programmable keys",
-          "description": "Dostupné linky SIP ({max_lines}) a programovatelná tlačítka ({max_keys}) pro tento profil.\n\n{quick_layout}",
+          "title": "Linky, oblíbené a tlačítka",
+          "description": "Dostupné linky SIP ({max_lines}) a programovatelná tlačítka ({max_keys}) pro tento profil.",
           "data": {
             "lines": "SIP lines",
-            "keys": "Programmable keys",
-            "inherit_favorites": "Převzít oblíbené položky účtu",
-            "quick_action": "Oblíbené na tomto telefonu",
+            "keys": "Programovatelná tlačítka",
+            "inherit_favorites": "Použít oblíbené z účtu",
+            "reset_favorites": "Obnovit oblíbené z účtu",
+            "copy_favorites": "Jednou zkopírovat oblíbené z účtu",
             "quick_line": "Účet pro oblíbené a telefonní seznam"
           },
           "sections": {
@@ -1630,8 +1632,9 @@
           },
           "data_description": {
             "keys": "Nová tlačítka se přidají na konec seznamu. Přetažením tlačítek můžete změnit jejich pořadí.",
-            "inherit_favorites": "Volná tlačítka se vyplní ve stejném pořadí jako na kartě SIP a na nástěnce. Změny se projeví automaticky. Před uložením zkontrolujte rozložení.",
-            "quick_action": "Chcete-li zachovat nastavení, ponechte pole prázdné. Při sledování se dostupná tlačítka aktualizují podle rychlých kontaktů účtu. Jednorázová kopie vytvoří ručně nastavená tlačítka. Před uložením zkontrolujte pozice.",
+            "inherit_favorites": "Tlačítka zobrazují oblíbené z účtu ve stejném pořadí a řídí se každou změnou. Co v seznamu přidáte, přesunete, změníte nebo odeberete, platí jen pro tento telefon.\n\n{quick_layout}",
+            "reset_favorites": "Vrátí se všechny oblíbené v pořadí účtu. Tlačítka přidaná pro tento telefon zůstanou na svém místě.",
+            "copy_favorites": "Na tomto modelu nemůže Home Assistant tlačítka mazat, takže se na něj pozdější změny oblíbených nepřenesou.",
             "quick_line": "Vyberte nastavenou linku. Na podporovaných telefonech používá sledovaný účet také telefonní seznam LDAP. Ručně nastavená tlačítka si ponechají své linky."
           }
         },
@@ -1758,7 +1761,7 @@
           "description": "[Otevřete nastavení telefonu]({provisioning_panel_url}) a zkopírujte adresu URL pro tento telefon.",
           "menu_options": {
             "user": "Nastavení a model telefonu",
-            "bindings": "Lines and key properties"
+            "bindings": "Linky, oblíbené a tlačítka"
           }
         },
         "quick_preview": {
@@ -1814,7 +1817,6 @@
         "invalid_account_person": "Vyberte osobu v Home Assistant nebo pole vymažte.",
         "phone_quick_changed": "Telefon nebo oblíbené účtu se změnily. Znovu zkontrolujte pozice.",
         "phone_quick_unavailable": "Účet nebo telefonní seznam není dostupný. Zkontrolujte vybranou linku a zkuste to znovu.",
-        "phone_quick_reserved": "Tato pozice sleduje účet. Vyberte jinou pozici nebo nejprve upravte tlačítka.",
         "phone_mail_recipient": "Zkontrolujte odesílatele SMTP v Home Assistantu.",
         "phone_mail_address": "Doplňte e-mail v kontaktech a znovu otevřete tento účet.",
         "phone_mail_sender": "Vyberte odesílatele",
@@ -2066,7 +2068,8 @@
           "overview_label": "Key {value}"
         },
         "function": {
-          "name": "Funkce"
+          "name": "Funkce",
+          "description": "Nechte prázdné pro automatickou volbu: stav telefonu u telefonu, rychlá volba u všeho ostatního."
         },
         "line": {
           "name": "Účet SIP pro toto tlačítko",
@@ -2075,13 +2078,17 @@
         },
         "target": {
           "name": "Jiný cíl z telefonního seznamu nebo číslo",
-          "description": "Pro rychlou volbu vyberte položku z telefonního seznamu nebo zadejte číslo. Pro sledování stavu telefonu (BLF) vyberte telefon v poli výše. Pro parkování hovoru zadejte parkovací pozici."
+          "description": "Vyberte položku z telefonního seznamu nebo zadejte číslo. Pro parkování zadejte parkovací pozici."
         },
         "label": {
-          "name": "Popisek tlačítka (volitelné)"
+          "name": "Popisek tlačítka"
         },
         "target_device": {
-          "name": "Telefon nebo fronta"
+          "name": "Telefon nebo fronta",
+          "description": "Zde vyberte telefon nebo frontu. Pro vše ostatní použijte další pole."
+        },
+        "detail": {
+          "name": "Platí pro"
         }
       }
     },
@@ -2343,21 +2350,20 @@
     "physical_phone_quick_action": {
       "options": {
         "page": "Stránka",
-        "follow": "Sledovat tento účet",
-        "copy": "Jednorázově zkopírovat",
-        "personalize": "Přizpůsobit tato tlačítka",
-        "restore": "Znovu sledovat tento účet",
-        "stop": "Přestat sledovat a vymazat automatická tlačítka",
-        "active": "Automatická tlačítka",
-        "manual": "Zachovaná ručně nastavená tlačítka",
-        "empty": "Prázdné",
+        "follow": "Použít oblíbené z účtu",
+        "copy": "Jednou zkopírovat oblíbené z účtu",
+        "stop": "Přestat používat oblíbené z účtu",
+        "active": "Oblíbené z účtu",
+        "manual": "Tlačítka jen pro tento telefon",
+        "own": "Jen tento telefon",
+        "own_note": "Toto tlačítko platí jen pro tento telefon. Oblíbené účtu se nezmění.",
+        "without": "Oblíbené odebrané z tohoto telefonu",
+        "free": "Volná tlačítka",
         "overflow": "Oblíbené bez volného tlačítka na tomto telefonu",
         "conflicts": "Již přiřazené nebo nekompatibilní",
-        "follow_notice": "Home Assistant bude spravovat všechny uvedené automatické pozice včetně prázdných. Změny rychlých kontaktů je mohou později vyplnit nebo vymazat bez dalšího potvrzení.",
-        "copy_notice": "Kopie vytvoří nezávislá ručně ovládaná tlačítka. V závislosti na profilu může být nutné je později vymazat přímo na telefonu.",
-        "personalize_notice": "Tato tlačítka budete moci upravovat. Změny účtu se na nich již neprojeví.",
-        "stop_notice": "Vymažou se pouze uvedené automatické pozice. Ručně nastavená tlačítka zůstanou na svém místě.",
-        "restore_notice": "Oblíbené účtu nahradí uvedené vlastní pozice včetně úprav. Prázdné pozice se mohou později automaticky vyplnit."
+        "follow_notice": "Oblíbené obsadí pozice uvedené výše. Pozdější změny účtu je aktualizují bez dalšího dotazu.",
+        "copy_notice": "Vzniknou samostatná tlačítka. K jejich pozdějšímu smazání může být potřeba nastavení telefonu.",
+        "stop_notice": "Smažou se tlačítka s oblíbenými. Tlačítka nastavená jen na tomto telefonu zůstanou."
       }
     },
     "forward_failure": {
@@ -4639,7 +4645,7 @@
     },
     "add_contact": {
       "name": "Přidat kontakt do telefonního seznamu",
-      "description": "Přidá nebo nahradí jeden ruční kontakt v centrálním telefonním seznamu JSON.",
+      "description": "Přidá nebo nahradí jeden ruční kontakt v centrálním telefonním seznamu JSON. Nový kontakt je zpočátku v oblíbených všech účtů SIP.",
       "fields": {
         "type": {
           "name": "Typ kontaktu"

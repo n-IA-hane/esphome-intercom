@@ -5,6 +5,7 @@ from dataclasses import asdict, replace
 import json
 from pathlib import Path
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 from homeassistant.helpers.selector import SelectSelector
@@ -308,9 +309,13 @@ async def test_provisioning_admin_and_trunk_selectors_keep_their_existing_scope(
 
 async def test_quick_manual_external_number_is_callable_from_a_group_and_an_action(phone_lab):
     from custom_components.voip_stack.ha.configuration.group_flow import destination_options
+    from custom_components.voip_stack.ha.contacts.quick import QuickLayout, QuickLists, source_prefix, token
     from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
     from custom_components.voip_stack.pbx.plan.routing import RouteAction
 
+    favorites = QuickLists()
+    favorites.set("desk", QuickLayout((f"{source_prefix('manual')}{token('courier')}.{token('+12025550144')}",)))
+    phone_lab.runtime.contacts = SimpleNamespace(quick=favorites)
     await register_actions(phone_lab.hass)
     entry = RosterEntry("courier", name="Courier", extension="412", number="+12025550144",
                         metadata={"contact_source": "manual"})

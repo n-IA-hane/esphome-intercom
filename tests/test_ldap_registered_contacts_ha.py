@@ -75,7 +75,7 @@ async def test_public_mobile_survives_peer_refresh_without_changing_its_audience
     await store.async_load()
     store.update_settings(home_region="IT")
     link = AccountLink(entry.entry_id, viewer_id(entry, f"sip:{username}"))
-    card = Contact(identity, "manual", name, account_links=(link,), quick_dial=False,
+    card = Contact(identity, "manual", name, account_links=(link,),
         share_override={"private": "inherit", "selected": "share", "imported": "share"}.get(mode, mode),
         visible_to=(viewer_id(entry, "sip:400"),) if mode == "selected" else (),
         directory_only=mode == "imported",
@@ -128,6 +128,8 @@ async def test_public_mobile_survives_peer_refresh_without_changing_its_audience
 
 @pytest.mark.parametrize("mode", ["shared", "private_number", "hidden_line", "selected", "hidden_card"])
 async def test_imported_contact_groups_only_the_viewers_visible_lines_and_numbers(phone_lab, mode):
+    from custom_components.voip_stack.ha.configuration.quick_contacts import esp_quick_items
+
     hass, entry, runtime = phone_lab.hass, phone_lab.entry, phone_lab.runtime
     name = "Marco Fittizio"
     for login, title in (("400", "Reception"), ("205", name), ("206", "Portatile studio")):
@@ -144,7 +146,7 @@ async def test_imported_contact_groups_only_the_viewers_visible_lines_and_number
     links = tuple(AccountLink(entry.entry_id, viewer_id(entry, f"sip:{login}")) for login in ("205", "206"))
     if mode == "hidden_line":
         store.set_destination_visibility(links[1].subentry_id, "hidden")
-    store.upsert_manual([Contact("marco", "manual", name, directory_only=True, quick_dial=False,
+    store.upsert_manual([Contact("marco", "manual", name, directory_only=True,
         share_override="hide" if mode == "hidden_card" else "share", account_links=links,
         visible_to=(viewer_id(entry, "sip:400"),) if mode == "selected" else (),
         numbers=(ContactNumber(NUMBER, label="cell"), ContactNumber("0212345678", label="home",
@@ -156,7 +158,8 @@ async def test_imported_contact_groups_only_the_viewers_visible_lines_and_number
         auth = PhoneAccountAuthenticator(hass, entry)
         server = LdapDirectoryServer(directory, auth.authenticate, authorize_callback=auth.valid,
             contact_book=lambda: directory.contact_book, viewer_for=lambda endpoint_id: viewer_id(entry, endpoint_id),
-            number_uri=lambda num: directory_number_uri(hass, num), esp_reserve_for=lambda principal: 0)
+            number_uri=lambda num: directory_number_uri(hass, num), esp_reserve_for=lambda principal: 0,
+            quick_for=lambda viewer: esp_quick_items(hass, viewer))
         by_name = equality("cn", name.encode())
         choices = ("voipSipAccount", "voipNumberLabel", "voipPreferredNumber")
         for login in ("400", "205"):
@@ -166,12 +169,13 @@ async def test_imported_contact_groups_only_the_viewers_visible_lines_and_number
             assert len(await lookup(by_name)) == (2 if listed else 1)
             grouped, = await lookup(by_name, *choices)
             quick = await desk(server, login, favorites=True)
-            favorite, = await quick(by_name, *choices, "voipQuickDialPosition")
-            assert favorite["telephonenumber"] == (b"205",)
+            favorites = await quick(by_name, *choices, "voipQuickDialPosition")
+            # The extension is a favorite of everybody else. The numbers of the person need their own star.
+            assert [row["telephonenumber"] for row in favorites] == ([(b"205",)] if login == "400" else [])
             if not listed:
                 assert grouped["telephonenumber"] == (b"205",)
                 assert not await lookup(equality("telephonenumber", NUMBER.encode()), *choices)
-                for row in (grouped, favorite):
+                for row in (grouped, *favorites):
                     assert not {"voipsipaccount", "voipnumberlabel", "voippreferrednumber"} & row.keys()
                 continue
             routes = {b"205 205", b"206 206"}
@@ -184,10 +188,7 @@ async def test_imported_contact_groups_only_the_viewers_visible_lines_and_number
             assert await lookup(equality("telephonenumber", b"+39" + NUMBER.encode()), *choices) == [grouped]
             # Browsing the whole book must not return a second row for the portable line.
             assert not any(row["cn"] == (b"Portatile studio",) for row in await lookup(None, *choices))
-            for row in (grouped, favorite):
-                if row is favorite and login == "205":
-                    assert "voipsipaccount" not in row  # Own SIP favorites do not gain alternative routes.
-                    continue
+            for row in (grouped, *favorites):
                 assert set(row.get("voipsipaccount", ())) == routes
                 labels = (b"cell " + NUMBER.encode(),)
                 assert row["voipnumberlabel"] == (labels if mode == "private_number" else (b"home 0212345678", *labels))

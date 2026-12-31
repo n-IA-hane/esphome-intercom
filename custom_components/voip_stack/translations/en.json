@@ -610,7 +610,6 @@
     },
     "error": {
       "phone_quick_unavailable": "The account or its phonebook is unavailable. Check the selected line and try again.",
-      "phone_quick_reserved": "This position follows the account. Choose another position or personalize the keys first.",
       "phone_quick_changed": "The phone or the account's favorites changed. Review the current positions again.",
       "sip_rtp_port_conflict": "SIP and RTP must use different ports.",
       "invalid_sip_public_address": "For Internet access, set Home Assistant's external URL or enter a valid public IPv4/IPv6 address or DDNS hostname. If you specify a DNS server, use its IPv4/IPv6 address.",
@@ -715,7 +714,6 @@
     },
     "abort": {
       "phone_quick_unavailable": "The account or its phonebook is unavailable. Check the selected line and try again.",
-      "phone_quick_reserved": "This position follows the account. Choose another position or personalize the keys first.",
       "phone_quick_changed": "The phone or the account's favorites changed. Review the current positions again.",
       "reconfigure_successful": "VoIP Stack reconfigured successfully.",
       "already_configured": "VoIP Stack is already configured.",
@@ -850,10 +848,12 @@
             "quick_contacts": {
               "name": "Favorites",
               "data": {
-                "quick_order": "Order on cards and phones"
+                "quick_order": "Favorites, in order",
+                "quick_reset": "Restore the default list"
               },
               "data_description": {
-                "quick_order": "Drag to reorder. New shared favorites still appear."
+                "quick_order": "Cards, ESP phones and desk phones of this account show this list in this order. Drag to reorder, remove what you do not need or add other numbers. New phones and services join at the end.",
+                "quick_reset": "Go back to every phone and service this account can find. Contacts leave the list."
               }
             },
             "voicemail_options": {
@@ -1021,6 +1021,7 @@
         "phone_mobile_missing": "Choose a number linked to this account in Contacts.",
         "phone_mail_recipient": "Check the SMTP sender in Home Assistant.",
         "quick_invalid": "Choose a number for each row and remove duplicates.",
+        "quick_changed": "The favorites changed while this form was open. Check the list and save again.",
         "phone_mail_address": "Add an email address in Contacts and reopen this account.",
         "phone_mail_sender": "Choose a sender",
         "phone_mail_requires_voicemail": "Enable voicemail before sending recordings.",
@@ -1596,13 +1597,14 @@
           }
         },
         "bindings": {
-          "title": "Lines and programmable keys",
-          "description": "Available SIP lines ({max_lines}) and programmable keys ({max_keys}) for this profile.\n\n{quick_layout}",
+          "title": "Lines, favorites and keys",
+          "description": "Available SIP lines ({max_lines}) and programmable keys ({max_keys}) for this profile.",
           "data": {
             "lines": "SIP lines",
             "keys": "Programmable keys",
-            "inherit_favorites": "Inherit account favorites",
-            "quick_action": "Favorites on this phone",
+            "inherit_favorites": "Use the account's favorites",
+            "reset_favorites": "Restore the account's favorites",
+            "copy_favorites": "Copy the account's favorites once",
             "quick_line": "Account for favorites and phonebook"
           },
           "sections": {
@@ -1630,8 +1632,9 @@
           },
           "data_description": {
             "keys": "New keys go at the end of the list. Drag keys to change their order.",
-            "inherit_favorites": "Fill free keys in the same order as the SIP card and Dashboard. Later changes update the keys automatically. Review the layout before saving.",
-            "quick_action": "Leave empty to keep the current setup. Follow updates the available keys when the account changes. Copy once creates manual keys. Review the positions before saving.",
+            "inherit_favorites": "The keys show the account's favorites in the same order and follow every change. Whatever you add, move, edit or remove in the list applies to this phone only.\n\n{quick_layout}",
+            "reset_favorites": "Every favorite comes back in the account's order. Keys you added for this phone stay in place.",
+            "copy_favorites": "Home Assistant cannot clear keys on this model, so later changes to the favorites do not reach it.",
             "quick_line": "Use one configured line. If the phone supports an LDAP phonebook, following uses the same account for it. Manual keys keep their own lines."
           }
         },
@@ -1758,7 +1761,7 @@
           "description": "[Open provisioning]({provisioning_panel_url}) to copy the URL for this phone.",
           "menu_options": {
             "user": "Phone settings and model",
-            "bindings": "Lines and key properties"
+            "bindings": "Lines, favorites and keys"
           }
         },
         "quick_preview": {
@@ -1814,7 +1817,6 @@
         "invalid_account_person": "Choose a Home Assistant person or clear the field.",
         "phone_quick_changed": "The phone or the account's favorites changed. Review the current positions again.",
         "phone_quick_unavailable": "The account or its phonebook is unavailable. Check the selected line and try again.",
-        "phone_quick_reserved": "This position follows the account. Choose another position or personalize the keys first.",
         "phone_mail_recipient": "Check the SMTP sender in Home Assistant.",
         "phone_mail_address": "Add an email address in Contacts and reopen this account.",
         "phone_mail_sender": "Choose a sender",
@@ -2066,7 +2068,8 @@
           "overview_label": "Key {value}"
         },
         "function": {
-          "name": "Function"
+          "name": "Function",
+          "description": "Leave it empty to choose automatically: phone status for a phone, speed dial for anything else."
         },
         "line": {
           "name": "SIP account used by this key",
@@ -2075,13 +2078,17 @@
         },
         "target": {
           "name": "Other directory destination or number",
-          "description": "For speed dial, choose a directory entry or enter a number. For phone status (BLF), choose the phone above. For parking, enter the slot."
+          "description": "Pick a directory entry or enter a number. For parking, enter the slot."
         },
         "label": {
-          "name": "Key label (optional)"
+          "name": "Key label"
         },
         "target_device": {
-          "name": "Phone or queue"
+          "name": "Phone or queue",
+          "description": "Pick a phone or a queue here. For anything else, use the next field."
+        },
+        "detail": {
+          "name": "Applies to"
         }
       }
     },
@@ -2343,21 +2350,20 @@
     "physical_phone_quick_action": {
       "options": {
         "page": "Page",
-        "follow": "Follow this account",
-        "copy": "Copy once",
-        "personalize": "Personalize these keys",
-        "restore": "Follow this account again",
-        "stop": "Stop following and clear automatic keys",
-        "active": "Automatic keys",
-        "manual": "Manual keys kept",
-        "empty": "Empty",
+        "follow": "Use the account's favorites",
+        "copy": "Copy the account's favorites once",
+        "stop": "Stop using the account's favorites",
+        "active": "Favorites of the account",
+        "manual": "Keys of this phone only",
+        "own": "This phone only",
+        "own_note": "This key stays on this phone. The account's favorites do not change.",
+        "without": "Favorites removed from this phone",
+        "free": "Free keys",
         "overflow": "Favorites that do not fit on this phone",
         "conflicts": "Already assigned or incompatible",
-        "follow_notice": "Home Assistant will manage all the listed automatic positions, including empty ones. Changes to this account can fill or clear those positions later without another prompt.",
-        "copy_notice": "This creates independent manual keys. Depending on the profile, clearing them later may require editing the phone itself.",
-        "personalize_notice": "These keys become editable and stop following changes to the account.",
-        "stop_notice": "This clears only the automatic positions shown above. Manual keys stay in place.",
-        "restore_notice": "This replaces the listed personalized positions, including edits, and follows the account again. Empty positions can fill automatically later."
+        "follow_notice": "Favorites fill the positions listed above. Later changes to the account update them without asking again.",
+        "copy_notice": "This creates independent keys. Clearing them later may require the phone's own settings.",
+        "stop_notice": "This clears the keys that show favorites. Keys set only on this phone stay in place."
       }
     },
     "forward_failure": {
@@ -4639,7 +4645,7 @@
     },
     "add_contact": {
       "name": "Add Phonebook Contact",
-      "description": "Add or replace one manual contact in the central JSON phonebook.",
+      "description": "Add or replace one manual contact in the central JSON phonebook. A new contact starts in the favorites of every SIP account.",
       "fields": {
         "type": {
           "name": "Contact type"

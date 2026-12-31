@@ -220,14 +220,14 @@ async def test_page_resume_visits_each_row_once_and_keeps_total_limit(server, mo
     for i in range(36):
         server.directory.upsert(ldap.RosterEntry(f"desk{i}", name=f"Desk {i}", extension=str(1100 + i)))
     generated = []
-    original = server.ranked_records
+    original = server.visible_records
 
     def counted(*args, **kwargs):
         for row in original(*args, **kwargs):
             generated.append(row[0])
             yield row
 
-    monkeypatch.setattr(server, "ranked_records", counted)
+    monkeypatch.setattr(server, "visible_records", counted)
 
     def read():
         client = ldap3.Connection(ldap3.Server("127.0.0.1", port=server.port, get_info=ldap3.NONE),

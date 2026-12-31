@@ -111,6 +111,18 @@ def test_registered_service_ui_text_has_native_translations(path: Path) -> None:
                 assert field["description"].strip(), f"{name}.{key}"
 
 
+def test_saved_settings_answer_with_the_translated_sentence_of_this_integration() -> None:
+    """Without a reason HA shows its own sentence, which many languages have only in English."""
+    calls = [(path.name, node.lineno, {keyword.arg for keyword in node.keywords})
+             for path in COMPONENT.rglob("*.py")
+             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+             if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "async_update_and_abort"]
+    assert calls and [call for call in calls if "reason" not in call[2]] == []
+    strings = json.loads(STRINGS.read_text(encoding="utf-8"))
+    for flow in (strings["config"], *strings["config_subentries"].values()):
+        assert flow["abort"]["reconfigure_successful"]
+
+
 @pytest.mark.parametrize("choice", [False, True])
 def test_legacy_account_camera_field_is_yaml_compatible_and_hidden_from_editor(choice):
     schemas = load_service_schemas()

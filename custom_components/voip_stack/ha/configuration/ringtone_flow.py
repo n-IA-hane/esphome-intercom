@@ -31,7 +31,8 @@ class RingtoneFlow(ConfigSubentryFlow):
                 errors["base"] = str(err)
             else:
                 if current is not None:
-                    return self.async_update_and_abort(entry, current, data=profile, title=profile["name"])
+                    return self.async_update_and_abort(entry, current, data=profile, title=profile["name"],
+                        reason="reconfigure_successful")
                 return self.async_create_entry(title=profile["name"], data=profile)
         media = values.get("media")
         if media and isinstance(media, str):

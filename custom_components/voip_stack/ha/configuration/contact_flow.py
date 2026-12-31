@@ -87,6 +87,7 @@ class ContactSubentryFlowHandler(ConfigSubentryFlow):
                         self._current,
                         data=data,
                         title=contact.display_name,
+                        reason="reconfigure_successful",
                     )
                 return self.async_create_entry(
                     title=contact.display_name,

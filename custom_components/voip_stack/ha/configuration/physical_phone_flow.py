@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from math import inf
 import re
 import time
 
@@ -25,7 +26,10 @@ from .const import DOMAIN
 from .device_selection import selection_device_picker, selection_device_refs
 from .destination_visibility import viewer_id
 from .phone_enrollment import yealink_sync_profile
-from .physical_phone_quick import account_layout, available_actions, following, preview_keys
+from .physical_phone_quick import (
+    account_layout, favorite_destinations, favorites_action, following, key_positions, position_order,
+    preview_keys, reached, released_keys,
+)
 from .group_config import group_records
 from .phone_config import _add_phone_subentry, endpoint_from_data, validate_sip_account_namespace
 from .account_records import phone_subentries, phone_subentry_data
@@ -54,41 +58,98 @@ _EDITABLE_IDENTITY = _IDENTITY_FIELDS | _PROFILE_FIELDS | {"admin_username", "ad
 
 
 _KEY_ORIGIN = "_original_slot"
+_KEY_DETAIL = "detail"
+_FAVORITE = "_favorite"
 
 
 def _provisioning_link(record: ConfigSubentry) -> dict[str, str]:
     return {"provisioning_panel_url": "/" + provisioning_panel_route(record)}
 
 
+def _plain(text):
+    """A name as written. HA reads this text as Markdown."""
+    return re.sub(r"([!-/:-@\[-`{-~])", r"\\\1", " ".join(str(text).split()))
+
+
+def _address(item):
+    """The number, extension or SIP address a favorite calls."""
+    return item.get("extension") or item.get("number") or item.get("sip_uri") or ""
+
+
 class _PhysicalKeyRowsSelector(ObjectSelector):
     """Accept physical positions on the wire and expose only useful editor choices."""
 
-    def __init__(self, config, line_options):
+    def __init__(self, config, line_options, *, named=False, own=None):
         super().__init__(config)
         self.line_options = line_options
+        self.named = named
+        self.own = own
 
     def serialize(self):
         serialized = super().serialize()
         fields = serialized["selector"]["object"]["fields"]
         del fields[_KEY_ORIGIN]
-        if not fields["slot"].get("required"):
+        if not self.named:
             del fields["slot"]
         if len(self.line_options) > 1:
             fields["line"] = {"required": True, "selector": {"select": {
                 "options": self.line_options, "mode": "dropdown"}}}
         else:
             del fields["line"]
+        if self.own:
+            # A row shows its name, so the browser asks for one. A new row starts as a key of this phone.
+            text, note = self.own
+            fields["label"]["required"] = True
+            fields[_KEY_DETAIL] = {"selector": {"constant": {"value": text, "label": note}}, "default": text}
         return serialized
 
 
-def _ordered_keys(rows, anchors, caps, reserved=()):
+def _ordered_keys(rows, anchors, caps, followed=None):
+    """Give each row the key at its place in the list, around the account's favorites.
+
+    Favorites fill their keys without gaps, so a row listed before one of them sits exactly
+    there. Rows after the last favorite are placed as on a phone that follows nobody.
+    """
+    taken = {key["slot"] for key in anchors}
+    if len(taken) != len(anchors):
+        raise ValueError("invalid_phone_key")
+    if followed is not None:
+        # A chosen position wins. The key that was there keeps its place in the list.
+        rows = [{name: value for name, value in row.items() if name != "slot" or value not in taken} for row in rows]
+    functions = caps.get("functions", ())
+    slots = sorted((slot for slot in caps.get("key_slots", ())
+                    if not slot.get("reserved") and str(slot["slot"]) not in taken), key=position_order)
+    while favorites := [index for index, row in enumerate(rows) if _FAVORITE in row]:
+        placed, free = [], iter(slots)
+        for row in rows[:favorites[-1] + 1]:
+            slot = next((slot for slot in free if row["function"] in slot.get("functions", functions)
+                         and (_FAVORITE not in row or str(slot["slot"]) in followed)), None)
+            if slot is None:
+                break
+            if _FAVORITE not in row:
+                placed.append({**row, "slot": str(slot["slot"])})
+        else:
+            free = list(free)
+            left = {str(slot["slot"]) for slot in free}
+            tail = [{name: value for name, value in row.items() if name != "slot" or value in left}
+                    for row in rows[favorites[-1] + 1:]]
+            try:
+                tail = _place_keys(tail, [], {**caps, "key_slots": free})
+                return canonical_physical_keys([*anchors, *placed, *tail])
+            except ValueError as error:
+                if str(error) != "phone_key_unsupported":
+                    raise
+        # No key is left for a row of this phone. The last favorite gives up its own.
+        del rows[favorites[-1]]
+    return _place_keys(rows, anchors, caps)
+
+
+def _place_keys(rows, anchors, caps):
     """Map the submitted order onto existing positions and any compatible new ones."""
     explicit = [int(key["slot"]) for key in (*rows, *anchors) if "slot" in key]
     occupied = set(explicit)
     if len(occupied) != len(explicit):
         raise ValueError("invalid_phone_key")
-    if occupied.intersection(map(int, reserved)):
-        raise ValueError("phone_quick_reserved")
     if not rows:
         return anchors
     if len(explicit) == len(rows) + len(anchors):
@@ -102,7 +163,7 @@ def _ordered_keys(rows, anchors, caps, reserved=()):
     placements = {0: (0, ())}
     for slot in sorted(caps.get("key_slots", ()), key=lambda item: int(item["slot"])):
         number = int(slot["slot"])
-        if number in fixed or str(number) in reserved:
+        if number in fixed or slot.get("reserved") and number not in required:
             continue
         following = {} if number in required else placements.copy()
         functions = slot.get("functions", caps.get("functions", ()))
@@ -118,6 +179,10 @@ def _ordered_keys(rows, anchors, caps, reserved=()):
     positions = placements[len(rows)][1]
     assigned = [{**row, "slot": str(number)} for row, number in zip(rows, positions, strict=True)]
     return canonical_physical_keys([*assigned, *anchors])
+
+
+def _filled(row):
+    return {name: value for name, value in row.items() if value not in (None, "")}
 
 
 def _readable_refs(names, *, reserved=None):
@@ -160,6 +225,10 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         self._functions = {}
         self._selector_labels = {}
         self._rendered_key_slots = set()
+        self._favorite_rows = None
+        self._key_names = {}
+        self._row_names = {}
+        self._phones = set()
         self._quick_lines = {}
         self._preview = None
 
@@ -260,7 +329,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                     raise ValueError("invalid_phone_configuration")
                 self._draft.update(edits)
         data = self._validate_phone()
-        if self._current is None and data["lines"] and available_actions(data, self._profile) == ["follow"]:
+        if self._current is None and data["lines"] and favorites_action(data, self._profile) == "follow":
             entry = self._get_entry()
             owner = viewer_id(entry, data["lines"][0]["endpoint_id"])
             directory = getattr(entry.runtime_data, "directory", None)
@@ -480,6 +549,8 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
     def _canonical_bindings(self, user_input):
         selection = self._draft.get("quick_keys") or {}
         converted = set(selection.get("slots", ())) if not following(self._draft) else set()
+        shown = self._favorite_rows or {}
+        without = selection.get("without", [])
         if "line" in user_input or "key" in user_input:
             line, key = user_input.get("line", {}), dict(user_input.get("key", {}))
             if queue := key.pop("queue_device", None):
@@ -519,8 +590,8 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         if len(bound_lines) != len(lines) or any(int(slot) > max_lines for slot in bound_lines):
             raise ValueError("phone_line_unsupported")
         if not lines and managed_keys_lose_owner(self._previous(), self._profile, lines):
-            return lines, []
-        named = self._named_positions()
+            return lines, [], without
+        named = self._named_positions() and self._favorite_rows is None
         for raw in raw_keys:
             key = {name: raw[name] for name in ("function", "target", "label") if name in raw}
             origin = raw.get(_KEY_ORIGIN)
@@ -528,6 +599,9 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 if not isinstance(origin, str) or origin not in self._rendered_key_slots or origin in origins:
                     raise ValueError("invalid_phone_key_order")
                 origins.add(origin)
+            if origin in shown and _filled(raw) == _filled(shown[origin][0]):
+                ordered.append({"function": shown[origin][1]["function"], _FAVORITE: origin})
+                continue
             slot = raw.get("slot", origin)
             if slot is not None:
                 key["slot"] = physical_slot(slot)
@@ -539,7 +613,8 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 self._draft["lines"] = lines
                 raise ValueError("phone_key_line_required")
             key["line"] = physical_slot(line)
-            key["function"] = self._functions.get(key.get("function"), key.get("function"))
+            automatic = not key.get("function")
+            key["function"] = self._functions.get(key.get("function"), key.get("function")) or "speed_dial"
             device, other = raw.get("target_device"), key.get("target")
             if device:
                 if device not in self._target_devices or other:
@@ -549,6 +624,11 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 key["target"] = self._other_targets.get(other, other)
             if key["function"] in {"queue_login", "queue_pause"} and "target" in key:
                 key["target"] = self._queue_control_refs.get(key["target"], key["target"])
+            if automatic and key.get("target") in self._phones and "blf" in self._functions.values():
+                # A favorite lights up for a phone. So does a key added here.
+                key["function"] = "blf"
+            if self._favorite_rows is not None and self._given_name(key, origin):
+                key["label"] = ""
             if origin in converted and key["line"] == selection["line"] and key["function"] in {"blf", "speed_dial"}:
                 key["_converted"] = True
             if named:
@@ -559,8 +639,45 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 ordered.append(key)
             else:
                 anchored.append(key)
-        reserved = selection["slots"] if following(self._draft) else ()
-        return lines, _ordered_keys(ordered, anchored, self._profile["capabilities"], reserved)
+        ordered, changed = self._settle_favorites(ordered, anchored)
+        followed = None if self._favorite_rows is None else {
+            *selection["slots"], *(key["slot"] for key in self._draft["keys"])
+        }.intersection(key_positions(self._draft, self._profile, automatic=True))
+        return lines, _ordered_keys(ordered, anchored, self._profile["capabilities"], followed), [
+            *without, *(key for key in changed if key not in without)]
+
+    def _settle_favorites(self, rows, anchored):
+        """Favorites left in the account's order keep following it. Any other change stays on this phone."""
+        if (shown := self._favorite_rows) is None:
+            return rows, []
+        entry = self._get_entry()
+        runtime = entry.runtime_data
+        rank = {slot: index for index, slot in enumerate(shown)}
+        # Moving a row moves only that row: the longest run still in the account's order stays.
+        runs = {}
+        for slot in (row[_FAVORITE] for row in rows if _FAVORITE in row):
+            runs[slot] = [*max((run for run in runs.values() if rank[run[-1]] < rank[slot]), key=len, default=()), slot]
+        kept = max(runs.values(), key=len, default=())
+        settled = []
+        for row in rows:
+            slot = row.get(_FAVORITE)
+            settled.append(row if slot is None or slot in kept else shown[slot][1])
+        # A key of this phone replaces the favorite that calls the same destination.
+        own = {reached(runtime, row) for row in (*settled, *anchored) if _FAVORITE not in row}
+        settled = [row for row in settled if _FAVORITE not in row or reached(runtime, shown[row[_FAVORITE]][1]) not in own]
+        changed = [item["key"] for slot, (_shown, _key, item) in shown.items() if slot not in kept]
+        # Removing that key removes the destination. Its favorite must not come back in the same place.
+        if lost := {reached(runtime, key) for key in self._draft["keys"]} - own:
+            favorites = favorite_destinations(self.hass, entry, self._draft["quick_keys"]["account"])
+            changed += [favorites[target] for target in lost if target in favorites]
+        return settled, changed
+
+    def _given_name(self, key, origin):
+        """Whether a row still shows the name of its destination, which it follows when it changes."""
+        name, target = key.get("label"), key.get("target")
+        shown, unnamed = self._row_names.get(origin, (None, None))
+        # A name the form filled in belongs to the former destination, not to the one chosen instead.
+        return name == self._key_names.get(target, target) or name == shown and (unnamed is None or target != unnamed)
 
     def _named_positions(self):
         """Only integrations declaring named physical keys require an explicit choice."""
@@ -580,14 +697,24 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             previous=self._previous(), current_subentry_id=self._current.subentry_id if self._current else None,
             account_drafts=self._accounts)
 
-    def _binding_schema(self, *, retry_keys=None):
+    def _followed_layout(self):
+        """What the followed keys show now, or None while the account's list cannot be read."""
+        selection = following(self._draft)
+        if not selection or self._accounts or self._current is None:
+            return None
+        try:
+            return account_layout(self.hass, self._get_entry(), self._draft, self._profile, selection)
+        except ValueError:
+            return None
+
+    def _binding_schema(self, layout=None, *, retry_keys=None):
         caps = self._profile["capabilities"]
         accounts = {**self._phone_accounts(), **self._accounts}
         self._account_devices = self._selection_devices(accounts)
         registry = getattr(getattr(self._get_entry(), "runtime_data", None), "endpoints", None)
         targets = {endpoint.endpoint_id: endpoint.name for endpoint in getattr(registry, "endpoints", ())}
         targets.update({ref: item["name"] for ref, item in accounts.items() if ref not in targets})
-        phones = set(targets)
+        phones = self._phones = set(targets)
         runtime = self._validation_runtime()
         dial_targets = programmable_dial_targets(runtime)
         queues = group_records(self._get_entry(), "queue")
@@ -614,6 +741,8 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             if ref and (key["function"] in {"blf", "queue_login", "queue_pause"} or (
                     key["function"] == "speed_dial" and not re.fullmatch(r"[+*#0-9]+", ref))):
                 targets.setdefault(queue_dial_refs.get(ref, ref), unavailable)
+        self._key_names = {**targets, **{identity: targets[ref] for identity, ref in queue_dial_refs.items()
+                                         if ref in targets}}
         account_device_refs = set(self._account_devices.values())
         target_device_refs = set(self._target_devices.values())
         self._other_accounts = _readable_refs(
@@ -642,8 +771,12 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
 
         lines = displayed_rows(self._draft.get("lines", []), "endpoint_id", self._account_devices,
                                "account_device", self._other_accounts)
-        keys = displayed_rows(self._draft.get("keys", []), "target", self._target_devices,
-                              "target_device", self._other_targets, queue_dial_refs)
+        def key_rows(rows):
+            return displayed_rows(rows, "target", self._target_devices, "target_device",
+                                  self._other_targets, queue_dial_refs)
+
+        keys = key_rows(self._draft.get("keys", []))
+        self._favorite_rows, self._row_names = None, {}
         account_fields = {}
         if self._account_devices:
             account_fields["account_device"] = {"selector": self._device_selector(self._account_devices)}
@@ -663,15 +796,24 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             extension = account.get("extension") if account else ""
             label = f"{name} ({extension})" if extension and extension != name else name
             line_options.append({"value": binding["slot"], "label": f"{label} · {binding['slot']}"})
+        slots = caps.get("key_slots", [])
+        if layout:
+            keys += key_rows(layout.keys)
+            order = {str(slot["slot"]): position_order(slot) for slot in slots}
+            keys.sort(key=lambda key: order.get(key["slot"], (inf,)))
         self._rendered_key_slots = {key["slot"] for key in keys}
         for key in keys:
             key[_KEY_ORIGIN] = key["slot"]
             key["function"] = self._option_label("physical_phone_key_function", key["function"])
-        slots = caps.get("key_slots", [])
         options = [str(item["slot"]) for item in slots]
         named = self._named_positions()
         if named:
             options = [{"value": str(item["slot"]), "label": item.get("label") or str(item["slot"])} for item in slots]
+        positions = {"slot": {"required": named and not layout, "selector": SelectSelector({"options": options})}}
+        # The rows of a phone that follows its account read like the account's list.
+        listed = {"label_field": "label", "description_field": _KEY_DETAIL} if layout else {}
+        if layout:
+            self._describe_keys(keys, layout)
         return vol.Schema({
             vol.Required("lines", default=lines): ObjectSelector({
                 "multiple": True,
@@ -680,17 +822,46 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                     **account_fields,
                     "transport": {"selector": SelectSelector({"options": list(PHYSICAL_LINE_TRANSPORTS)})},
                 }}),
+            # Any other row joins its fields in this order. HA cuts the end on a small screen, so the name leads.
             vol.Required("keys", default=keys if retry_keys is None else retry_keys): _PhysicalKeyRowsSelector({
-                "multiple": True,
+                "multiple": True, **listed,
                 "translation_key": "physical_phone_keys", "fields": {
                     _KEY_ORIGIN: {"selector": TextSelector()},
-                    "slot": {"required": named, "selector": SelectSelector({"options": options})},
-                    "function": {"required": True, "selector": SelectSelector({"options": list(self._functions)})},
-                    "line": {"selector": SelectSelector({"options": line_slots})},
-                    **target_fields,
+                    **({} if listed else positions),
                     "label": {"selector": TextSelector()},
-                }}, line_options),
+                    **target_fields,
+                    "function": {"selector": SelectSelector({"options": list(self._functions)})},
+                    "line": {"selector": SelectSelector({"options": line_slots})},
+                    **({**positions, _KEY_DETAIL: {"selector": TextSelector()}} if listed else {}),
+                }}, line_options, named=named,
+                own=(self._quick_label("own"), self._quick_label("own_note")) if listed else None),
         })
+
+    def _describe_keys(self, keys, layout):
+        """Name every row and tell the keys of this phone from the account's favorites."""
+        directory = self._get_entry().runtime_data.directory
+        own = {key["slot"]: key for key in self._draft["keys"]}
+        favorites = {key["slot"]: (key, item) for key, item in zip(layout.keys, layout.items, strict=True)}
+        self._favorite_rows = {}
+        for row in keys:
+            slot = row["slot"]
+            if slot in favorites:
+                key, item = favorites[slot]
+                row.update(label=item["name"], **{_KEY_DETAIL: _address(item)})
+                # A favorite moves with the account's list. Only a key of this phone has its own position.
+                del row["slot"]
+                # Only a number the directory cannot name needs its label saved. The others follow a rename.
+                unnamed = item.get("number") and directory.resolve(item["number"]) is None
+                self._row_names[slot] = (item["name"], key["target"] if unnamed else None)
+                self._favorite_rows[slot] = (dict(row), key if unnamed else {**key, "label": ""}, item)
+                continue
+            target, function = own[slot].get("target"), own[slot]["function"]
+            if not row.get("label"):
+                row["label"] = self._key_names.get(target, target) or row["function"]
+                self._row_names[slot] = (row["label"], None)
+            row[_KEY_DETAIL] = self._quick_label("own")
+            if function not in {"blf", "speed_dial"}:
+                row[_KEY_DETAIL] += f" · {row['function']}"
 
     def _single_binding_schema(self, lines, keys, functions, queues, account_fields, phones, dial_targets):
         # A single physical position can be edited inline with HA's normal device field.
@@ -755,103 +926,93 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
     def _quick_label(self, value):
         return self._option_label("physical_phone_quick_action", value)
 
-    def _layout_text(self, selection, layout, manual, *, replaced=()):
+    def _layout_text(self, selection, layout, manual, *, listed=False):
         labels = {}
         for pos in self._profile["capabilities"]["key_slots"]:
             slot = str(pos["slot"])
             labels[slot] = pos.get("label") or slot
             if pos.get("page") and pos.get("position"):
                 labels[slot] = f"{self._quick_label('page')} {pos['page']} · {pos['position']}"
-        previous = {key["slot"]: key for key in replaced}
+        own = {key["slot"] for key in manual}
         assigned = {key["slot"]: key for key in layout.keys}
-        rows = []
+        rows, free = [], 0
         for slot in selection["slots"]:
-            key = assigned.get(slot)
-            value = self._quick_label("empty")
-            if key:
-                function = self._option_label("physical_phone_key_function", key["function"])
-                value = f"{key['label']} · {function}"
-            if old := previous.get(slot):
-                old_label = old.get("label") or old.get("target") or self._option_label(
-                    "physical_phone_key_function", old["function"])
-                value = f"{old_label} → {value}"
-            rows.append(f"- {labels[slot]} · {value}".replace(chr(96), "'"))
-        if manual:
-            kept = ", ".join(str(labels[key["slot"]]) for key in manual)
+            if slot in own:
+                continue
+            if not (key := assigned.get(slot)):
+                free += 1
+                continue
+            if listed:
+                continue
+            function = self._option_label("physical_phone_key_function", key["function"])
+            rows.append(f"- {_plain(labels[slot])} · {_plain(key['label'])} · {function}")
+        if free:
+            rows.append(f"- {self._quick_label('free')} · {free}")
+        if manual and not listed:
+            kept = ", ".join(_plain(labels[key["slot"]]) for key in manual)
             rows.append(f"- {self._quick_label('manual')} · {kept}")
         if layout.conflicts:
             rows.append(f"- {self._quick_label('conflicts')} · {layout.conflicts}")
-        if layout.overflow:
-            rows.append(f"\n**{self._quick_label('overflow')} · {len(layout.overflow)}**")
-            # Bound the form even if an entire address book was marked for quick dial.
-            for item in layout.overflow[:24]:
-                detail = item.get("number") or item.get("extension") or ""
-                caption = " · ".join(filter(None, (item.get("name") or item["id"], detail)))
-                caption = " ".join(caption.split()).replace(chr(96), "'")
-                rows.append(f"- `{caption}`")
-            if len(layout.overflow) > 24:
-                rows.append(f"- +{len(layout.overflow) - 24}")
+        for title, items in (("without", layout.removed), ("overflow", layout.overflow)):
+            if not items:
+                continue
+            rows.append(f"\n**{self._quick_label(title)} · {len(items)}**")
+            # Bound the form even if an entire address book is in the list.
+            for item in items[:24]:
+                rows.append(f"- {_plain(' · '.join(filter(None, (item.get('name') or item['id'], _address(item)))))}")
+            if len(items) > 24:
+                rows.append(f"- +{len(items) - 24}")
         return "\n".join(rows)
 
-    def _quick_schema(self, schema):
-        actions = available_actions(self._draft, self._profile)
+    def _quick_schema(self, schema, layout):
+        action = favorites_action(self._draft, self._profile)
         ldap = "ldap" in self._profile["capabilities"].get("functions", ())
-        if not (actions or ldap) or self._accounts or self._current is None:
+        if not (action or ldap) or self._accounts or self._current is None:
             return schema, ""
         entry = self._get_entry()
         self._quick_lines = {row["slot"]: owner for row in self._draft.get("lines", ())
                              if (owner := viewer_id(entry, row["endpoint_id"]))}
-        inherit = actions == ["follow"]
-        if not self._quick_lines and not inherit:
+        if not self._quick_lines and action != "follow":
             return schema, ""
-        fields = {}
-        if inherit:
-            fields[vol.Optional("inherit_favorites", default=False)] = BooleanSelector()
-        elif actions:
-            fields[vol.Optional("quick_action")] = SelectSelector({
-                "options": actions, "mode": "dropdown", "translation_key": "physical_phone_quick_action"})
+        selected = following(self._draft)
+        fields, switch = {}, {"follow": "inherit_favorites", "copy": "copy_favorites"}.get(action)
+        if switch:
+            fields[vol.Optional(switch, default=bool(selected))] = BooleanSelector()
+        if selected and selected.get("without"):
+            fields[vol.Optional("reset_favorites", default=False)] = BooleanSelector()
         previous = self._draft.get("quick_keys") or {}
         self._quick_primary = previous.get("line", next(iter(self._quick_lines), ""))
         options = [{"value": slot, "label": f"{entry.subentries[owner].title} · {slot}"}
                    for slot, owner in self._quick_lines.items()]
-        if len(options) > 1 and not following(self._draft):
+        if len(options) > 1 and not selected:
             field = vol.Optional("quick_line", description={"suggested_value": self._quick_primary})
             if not ldap:
-                visible = ({"field": "inherit_favorites", "operator": "in", "value": [True]} if inherit else
-                           {"field": "quick_action", "operator": "in", "value": ["copy", "restore"]})
-                field = visible_optional("quick_line", description=field.description, visible=visible)
+                field = visible_optional("quick_line", description=field.description,
+                                         visible={"field": switch, "operator": "in", "value": [True]})
             fields[field] = SelectSelector({"options": options, "mode": "dropdown"})
         summary = ""
-        if selected := following(self._draft):
-            # Only manual rows go through the editable selector.
-            if not self._draft["keys"] and len(selected["slots"]) == len(self._profile["capabilities"]["key_slots"]):
-                schema = vol.Schema({k: v for k, v in schema.schema.items() if k.schema not in {"key", "keys"}})
-            try:
-                layout = account_layout(self.hass, entry, self._draft, self._profile, selected)
+        if selected and layout is None:
+            summary = self._option_label("physical_phone_accounts", "unavailable")
+        elif selected:
+            listed = self._favorite_rows is not None
+            summary = self._layout_text(selected, layout, self._draft["keys"], listed=listed)
+            if not listed:
                 name = entry.subentries[selected["account"]].title
-                summary = f"**{self._quick_label('active')} · {name}**\n" + self._layout_text(selected, layout, [])
-            except ValueError:
-                summary = self._option_label("physical_phone_accounts", "unavailable")
-        if inherit:
-            # Put the account controls immediately above the editable manual keys.
-            manual = {k: v for k, v in schema.schema.items() if k.schema in {"key", "keys"}}
-            lines = {k: v for k, v in schema.schema.items() if k not in manual}
-            return vol.Schema({**lines, **fields, **manual}), summary
-        return schema.extend(fields), summary
+                summary = f"**{self._quick_label('active')} · {_plain(name)}**\n{summary}"
+        # The switch comes right before the keys it fills.
+        own = {k: v for k, v in schema.schema.items() if k.schema in {"key", "keys"}}
+        lines = {k: v for k, v in schema.schema.items() if k not in own}
+        return vol.Schema({**lines, **fields, **own}), summary
 
     def _review_quick(self, data, user_input, confirmation):
         action = user_input["quick_action"]
         # A submitted line can have moved or changed owner since the form opened.
-        current = following(data)
-        line = current["line"] if current else user_input.get("quick_line", self._quick_primary)
-        account = current["account"] if current else self._quick_lines.get(line)
+        line = user_input.get("quick_line", self._quick_primary)
         proposed, selection, layout = preview_keys(self.hass, self._get_entry(), data, self._profile,
-                                                   action, line, account)
-        manual = [key for key in data["keys"] if key["slot"] not in selection["slots"]]
+                                                   action, line, self._quick_lines.get(line))
         account = self._get_entry().subentries[selection["account"]].title
-        previous = data["keys"] if action == "restore" else ()
-        preview = {"action": self._quick_label(action), "account": f"{account} · {selection['line']}",
-                   "layout": self._layout_text(selection, layout, manual, replaced=previous),
+        preview = {"action": self._quick_label(action), "account": f"{_plain(account)} · {selection['line']}",
+                   "layout": self._layout_text(selection, layout, data["keys"]),
                    "notice": self._quick_label(action + "_notice")}
         witness = selection, layout, preview
         if confirmation == witness:
@@ -859,7 +1020,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         self._preview = user_input, witness
         return None, self.async_show_form(step_id="quick_preview", last_step=True,
             description_placeholders=preview, errors={"base": "phone_quick_changed"} if confirmation else {},
-            data_schema=vol.Schema({vol.Required("confirm", default=False): BooleanSelector()}))
+            data_schema=vol.Schema({vol.Required("confirm", default=True): BooleanSelector()}))
 
     async def async_step_quick_preview(self, user_input=None):
         values, witness = self._preview
@@ -898,7 +1059,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 return self.async_abort(reason="phone_catalog_unavailable")
         if user_input is not None:
             try:
-                lines, keys = self._canonical_bindings(user_input)
+                lines, keys, without = self._canonical_bindings(user_input)
                 if self._current is not None:
                     self._draft = physical_phone_data(self._current)
                 self._draft.update(lines=lines, keys=keys)
@@ -908,7 +1069,20 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                         self._draft["quick_keys"] = {**selection, "slots": copied}
                     else:
                         self._draft["quick_keys"] = {**selection, "mode": "directory", "slots": []}
-                if user_input.get("inherit_favorites"):
+                wanted = user_input.get("inherit_favorites", bool(following(self._draft)))
+                if selected := following(self._draft):
+                    if user_input.get("reset_favorites"):
+                        entry = self._get_entry()
+                        favorites = favorite_destinations(self.hass, entry, selected["account"])
+                        self._draft["keys"] = [key for key in keys if reached(entry.runtime_data, key) not in favorites]
+                        without = []
+                    self._draft["quick_keys"] = {
+                        **{name: value for name, value in selected.items() if name != "without"},
+                        "slots": released_keys(physical_phone_data(self._current), self._draft, self._profile),
+                        **({"without": without} if without else {})}
+                    if not wanted:
+                        user_input = {**user_input, "quick_action": "stop"}
+                elif wanted or user_input.get("copy_favorites"):
                     # Resolve the current submission, including a first assignment
                     # or a replacement of the only line on this phone.
                     self._quick_lines = {row["slot"]: owner for row in lines
@@ -917,7 +1091,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                         raise ValueError("phone_quick_unavailable")
                     if self._quick_primary not in self._quick_lines:
                         self._quick_primary = next(iter(self._quick_lines))
-                    user_input = {**user_input, "quick_action": "follow"}
+                    user_input = {**user_input, "quick_action": "follow" if wanted else "copy"}
                 selected_line = user_input.get("quick_line")
                 if selected_line and not user_input.get("quick_action") and selected_line != self._quick_primary:
                     if selected_line not in self._quick_lines or following(self._draft):
@@ -927,7 +1101,8 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 if any(line.get("endpoint_id") == CREATE_ACCOUNT for line in lines):
                     return await self.async_step_account()
                 data = self._validate_phone()
-                if user_input.get("quick_action"):
+                # Without its line there is nothing left to stop.
+                if user_input.get("quick_action") and (user_input["quick_action"] != "stop" or following(data)):
                     data, preview = self._review_quick(data, user_input, confirmation)
                     if preview is not None:
                         return preview
@@ -956,6 +1131,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                     flow = self._account_flows[account["endpoint_id"]]
                     record = _add_phone_subentry(self.hass, self._get_entry(), data=account, title=account["name"],
                         draft=flow.account_draft)
+                    flow.save_new_favorites(record)
                     allowed = flow._allow_external_calls
                     if allowed is not None:
                         from .account_records import phone_endpoint_id
@@ -967,16 +1143,18 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 apply_account_bindings(self.hass, self._get_entry(), [(self._current, data)])
                 return self.async_abort(reason="reconfigure_successful",
                                         description_placeholders=_provisioning_link(self._current))
-        quick_layout = ""
+        quick_layout, layout = "", None
         try:
             await self._load_selector_labels()
             retry_keys = user_input.get("keys") if errors.get("base") == "phone_key_line_required" else None
-            schema = self._binding_schema(retry_keys=retry_keys)
-            schema, quick_layout = self._quick_schema(schema)
+            layout = self._followed_layout()
+            schema = self._binding_schema(layout, retry_keys=retry_keys)
+            schema, quick_layout = self._quick_schema(schema, layout)
         except ValueError as error:
             errors["base"] = self._error(error)
             schema = vol.Schema({})
-        return self.async_show_form(step_id="bindings", errors=errors, data_schema=schema, last_step=False,
+        # A phone that already follows its account is saved from here. A review comes first for the others.
+        return self.async_show_form(step_id="bindings", errors=errors, data_schema=schema, last_step=layout is not None,
             description_placeholders={"max_lines": str(self._profile["capabilities"]["max_lines"]),
                                       "quick_layout": quick_layout,
                                       "max_keys": str(len(self._profile["capabilities"].get("key_slots", [])))})

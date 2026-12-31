@@ -31,7 +31,7 @@ def flatten_form_sections(values, sections):
 class SectionedSchema(vol.Schema):
     """Present native sections while one existing flat schema validates input."""
 
-    def __init__(self, schema, sections, *, errors=None, error_key="invalid_section"):
+    def __init__(self, schema, sections, *, errors=None, opened=(), error_key="invalid_section"):
         self.flat_schema = schema
         self.sections = {name: set(fields) for name, fields in sections.items()}
         self.error_key = error_key
@@ -44,7 +44,7 @@ class SectionedSchema(vol.Schema):
                 remaining.pop(key)
             if children:
                 grouped[vol.Optional(name)] = section(vol.Schema(children), {
-                    "collapsed": not any(key in (errors or {}) for key in fields | {name}),
+                    "collapsed": name not in opened and not any(key in (errors or {}) for key in fields | {name}),
                 })
         super().__init__({**remaining, **grouped})
 

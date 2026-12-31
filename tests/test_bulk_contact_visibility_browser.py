@@ -65,7 +65,7 @@ def test_full_category_counts_separate_controls_and_bulk_actions_on_mobile_and_d
             handlers.list = async req => {
               const book = {...fixtures.pizza, visible_to: ["a", "b"], assignments: [
                 {key: "x", eligible: ["a", "b"], selected: ["b"]}]};
-              const queue = {...fixtures.desk, kind: "queue", source_id: "directory", directory_visibility: "book"};
+              const queue = {...fixtures.desk, kind: "queue", source_id: "directory", directory_visibility: "visible"};
               const groups = req.category === "all_services" || req.kind === "queue";
               return {visibility_revision: "current", quick_revision: "revision",
                 categories: {all: 904, phonebook: 903, groups: 1}, kinds: groups ? {queue: 1} : {address_book: 903, queue: 1},
@@ -120,6 +120,10 @@ def test_full_category_counts_separate_controls_and_bulk_actions_on_mobile_and_d
             if label == "Apply ringtone":
                 toolbar.get_by_role("combobox", name="Ringtone").select_option("chime")
             toolbar.get_by_role("button", name=label).click()
+            if label == "Remove from favorites":
+                stars = page.get_by_role("dialog", name=label)
+                stars.get_by_role("checkbox", name="John").uncheck()
+                stars.get_by_role("button", name="Review changes").click()
             dialog = page.get_by_role("dialog", name="Please confirm")
             expect(dialog).to_contain_text("902 selected")
             dialog.get_by_role("button", name=label).click()
@@ -127,7 +131,7 @@ def test_full_category_counts_separate_controls_and_bulk_actions_on_mobile_and_d
         preview, saved, tone, confirmed = calls(page, "bulk_presentation")
         assert saved == {**preview, "confirmation":"confirmed"}
         assert confirmed == {**tone, "confirmation":"confirmed"}
-        assert preview["quick_dial"] is False and tone["ringtone_id"] == "chime"
+        assert preview["favorite"] is False and preview["accounts"] == ["b"] and tone["ringtone_id"] == "chime"
         for payload in (preview, tone):
             assert payload["all_results"] and payload["filters"] == {"query":"", "category":"phonebook"}
             assert payload["exclude"] == [{"source_id":"manual", "id":"pizza"}]

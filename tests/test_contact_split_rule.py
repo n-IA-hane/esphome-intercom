@@ -100,7 +100,7 @@ def test_roster_record_roundtrip_keeps_numbers_categories_and_previous_extras():
     record = roster_record_from_contact(previous, shared=True)
     assert record == {
         "id": "c", "name": "C", "extension": "", "number": "111", "sip_uri": "sip:a@x", "enabled": True,
-        "metadata": {"contact_source": "manual", "directory_shared": True,
+        "metadata": {"contact_source": "manual", "directory_shared": True, "quick_dial": False,
                      "contact_numbers": ["111", "222"], "categories": ["family"]},
     }
     assert is_address_book_record(record)

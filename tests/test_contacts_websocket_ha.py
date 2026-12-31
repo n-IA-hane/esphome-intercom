@@ -194,7 +194,7 @@ async def test_list_unifies_directory_and_native_contacts(hass, ws):
     assert ok(await ws.call("list", kind="sip_account", offset=6, limit=1)) == {
         "total": 7, "items": [items["Office 4"]]}
     assert ok(await ws.call("sources"))["esp"] == {
-        "internal": 12, "reserve": 8, "budget": 44, "shared": 0, "left_out": []}
+        "reserve": 8, "budget": 56, "over": []}
     failed(await ws.call("save", contact=items["Office 0"]), "not_address_book")
     assert ok(await ws.call("delete", ids=[items["Office 0"]["id"]])) == {"removed": 0}
     failed(await ws.call("set_share", contact_id=items["Office 0"]["id"], value="hide"), "not_found")
@@ -587,69 +587,36 @@ async def test_settings(hass, ws):
     assert ws.store.settings().home_region == "FR"
 
 
-def internal(count):
-    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+async def test_the_panel_names_every_esp_whose_favorites_do_not_fit(hass, ws):
+    """The panel, the ESP and the account editor count the same list."""
+    from custom_components.voip_stack.ha.configuration.quick_contacts import choices, esp_quick_items, quick_view
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from .favorite_lists import arrange
+    from .test_group_configuration_native_ha import add_account
 
-    return [RosterEntry(f"u{i}", name=f"User {i}", extension=f"2{i:02d}") for i in range(count)]
-
-
-async def test_esp_stats_and_warnings(hass, ws):
-    from custom_components.voip_stack.ha.contacts.runtime import ldap_internal_count
-
-    directory = ws.runtime.directory
-    directory.replace(internal(50))
-    ws.store.upsert_manual([manual(f"c{i:02d}", f"Contact {i:02d}", f"+961300{i:04d}") for i in range(10)])
-    ws.store.replace_partition(ws.source_id, [remote(ws.source_id, "r1", "Zed Remote", "+9617000001")])
-    ws.store.set_share_override(f"{ws.source_id}:r1", "share")
-    assert ldap_internal_count(ws.runtime) == 50
-    # The ESP scroll list contains quick dial entries. A new synced contact is
-    # searchable on the desk phone before it takes a slot in that list.
-    before = ok(await ws.call("sources"))
-    assert before["shared_count"] == 11 and before["esp"]["shared"] == 10
-    ws.store.set_presentation([(ws.source_id, f"{ws.source_id}:r1")], quick_dial=True, ringtone_id=None)
-
+    panel, _ = add_account(ws, "kitchen", extension="403", managed_esphome=True, device_id="panel",
+                           origin_entry_id="native", mac="02:00:00:00:00:01")
+    add_account(ws, "desk", extension="404")
+    ws.store.upsert_manual([manual(f"c{i:03d}", f"Contact {i:03d}", f"+961300{i:04d}") for i in range(260)])
+    await async_refresh_directory(hass, peers=[])
+    fixed = len(quick_view(hass, panel.subentry_id)["items"])
     result = ok(await ws.call("sources"))
-    assert result["shared_count"] == 11 and "warnings" in result and result["warnings"] == []
-    assert result["esp"] == {"internal": 50, "reserve": 8, "budget": 6, "shared": 11,
-                             "left_out": ["c06", "c07", "c08", "c09", f"{ws.source_id}:r1"]}
+    assert result["esp"] == {"reserve": 8, "budget": 56, "over": []}
+    assert result["shared_count"] == 260 and result["warnings"] == ["desk_phone_result_limit"]
 
+    numbers = [row["key"] for row in choices(ws.entry, panel.subentry_id, include_all=True) if row["kind"] == "contact"]
+    for account in (panel.subentry_id, next(s.subentry_id for s in ws.entry.subentries.values() if s.title == "desk")):
+        arrange(hass, account, numbers[:60])
+    # A desk phone browses the whole book, so only the ESP is listed.
+    title = ws.entry.subentries[panel.subentry_id].title
+    assert ok(await ws.call("sources"))["esp"]["over"] == [{"name": title, "total": 60}]
+    shown = esp_quick_items(hass, panel.subentry_id)
+    assert [row["key"] for row in shown] == numbers[:60]
     ok(await ws.call("settings", esp_reserve=0))
-    assert ok(await ws.call("sources"))["esp"]["budget"] == 14
-    assert ok(await ws.call("sources"))["esp"]["left_out"] == []
-
-    directory.replace(internal(60))
-    result = ok(await ws.call("sources"))
-    assert result["esp"]["budget"] == 4 and result["esp"]["left_out"][0] == "c04"
-    ok(await ws.call("settings", esp_reserve=8))
-    result = ok(await ws.call("sources"))
-    assert result["esp"]["budget"] == 0 and len(result["esp"]["left_out"]) == 11
-    assert result["warnings"] == ["esp_budget_exhausted"]
-
-    ws.store.upsert_manual([manual(f"d{i:03d}", f"Bulk {i:03d}", f"+961310{i:04d}") for i in range(250)])
-    result = ok(await ws.call("sources"))
-    assert result["shared_count"] == 261
-    assert result["warnings"] == ["desk_phone_result_limit", "esp_budget_exhausted"]
-
-
-async def test_esp_left_out_matches_ldap_selection(hass, ws):
-    """The panel's budget and left-out ids are the LDAP server's own selection."""
-    from dataclasses import replace
-
-    from custom_components.voip_stack.ha.contacts.projection import is_publishable
-    from custom_components.voip_stack.pbx.contacts.book import esp_contact_budget
-
-    ws.runtime.directory.replace(internal(40))
-    contacts = [manual(f"c{i:02d}", f"Contact {i:02d}", f"+961300{i:04d}") for i in range(30)]
-    contacts.append(manual("nonumber", "Aaa Nothing"))
-    contacts.append(replace(manual("hidden", "Hidden One", "+9613999000"), share_override="hide"))
-    ws.store.upsert_manual(contacts)
-    book = ws.runtime.directory.contact_book
-    ranked = [c.id for c in book.shared() if c.source_id == "manual" or is_publishable(c)]
-    result = ok(await ws.call("sources"))["esp"]
-    assert result["budget"] == esp_contact_budget(40, 8) == 16
-    assert "hidden" not in ranked and result["internal"] == 40
-    assert result["left_out"] == ranked[16:] and "hidden" not in result["left_out"]
-    assert result["shared"] == len(ranked) == 31  # 30 numbered + "nonumber"; the hidden one is not offered
+    assert ok(await ws.call("sources"))["esp"] == {"reserve": 0, "budget": 64, "over": []}
+    arrange(hass, panel.subentry_id, numbers[:65])
+    assert ok(await ws.call("sources"))["esp"]["over"] == [{"name": title, "total": 65}]
+    assert fixed < 56
 
 
 async def test_shared_setup_installs_the_contact_commands(hass, monkeypatch):

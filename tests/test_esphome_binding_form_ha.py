@@ -436,7 +436,7 @@ async def test_ha_update_failure_cannot_publish_the_prepared_binding(enrolled, m
     form = await editor(lab, lab.target)
     lab.sent.clear()
 
-    def reject_update(self, entry, subentry, *, data, title):
+    def reject_update(self, entry, subentry, *, data, title, reason):
         assert data["device_id"] == lab.device.id
         assert "endpoint_id" not in entry.data[CONF_ESPHOME_ENROLLMENTS][lab.device.id]
         raise RuntimeError("Account update failed")

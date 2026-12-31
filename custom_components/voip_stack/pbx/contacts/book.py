@@ -33,8 +33,9 @@ class SourcePolicy:
 MANUAL_POLICY = SourcePolicy(MANUAL_SOURCE, -1, "all")
 
 
-def esp_contact_budget(internal_count: int, reserve: int) -> int:
-    return max(0, ESP_MAX_CONTACTS - internal_count - reserve)
+def esp_favorites_budget(reserve: int) -> int:
+    """How many favorites an ESP phone holds, next to the contacts in its own YAML."""
+    return max(0, ESP_MAX_CONTACTS - reserve)
 
 
 def ldap_contact_uid(contact: Contact) -> str:
@@ -136,9 +137,7 @@ class ContactBook:
             numbers = tuple(n for n in owner.numbers if n.private or dialable(n.raw) not in targets)
             if len(numbers) == len(owner.numbers):
                 continue
-            selected = {dialable(n.raw) for n in owner.numbers if n.preferred and not n.private}
-            projected[identity] = replace(owner, numbers=numbers,
-                                          quick_dial=owner.quick_dial and selected.isdisjoint(targets))
+            projected[identity] = replace(owner, numbers=numbers)
         if projected == self._projected:
             return self
         result = copy(self)
@@ -176,22 +175,12 @@ class ContactBook:
             if scoped or self.is_shared(original):
                 public = self._published(projected)
                 self._published_by_id[public.source_id, original.id] = (original, public)
-        # A SIP shortcut inherits the card's audience only where the account itself
-        # is listed. Never guess which account to call on a multi-account card.
-        self.linked_favorites = {
-            c.account_links[0].subentry_id: c for c, _ in self._published_by_id.values()
-            if c.quick_dial and len(c.account_links) == 1 and c.source_id == MANUAL_SOURCE
-            and any(not n.private for n in c.numbers)
-        }
         self._shared = tuple(p for c, p in self._published_by_id.values() if not c.visible_to)
         self._personal = tuple((c.visible_to, p) for c, p in self._published_by_id.values() if c.visible_to)
         self._alphabetical = tuple(sorted(self._shared, key=lambda c: (c.display_name().casefold(), c.id)))
         self._rank = {(c.source_id, c.id): i for i, c in enumerate(self._shared)}
         self._shared_keys = frozenset((c.source_id, c.id) for c, _ in self._published_by_id.values() if not c.visible_to)
         self._names: dict[str, list[tuple[Contact, Contact]]] | None = None
-        self._rank_by_id: dict[str, int] = {}
-        for i, c in enumerate(self._shared):
-            self._rank_by_id.setdefault(c.id, i)
 
     def all(self) -> tuple[Contact, ...]:
         return self._all
@@ -267,8 +256,6 @@ class ContactBook:
     @staticmethod
     def _published(contact: Contact) -> Contact:
         public = contact.public_copy()
-        if contact.use_linked_quick_dial():
-            public = replace(public, quick_dial=False)
         if contact.source_id == MANUAL_SOURCE and contact.directory_only:
             return replace(public, source_id="imported")
         return public
@@ -295,9 +282,6 @@ class ContactBook:
                    if not original.visible_to or viewer in original.visible_to]
         best = min((rank for rank, _ in visible), default=None)
         return tuple(public for rank, public in visible if rank == best)
-
-    def share_rank(self, contact_id: str) -> int | None:
-        return self._rank_by_id.get(contact_id)
 
     def caller_name(self, caller: str) -> str:
         contact = self.caller_contact(caller)

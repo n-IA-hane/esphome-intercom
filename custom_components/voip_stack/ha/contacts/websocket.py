@@ -36,8 +36,8 @@ from homeassistant.util import slugify
 
 from ...pbx.contacts.book import (
     ContactBook,
+    esp_favorites_budget,
     contact_matches,
-    esp_contact_budget,
 )
 from ...pbx.contacts.import_plan import ImportPlan, number_keys, plan_import, unique_id
 from ...pbx.contacts.legacy import (
@@ -50,7 +50,7 @@ from ...pbx.contacts.numbers import with_e164
 from ...pbx.contacts.vcard import ParsedCard, cards_to_contacts, parse_contacts_csv, parse_vcards
 from .panel_directory import DIRECTORY_SOURCE, PanelRow as _Row, internal_rows
 from .photo_http import photo_path
-from .projection import is_publishable, valid_sip_uri
+from .projection import valid_sip_uri
 from .quick import destination_key, recipients, token
 from .transfer import (
     export_file, export_scope, extension_suggestions, read_file, review_portable, review_references,
@@ -60,7 +60,6 @@ from .runtime import (
     build_book,
     current_book,
     in_region,
-    ldap_internal_count,
     precedence_of,
 )
 
@@ -88,13 +87,13 @@ _OVERRIDES = ("inherit", "share", "hide")
 
 _CONTACT_KEYS = frozenset({
     "id", "name", "organization", "email", "numbers", "sip_uris", "extension",
-    "categories", "share_override", "enabled", "person", "account_links", "quick_dial", "ringtone_id", "visible_to",
+    "categories", "share_override", "enabled", "person", "account_links", "ringtone_id", "visible_to",
 })
 # Fields the list returns. A client may send an edited list item straight back.
 # ``photo`` is echoed but never taken from a save: only ``set_photo`` attaches a photo.
 _ECHO_KEYS = frozenset({
     "source_id", "remote_uid", "remote_etag", "display_name", "shared", "kind", "duplicate_of",
-    "photo", "photo_url", "photo_source", "accounts", "revision", "directory_only", "assignments", "shared_target",
+    "photo", "photo_url", "photo_source", "accounts", "revision", "directory_only", "assignments",
 })
 
 
@@ -131,7 +130,9 @@ class ContactCommandPorts:
     remove_recipient: Callable
     ringtones: Callable
     assign_quick: Callable
-    save_quick: Callable
+    star_new_contact: Callable
+    # (name, favorites) of every account that an ESP phone uses.
+    esp_lists: Callable
 
 
 def _ports(hass: HomeAssistant) -> ContactCommandPorts:
@@ -145,7 +146,7 @@ class _Invalid(ValueError):
 def async_register_contact_commands(hass: HomeAssistant, ports: ContactCommandPorts) -> None:
     hass.data[DATA_KEY] = ports
     for handler in (
-        websocket_list, websocket_assign_quick, websocket_remove_all_quick, websocket_accounts, websocket_set_voicemail, websocket_remove_recipient,
+        websocket_list, websocket_assign_quick, websocket_accounts, websocket_set_voicemail, websocket_remove_recipient,
         websocket_export, websocket_create_destination,
         websocket_save, websocket_delete, websocket_set_share, websocket_set_presentation, websocket_bulk_visibility,
         websocket_bulk_presentation,
@@ -188,7 +189,7 @@ def _command(schema: dict) -> Callable:
             if resolved is None:
                 return
             if (not resolved[1].contacts.manual_readable and
-                    (handler in (websocket_remove_all_quick, websocket_assign_quick, websocket_save, websocket_set_voicemail, websocket_delete, websocket_set_share, websocket_set_photo, websocket_set_presentation,
+                    (handler in (websocket_assign_quick, websocket_save, websocket_set_voicemail, websocket_delete, websocket_set_share, websocket_set_photo, websocket_set_presentation,
                                  websocket_set_destination_visibility, websocket_set_contact_visibility, websocket_bulk_visibility,
                                  websocket_bulk_presentation,
                                  websocket_export, websocket_create_destination)
@@ -348,37 +349,27 @@ def _contact_item(runtime, contact: Contact, *, photo_key: tuple[str, str] | Non
 
 
 def _assignments(store, row, active, book=None):
-    """Use one reverse index, never a roster resolution per account on a page."""
+    """Who has a star and who may see it. A star waits while its entry is hidden.
+
+    Use one reverse index, never a roster resolution per account on a page.
+    """
     contact = row.contact
     # A runtime service without a destination owner is absent from the handset choices.
     if not contact.enabled or (contact.source_id == DIRECTORY_SOURCE and not row.subentry_id):
         return []
     if row.subentry_id:
-        mode = store.destination_visibility(row.subentry_id)
         viewers = store.destination_viewers(row.subentry_id)
-        if mode == "hidden" or not (row.shared or viewers):
-            return []
-        favorite = book.linked_favorites.get(row.subentry_id) if book else None
-        automatic = favorite.use_linked_quick_dial() if favorite else mode == "quick"
-        choices = [(destination_key(row.subentry_id), contact.extension or "", automatic)]
+        listed = store.destination_visibility(row.subentry_id) != "hidden" and (row.shared or viewers)
+        choices = [(destination_key(row.subentry_id), contact.extension or "")]
     else:
         viewers = contact.visible_to
-        if not (row.shared or viewers and contact.share_override == "share"):
-            return []
-        favorite = None
+        listed = row.shared or viewers and contact.share_override == "share"
         published = ContactBook._published(book.projected_contact(contact) if book else contact)
-        choices = [(r["key"], r["label"], not i and published.quick_dial)
-                   for i, r in enumerate(recipients(contact, published))]
-    allowed = (active.intersection(viewers) if viewers else active) - {row.subentry_id}
-    inherited = allowed.intersection(favorite.visible_to) if favorite and favorite.visible_to else allowed
-    result = []
-    for key, name, automatic in choices:
-        selected = store.quick.viewers(key, automatic, inherited)
-        if favorite and inherited != allowed:
-            selected = sorted(selected + store.quick.viewers(key, mode == "quick", allowed - inherited))
-        result.append({"key": key, "label": name, "eligible": sorted(allowed), "automatic": automatic,
-                       "personal_count": len(store.quick.personal_viewers(key)), "selected": selected})
-    return result
+        choices = [(r["key"], r["label"]) for r in recipients(contact, published)]
+    others = active - {row.subentry_id}
+    allowed = (others.intersection(viewers) if viewers else others) if listed else set()
+    return [{"key": key, "label": label, "eligible": sorted(allowed),
+             "selected": store.quick.viewers(key, others)} for key, label in choices]
 
 
 def _item(entry, runtime, row: _Row, duplicate_of: str, accounts, active, grouped_accounts, book) -> dict[str, Any]:
@@ -414,9 +405,7 @@ def _item(entry, runtime, row: _Row, duplicate_of: str, accounts, active, groupe
                         label = account.contact.display_name()
                         if choice["label"] and choice["label"] != label:
                             label += " · " + choice["label"]
-                        item["assignments"].append({**choice, "label": "SIP · " + label})
-    if active is not None:
-        item["shared_target"] = next((choice["key"] for choice in item["assignments"] if choice["automatic"]), "")
+                        item["assignments"].append({**choice, "label": "SIP · " + label, "linked": True})
     return item
 
 
@@ -471,8 +460,6 @@ def admitted_contact(hass, entry, runtime, raw, previous, *, creating=False):
         email = normalize_email(raw.get("email", previous.email if previous else ""))
     except ValueError as err:
         raise _BadEmail("Enter a valid email address.") from err
-    if "quick_dial" in raw and not isinstance(raw["quick_dial"], bool):
-        raise _Invalid("Invalid quick dial choice")
     if "ringtone_id" in raw:
         _require_ringtone(hass, entry, raw["ringtone_id"], previous)
     accounts = _ports(hass).accounts(entry)
@@ -627,7 +614,6 @@ def _incoming_contact(raw: dict[str, Any], region: str, previous: Contact | None
         email=raw["email"],
         numbers=numbers,
         account_links=links,
-        quick_dial=raw.get("quick_dial", previous.quick_dial if previous else True),
         directory_only=bool(previous and previous.directory_only and not extension),
         ringtone_id=raw.get("ringtone_id", previous.ringtone_id if previous else ""),
         sip_uris=sip_uris,
@@ -771,8 +757,8 @@ async def websocket_list(hass, connection, msg, entry, runtime):
     connection.send_result(msg["id"], {
         "items": [_item(entry, runtime, row, duplicate_of(row), accounts, active, grouped_accounts, book) for row in page],
         **counts,
-        **({"quick_accounts": [{"subentry_id": k, "name": a["name"], "extension": a["extension"],
-                            "automatic": store.quick.get(k) is None} for k, a in accounts.items() if k in active],
+        **({"quick_accounts": [{"subentry_id": k, "name": a["name"], "extension": a["extension"]}
+                           for k, a in accounts.items() if k in active],
         "quick_revision": store.quick_revision,
         "visibility_revision": _visibility_revision(entry, runtime),
         "revision": store.revision} if active is not None else {}),
@@ -780,45 +766,21 @@ async def websocket_list(hass, connection, msg, entry, runtime):
     })
 
 
-@_command({vol.Required("key"): str, vol.Required("revision"): str})
-async def websocket_remove_all_quick(hass, connection, msg, entry, runtime):
-    """Remove just this address from defaults and explicit lists, including hidden slots."""
-    store = runtime.contacts
-    key = msg["key"]
-    if msg["revision"] != store.quick_revision:
-        connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
-        return
-    active = {k for k, a in _ports(hass).accounts(entry, usage=False).items() if a["enabled"]}
-    book = _book(entry, runtime)
-    match = next(((row, choice) for row in _rows(hass, entry, runtime)
-                  for choice in _assignments(store, row, active, book) if choice["key"] == key), None)
-    if match is None:
-        connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
-        return
-    row, choice = match
-    if choice["automatic"]:
-        if favorite := book.linked_favorites.get(row.subentry_id):
-            store.set_presentation([(favorite.source_id, favorite.id)], quick_dial=False, ringtone_id=None)
-        if row.subentry_id:
-            store.set_destination_visibility(row.subentry_id, "book", store.destination_viewers(row.subentry_id))
-        else:
-            store.set_presentation([(row.contact.source_id, row.contact.id)], quick_dial=False, ringtone_id=None)
-    for viewer in store.quick.referencing(key):
-        order = store.quick.layout(viewer).filter(lambda k: k != key)
-        _ports(hass).save_quick(hass, viewer, order)
-    if runtime.phonebook is not None and choice["automatic"]:
-        await runtime.phonebook.async_refresh()
-    connection.send_result(msg["id"], {"updated": True})
+_FAVORITES = [{vol.Required("key"): str, vol.Required("add"): [str], vol.Required("remove"): [str]}]
 
 
-@_command({vol.Required("key"): str, vol.Required("revision"): str,
-           vol.Required("add"): [str], vol.Required("remove"): [str]})
+def _assign_favorites(hass, changes):
+    for change in changes:
+        _ports(hass).assign_quick(hass, [change["key"]], set(change["add"]), set(change["remove"]))
+
+
+@_command({vol.Required("favorites"): _FAVORITES, vol.Required("revision"): str})
 async def websocket_assign_quick(hass, connection, msg, entry, runtime):
     store = runtime.contacts
     try:
         if msg["revision"] != store.quick_revision:
             raise ValueError
-        _ports(hass).assign_quick(hass, msg["key"], set(msg["add"]), set(msg["remove"]))
+        _assign_favorites(hass, msg["favorites"])
     except ValueError:
         connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
         return
@@ -1064,6 +1026,9 @@ async def websocket_save(hass, connection, msg, entry, runtime):
             connection.send_result(msg["id"], {"flow_id": flow_id, "contact_id": contact.id})
             return
         store.upsert_manual([contact], person=person)
+        if previous is None:
+            # The store numbers the stars: read back what it kept.
+            _ports(hass).star_new_contact(hass, store.manual_contact(contact.id))
     except _Changed as err:
         connection.send_error(msg["id"], "contact_changed", str(err))
         return
@@ -1105,8 +1070,7 @@ def _require_ringtone(hass, entry, value, previous=None):
         vol.Required("source_id"): str,
         vol.Required("id"): str,
     }], vol.Length(min=1, max=MAX_BATCH)),
-    vol.Optional("quick_dial"): bool,
-    vol.Optional("ringtone_id"): str,
+    vol.Required("ringtone_id"): str,
     vol.Optional("revision"): str,
 })
 async def websocket_set_presentation(hass, connection, msg, entry, runtime):
@@ -1115,10 +1079,9 @@ async def websocket_set_presentation(hass, connection, msg, entry, runtime):
         connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
         return
     try:
-        if "ringtone_id" in msg:
-            _require_ringtone(hass, entry, msg["ringtone_id"])
+        _require_ringtone(hass, entry, msg["ringtone_id"])
         refs = [(r["source_id"], r["id"]) for r in msg["targets"]]
-        store.set_presentation(refs, quick_dial=msg.get("quick_dial"), ringtone_id=msg.get("ringtone_id"))
+        store.set_ringtone(refs, msg["ringtone_id"])
     except (KeyError, ValueError):
         connection.send_error(msg["id"], "invalid_contact", "Check the selected contacts and ringtone")
         return
@@ -1126,7 +1089,7 @@ async def websocket_set_presentation(hass, connection, msg, entry, runtime):
 
 
 _DESTINATION_TYPES = {"contact", "group", "paging", "phone"}
-_VISIBILITY = vol.In(("quick", "book", "hidden"))
+_VISIBILITY = vol.In(("visible", "hidden"))
 _VIEWERS = {
     vol.Optional("visible_to", default=list): [str],
     vol.Optional("previous_visible_to", default=list): [str],
@@ -1172,47 +1135,74 @@ def _bulk_selection(hass, entry, runtime, msg, accounts):
 
 @_command({
     **_BULK_SELECTION,
-    vol.Exclusive("quick_dial", "change"): bool,
+    vol.Exclusive("favorite", "change"): bool,
     vol.Exclusive("ringtone_id", "change"): str,
+    vol.Optional("accounts", default=list): [str],
 })
 async def websocket_bulk_presentation(hass, connection, msg, entry, runtime):
-    """Set one address-book preference without changing audiences or personal lists."""
+    """Star the selection for the chosen accounts, or give it one ringtone."""
+    accounts = _ports(hass).accounts(entry, usage=False)
     try:
-        matched, selected, witness = _bulk_selection(
-            hass, entry, runtime, msg, _ports(hass).accounts(entry, usage=False))
+        matched, selected, witness = _bulk_selection(hass, entry, runtime, msg, accounts)
     except _Changed:
         connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
         return
     try:
-        if "quick_dial" not in msg:
+        if "favorite" not in msg:
             _require_ringtone(hass, entry, msg["ringtone_id"])
+        elif not msg["accounts"]:
+            raise _Invalid
+        else:
+            chosen = set(_viewers(msg["accounts"], accounts))
     except (KeyError, _Invalid):
         connection.send_error(msg["id"], "invalid_contact", "Check the selected contacts and ringtone")
         return
     active = {MANUAL_SOURCE, *(sid for sid, source in _address_books(entry).items()
                               if source.data.get("enabled", True))}
     updates = []
+    # One star per row and account, and only where that account sees the row.
+    stars = {}
     protected = 0
-    for ref in selected:
-        row = matched[ref]
+    enabled = {key for key, row in accounts.items() if row["enabled"]}
+    book = _book(entry, runtime)
+    for ref, row in matched.items():
+        if ref not in selected:
+            continue
+        if "favorite" in msg:
+            choice = next(iter(_assignments(runtime.contacts, row, enabled, book)), None)
+            if choice is None or not choice["eligible"]:
+                protected += 1
+                continue
+            wanted = chosen.intersection(choice["eligible"])
+            changed = wanted.difference(choice["selected"]) if msg["favorite"] else wanted.intersection(choice["selected"])
+            if changed:
+                updates.append(ref)
+                stars[choice["key"]] = changed
+            continue
         contact = row.contact
         if (row.kind != "address_book" or contact.source_id not in active or not contact.enabled
-                or not contact.has_directory_target()
-                or msg.get("quick_dial") and not (row.shared or contact.visible_to and contact.share_override == "share")):
+                or not contact.has_directory_target()):
             protected += 1
-            continue
-        if (msg.get("quick_dial", contact.quick_dial) != contact.quick_dial
-                or msg.get("ringtone_id", contact.ringtone_id) != contact.ringtone_id):
+        elif msg["ringtone_id"] != contact.ringtone_id:
             updates.append(ref)
     result = {"selected": len(selected), "changed": len(updates), "protected": protected}
-    confirmation = token(witness, "presentation", str(msg.get("quick_dial")), msg.get("ringtone_id", ""), repr(result))
+    confirmation = token(witness, "presentation", str(msg.get("favorite")), msg.get("ringtone_id", ""),
+                         repr(sorted(msg["accounts"])), repr(result))
     if "confirmation" not in msg:
         connection.send_result(msg["id"], {**result, "confirmation": confirmation})
         return
     if msg["confirmation"] != confirmation:
         connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
         return
-    runtime.contacts.set_presentation(updates, quick_dial=msg.get("quick_dial"), ringtone_id=msg.get("ringtone_id"))
+    if "favorite" not in msg:
+        runtime.contacts.set_ringtone(updates, msg["ringtone_id"])
+    else:
+        # Rows starred by the same accounts change together, in the order shown.
+        groups = {}
+        for key, viewers in stars.items():
+            groups.setdefault(frozenset(viewers), []).append(key)
+        for viewers, keys in groups.items():
+            _ports(hass).assign_quick(hass, keys, *((viewers, set()) if msg["favorite"] else (set(), viewers)))
     connection.send_result(msg["id"], result)
 
 
@@ -1312,9 +1302,8 @@ async def websocket_bulk_visibility(hass, connection, msg, entry, runtime):
     vol.Required("contact_id"): str,
     vol.Required("source_id"): str,
     vol.Required("value"): vol.In(_OVERRIDES),
-    vol.Required("quick_dial"): bool,
     vol.Optional("previous_override"): vol.In(_OVERRIDES),
-    vol.Optional("previous_quick_dial"): bool,
+    vol.Optional("favorites", default=list): _FAVORITES,
     **_VIEWERS,
 })
 async def websocket_set_contact_visibility(hass, connection, msg, entry, runtime):
@@ -1325,19 +1314,27 @@ async def websocket_set_contact_visibility(hass, connection, msg, entry, runtime
     # without a snapshot must never publish an explicitly hidden contact.
     if (current is None or list(current.visible_to) != msg["previous_visible_to"]
             or current.share_override != msg.get("previous_override", current.share_override)
-            or current.quick_dial != msg.get("previous_quick_dial", current.quick_dial)
             or ("previous_override" not in msg and current.share_override == "hide" and msg["value"] != "hide")):
         connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
         return
     try:
         viewers = _viewers(msg["visible_to"], _ports(hass).accounts(entry))
-        store.set_contact_visibility(source, current.id, value=msg["value"],
-                                     quick_dial=msg["quick_dial"], visible_to=viewers)
+        store.set_contact_visibility(source, current.id, value=msg["value"], visible_to=viewers)
     except (ValueError, KeyError, _Invalid):
         connection.send_error(msg["id"], "invalid_contact", "Check the selected contacts and ringtone")
         return
+    await _finish_visibility(hass, connection, msg, runtime)
+
+
+async def _finish_visibility(hass, connection, msg, runtime):
+    """Stars follow in the same request, once the accounts that see the row are known."""
     if runtime.phonebook is not None:
         await runtime.phonebook.async_refresh()
+    try:
+        _assign_favorites(hass, msg["favorites"])
+    except ValueError:
+        connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
+        return
     connection.send_result(msg["id"], {})
 
 
@@ -1345,6 +1342,7 @@ async def websocket_set_contact_visibility(hass, connection, msg, entry, runtime
     vol.Required("subentry_id"): str,
     vol.Required("previous"): _VISIBILITY,
     vol.Required("visibility"): _VISIBILITY,
+    vol.Optional("favorites", default=list): _FAVORITES,
     **_VIEWERS,
 })
 async def websocket_set_destination_visibility(hass, connection, msg, entry, runtime):
@@ -1366,9 +1364,7 @@ async def websocket_set_destination_visibility(hass, connection, msg, entry, run
         connection.send_error(msg["id"], "invalid_contact", str(err))
         return
     store.set_destination_visibility(identity, msg["visibility"], viewers)
-    if runtime.phonebook is not None:
-        await runtime.phonebook.async_refresh()
-    connection.send_result(msg["id"], {})
+    await _finish_visibility(hass, connection, msg, runtime)
 
 
 @_command({
@@ -1545,7 +1541,6 @@ async def websocket_import_preview(hass, connection, msg, entry, runtime):
     vol.Required("contacts"): vol.All([dict], vol.Length(max=MAX_BATCH)),
     vol.Required("mode"): vol.In(("merge", "replace")),
     vol.Optional("skip_conflicts", default=False): bool,
-    vol.Optional("quick_dial"): bool,
     vol.Optional("publish"): bool,
     vol.Optional("revision"): str,
 })
@@ -1565,9 +1560,8 @@ async def websocket_import_commit(hass, connection, msg, entry, runtime):
                 raise _Invalid("a contact is malformed") from err
             if contact.source_id != MANUAL_SOURCE:
                 raise _Invalid("only manual contacts can be imported")
-            if "quick_dial" in msg or "publish" in msg:
+            if "publish" in msg:
                 contact = replace(contact, directory_only=not contact.extension,
-                                  quick_dial=msg.get("quick_dial", False),
                                   share_override=contact.share_override if msg.get("publish", True) else "hide")
             incoming.append(_checked(in_region(contact, region)))
     except _Invalid as err:
@@ -1677,38 +1671,23 @@ def _source_dict(runtime, source) -> dict[str, Any]:
     }
 
 
-def esp_stats(entry, runtime, book: ContactBook) -> dict[str, Any]:
-    """What a managed ESP is offered, by the selection the LDAP server applies.
-
-    ``internal`` is ``ldap_internal_count``, which does not subtract an ESP's
-    own row (the firmware skips it per phone), so this is the conservative,
-    phone-agnostic figure. The ranked contacts are the book's shared set in
-    share order: manual contacts and the publishable remote ones. The first
-    ``budget`` of them fit; the rest are left out.
-    """
+def esp_stats(hass, entry, runtime) -> dict[str, Any]:
+    """The favorites that fit on an ESP phone, and the accounts with a longer list."""
     reserve = runtime.contacts.settings().esp_reserve
-    internal = ldap_internal_count(runtime)
-    budget = esp_contact_budget(internal, reserve)
-    ranked = [c for c in book.shared() if c.quick_dial and (c.source_id == MANUAL_SOURCE or is_publishable(c))]
-    return {
-        "internal": internal,
-        "reserve": reserve,
-        "budget": budget,
-        "shared": len(ranked),
-        "left_out": [c.id for c in ranked[budget:]],
-    }
+    budget = esp_favorites_budget(reserve)
+    return {"reserve": reserve, "budget": budget,
+            "over": [{"name": name, "total": total}
+                     for name, total in _ports(hass).esp_lists(hass, entry) if total > budget]}
 
 
 @_command({})
 async def websocket_sources(hass, connection, msg, entry, runtime):
     book = _book(entry, runtime)
-    esp = esp_stats(entry, runtime, book)
+    esp = esp_stats(hass, entry, runtime)
     shared_count = len(book.shared())
     warnings = []
     if shared_count > DESK_PHONE_RESULT_LIMIT:
         warnings.append("desk_phone_result_limit")
-    if esp["budget"] == 0 and esp["shared"] > 0:
-        warnings.append("esp_budget_exhausted")
     connection.send_result(msg["id"], {
         "entry_id": entry.entry_id,
         "sources": [_source_dict(runtime, source) for source in _sorted_sources(entry)],

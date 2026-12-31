@@ -41,7 +41,7 @@ const sources = () => ({
     ],
     settings: {home_region: 'IT', esp_reserve: 8},
     shared_count: 50,
-    esp: {internal: 20, reserve: 8, budget: 36, shared: 50, left_out: Array.from({length: 14}, (_, i) => 'x' + i)},
+    esp: {reserve: 8, budget: 56, over: [{name: 'Office', total: 60}]},
     warnings: ['desk_phone_result_limit'],
 });
 window.handlers = {
@@ -674,7 +674,7 @@ def test_singular_contact_count_export_and_source():
         browser.close()
 
 
-def test_internal_only_esp_directory_counts_and_filters_in_italian():
+def test_where_contacts_appear_explains_the_favorites_of_esp_phones_in_italian():
     from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as runner:
@@ -683,7 +683,7 @@ def test_internal_only_esp_directory_counts_and_filters_in_italian():
         page.evaluate("""() => {
             const previous = handlers.sources;
             handlers.sources = async () => ({...await previous(), shared_count: 0,
-                esp: {internal: 12, reserve: 8, budget: 44, shared: 0, left_out: []}, warnings: []});
+                esp: {reserve: 8, budget: 56, over: []}, warnings: []});
             handlers.list = async () => ({items: Array.from({length: 12}, (_, i) => ({
                 ...fixtures.desk, id: 'desk' + i, display_name: 'Desk ' + i,
                 source_id: 'directory', kind: 'sip_account', extension: String(100 + i),
@@ -695,8 +695,8 @@ def test_internal_only_esp_directory_counts_and_filters_in_italian():
         expect(panel.get_by_role("listitem").get_by_text("Visibile in rubrica", exact=True)).to_have_count(0)
         expect(panel.locator(".contact-visibility")).to_have_count(12)
         panel.get_by_text("Dove vedo i contatti?").click()
-        expect(panel).to_contain_text("12 destinazioni interne · 44 posti disponibili per i contatti della rubrica")
-        expect(panel).not_to_contain_text("0 di 0")
+        expect(panel).to_contain_text("I telefoni ESP mostrano i primi 56 preferiti del loro account.")
+        expect(panel).not_to_contain_text("I suoi telefoni ESP non mostrano gli ultimi")
         expect(panel.get_by_role("link", name="Modifica in VoIP Stack · Desk 0")).to_be_visible()
         page.locator(".filter-options summary").click()
         panel.get_by_role("combobox", name="Tipo di contatto").select_option("sip_account")
@@ -1194,8 +1194,8 @@ def test_sources_tab_esp_summary_sync_reorder_and_settings():
         mount(page)
         page.get_by_role("tab", name="Sources").click()
         panel = page.get_by_role("tabpanel")
-        expect(panel).to_contain_text("20 internal destinations · 36 of 50 shared address book contacts fit")
-        expect(panel).to_contain_text("36 slots for address book contacts · 8 reserved for static contacts")
+        expect(panel).to_contain_text("ESP phones show the first 56 favorites of their account.")
+        expect(panel).to_contain_text("Office has 60 favorites. Its ESP phones leave out the last ones.")
         expect(panel.get_by_text("More than 256 address book contacts are shared")).to_be_visible()
         family = page.get_by_role("listitem").filter(has_text="Family")
         expect(family).to_contain_text("dav.example")
@@ -1204,6 +1204,15 @@ def test_sources_tab_esp_summary_sync_reorder_and_settings():
             "href", "/config/integrations/integration/voip_stack"
         )
         expect(page.get_by_role("link", name="Add address book")).to_be_visible()
+        # With one address book and no reserve the two optional lines leave no trace.
+        page.evaluate("""() => {
+            const {sources, esp} = panel.sourcesData;
+            panel.renderSources.call(Object.assign(Object.create(panel), {
+                sourcesData: {...panel.sourcesData, sources: sources.slice(0, 1), esp: {...esp, reserve: 0, over: []}}}));
+        }""")
+        expect(panel).not_to_contain_text("more slots are kept")
+        assert page.evaluate("[panel.espBox.childNodes.length, panel.sourcesBox.firstChild.nodeType]") == [1, 1]
+        page.evaluate("panel.renderSources()")
 
         family.get_by_role("button", name="Sync now").click()
         page.wait_for_function("requests.some(r => r.type.endsWith('/sync_now'))")
@@ -1524,7 +1533,7 @@ def test_link_person_by_entity_and_set_local_photo_folder():
                 {...desk, kind: 'media'}], total: 2});
             const previousSources = handlers.sources;
             handlers.sources = async () => ({...await previousSources(), shared_count: 0,
-                esp: {internal: 2, reserve: 0, budget: 62, shared: 0}, warnings: []});
+                esp: {reserve: 0, budget: 64, over: []}, warnings: []});
         }""")
         mount(page)
         page.evaluate("""() => { panel.hass.states = {
@@ -1534,7 +1543,7 @@ def test_link_person_by_entity_and_set_local_photo_folder():
         }; }""")
         expect(page.get_by_role("listitem").filter(has_text="Desk")).to_contain_text("Media player")
         panel = page.get_by_role("tabpanel")
-        expect(panel).to_contain_text("ESP phone directory · 2 internal destinations · 62 slots available for address book contacts")
+        expect(panel).to_contain_text("ESP phones show the first 64 favorites of their account.")
         page.get_by_role("listitem").filter(has_text="Pizza").get_by_role("button", name="Edit").click()
         dialog = page.get_by_role("dialog")
         people = dialog.get_by_label("Home Assistant person")
@@ -1920,7 +1929,7 @@ def test_casa_standalone_sip_account_saves_public_preferred_mobile_and_email_wit
                              "number_id": "", "private": False}],
                 "account_links": [{"entry_id": "pbx", "subentry_id": "account-7"}],
                 "extension": "", "sip_uris": [], "categories": [], "enabled": True,
-                "share_override": "inherit", "quick_dial": False, "ringtone_id": "",
+                "share_override": "inherit", "ringtone_id": "",
             },
         }]
         page.get_by_role("button", name="Modifica Casa", exact=True).click()

@@ -78,7 +78,7 @@ ACCOUNT_FORM_SECTIONS = {
 }
 
 
-_ACCOUNT_WITH_QUICK_CONTACTS = {**ACCOUNT_FORM_SECTIONS, "quick_contacts": {"quick_order"}}
+_ACCOUNT_WITH_QUICK_CONTACTS = {**ACCOUNT_FORM_SECTIONS, "quick_contacts": {"quick_order", "quick_reset"}}
 
 
 def _mailbox_snapshot(data):
@@ -115,6 +115,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
     _binding_labels: dict[str, str] | None = None
     _esp_binding_choices: dict[str, tuple[str, str]] | None = None
     _initial_quick = None
+    _new_favorites: tuple[str, str, list[str]] | None = None
     _quick_labels = None
     _initial_mailbox = None
     _mail_contact: tuple[str, str] = ("", "")
@@ -369,7 +370,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         })
         from .physical_phone import (
             account_physical_bindings, account_physical_bindings_form_rows,
-            account_physical_bindings_selector, readable_form_choices,
+            account_physical_bindings_selector,
         )
         current_bindings = account_physical_bindings(
             self._get_entry(), str(current.get(CONF_PHONE_ENDPOINT_ID) or ""))
@@ -422,31 +423,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             voicemail.get("transcription_enabled")
         ))] = BooleanSelector()
         add_mailbox_fields(fields, voicemail)
-        self._initial_quick = None
-        if (self._reconfigure and current.get("enabled", True)
-                and getattr(getattr(runtime, "contacts", None), "quick", None) is not None
-                and getattr(runtime, "directory", None) is not None and not runtime.directory.closed):
-            from .quick_contacts import choices, quick_view
-
-            owner = self._get_reconfigure_subentry().subentry_id
-            catalog = {item["key"]: item for item in choices(entry, owner, include_all=True)}
-            view = quick_view(self.hass, owner, catalog=catalog)
-            if view["revision"] and (catalog or view["custom"]):
-                if self._quick_labels is None:
-                    self._quick_labels = {}
-                # HA truncates the right edge on small screens. Keep the chosen
-                # number visible even when two rows belong to the same person.
-                options = ({"value": key, "label": " · ".join(filter(None, (item["label"], item["name"])))}
-                           for key, item in catalog.items())
-                by_label = readable_form_choices(options, self._quick_labels)
-                labels = {key: label for label, key in by_label.items()}
-                rows = [{"target": labels[r["key"]]} for r in view["items"]]
-                self._initial_quick = (view["revision"], rows, by_label)
-                fields[vol.Optional("quick_order", default=rows)] = ObjectSelector({
-                    "multiple": True, "label_field": "target", "translation_key": "quick_contact",
-                    "read_only": not by_label, "fields": {"target": {"required": True,
-                        "selector": SelectSelector({"options": list(by_label), "custom_value": True, "mode": "dropdown"})}}
-                })
+        self._favorite_fields(fields, current)
         sections = _ACCOUNT_WITH_QUICK_CONTACTS if self._initial_quick is not None else ACCOUNT_FORM_SECTIONS
         # Redisplay form values, never treat a rejected submission as persisted
         # state for credential, ownership, binding or mailbox revision checks.
@@ -456,7 +433,65 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             schema = self.add_suggested_values_to_schema(
                 schema, {key: value for key, value in self._submitted.items() if not key.endswith("_route")})
         return SectionedSchema(schema, sections,
-            errors=errors, error_key="phone_policy_invalid")
+            errors=errors, opened=() if self._reconfigure else ("quick_contacts",), error_key="phone_policy_invalid")
+
+    def _favorite_fields(self, fields, current):
+        """Offer the account's own list, already filled in while the account is created."""
+        self._initial_quick = None
+        runtime = getattr(self._get_entry(), "runtime_data", None)
+        directory = getattr(runtime, "directory", None)
+        if (getattr(getattr(runtime, "contacts", None), "quick", None) is None or directory is None
+                or directory.closed or self._reconfigure and not current.get("enabled", True)):
+            return
+        from .physical_phone import readable_form_choices
+        from .quick_contacts import favorites_form
+
+        catalog, view = favorites_form(self.hass, self._get_reconfigure_subentry().subentry_id
+                                       if self._reconfigure else "")
+        if not catalog and not view["custom"]:
+            return
+        if self._quick_labels is None:
+            self._quick_labels = {}
+        # HA truncates the right edge on small screens. Keep the chosen
+        # number visible even when two rows belong to the same person.
+        options = ({"value": key, "label": " · ".join(filter(None, (item["label"], item["name"])))}
+                   for key, item in catalog.items())
+        by_label = readable_form_choices(options, self._quick_labels)
+        labels = {key: label for label, key in by_label.items()}
+        rows = [{"target": labels[r["key"]]} for r in view["items"]]
+        self._initial_quick = (view["revision"], rows, by_label)
+        fields[vol.Optional("quick_order", default=rows)] = ObjectSelector({
+            "multiple": True, "label_field": "target", "translation_key": "quick_contact",
+            "read_only": not by_label, "fields": {"target": {"required": True,
+                "selector": SelectSelector({"options": list(by_label), "custom_value": True, "mode": "dropdown"})}}
+        })
+        if view["custom"]:
+            fields[vol.Optional("quick_reset", default=False)] = BooleanSelector()
+
+    def _submitted_favorites(self, user_input, errors):
+        """Read the edited list. An untouched one saves nothing and keeps following the default."""
+        if not self._initial_quick:
+            return None
+        revision, original, by_label = self._initial_quick
+        values = user_input.get("quick_contacts", user_input)
+        if values.get("quick_reset"):
+            return revision, "reset", []
+        rows = values.get("quick_order", original)
+        if rows == original:
+            return None
+        keys = [by_label.get(row["target"]) for row in rows
+                if isinstance(row, dict) and isinstance(row.get("target"), str)]
+        if len(keys) != len(rows) or not all(isinstance(k, str) for k in keys) or len(set(keys)) != len(keys):
+            errors["quick_order"] = errors["quick_contacts"] = "quick_invalid"
+            return None
+        return revision, "replace", keys
+
+    async def _review_favorites(self):
+        """The list changed elsewhere meanwhile. Show it again and keep every other field."""
+        for name in ("quick_order", "quick_reset"):
+            (self._submitted or {}).pop(name, None)
+        errors = {"quick_order": "quick_changed", "quick_contacts": "quick_changed"}
+        return self._account_form(step_id="sip_account", data_schema=await self._common_schema(errors), errors=errors)
 
     def _validate_aliases(
         self,
@@ -794,13 +829,14 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 self._allow_external_calls = (allowed if allowed != self._external_call_access_initial else None)
         if not self._reconfigure and not errors:
             self._account_draft = draft_phone_subentry(data, previous=self._account_draft, title=name)
+        self._new_favorites = self._submitted_favorites(user_input, errors)
         for name, owned in _ACCOUNT_WITH_QUICK_CONTACTS.items():
             specific = next((errors[key] for key in owned if key in errors), None)
             if specific is not None:
                 errors.setdefault(name, specific)
         return data, errors
 
-    async def _finish(self, data: dict[str, Any], *, remove_mailbox: bool = False, physical_bindings=None, quick=None):
+    async def _finish(self, data: dict[str, Any], *, remove_mailbox: bool = False, physical_bindings=None):
         data.pop("allow_external_calls", None)
         from ...pbx.account.membership import GROUP_MEMBERSHIP_VERSION
         from .group_updates import apply_membership_updates
@@ -960,13 +996,14 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             except ValueError:
                 return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                             errors={"person": "invalid_account_person"})
-        if quick is not None:
+        quick = self._new_favorites
+        if self._reconfigure and quick is not None:
             from .quick_contacts import prepare_quick, save_quick
 
             try:
                 ordered = prepare_quick(self.hass, current.subentry_id, *quick)
             except ValueError:
-                return self.async_abort(reason="account_changed")
+                return await self._review_favorites()
         if self._reconfigure:
             if data.get(CONF_PHONE_USERNAME) and data[CONF_PHONE_USERNAME] != phone_endpoint_id(current):
                 from .sip_account_identity import async_migrate_account_identities
@@ -1031,6 +1068,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 self._get_reconfigure_subentry(),
                 data=phone_subentry_storage_data(self._get_reconfigure_subentry(), data),
                 title=str(data[CONF_PHONE_NAME]),
+                reason="reconfigure_successful",
             )
             if esp_change is not None:
                 esp_change.apply()
@@ -1054,10 +1092,10 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
 
     @callback
     def async_remove(self) -> None:
-        """Apply permission only after HA has admitted the native account record."""
+        """Apply permission and favorites only after HA has admitted the native account record."""
         allowed, self._allow_external_calls = self._allow_external_calls, None
         try:
-            if allowed is None and self._pending_contact is None:
+            if allowed is None and self._pending_contact is None and self._new_favorites is None:
                 return
             entry = self.hass.config_entries.async_get_entry(self.handler[0])
             if entry is None:
@@ -1074,6 +1112,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 if self._pending_contact:
                     self._pending_contact.attach(row.subentry_id, self._new_person)
                     self._pending_contact = None
+                self.save_new_favorites(row)
                 if allowed is None:
                     return
                 from .account_policy import async_update_external_call_access
@@ -1081,6 +1120,20 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 async_update_external_call_access(self.hass, entry, phone_endpoint_id(row), allowed)
         finally:
             super().async_remove()
+
+    @callback
+    def save_new_favorites(self, account) -> None:
+        """Give a new account the list chosen in its form."""
+        selected, self._new_favorites = self._new_favorites, None
+        if self._reconfigure or selected is None:
+            return
+        from .quick_contacts import arranged, favorites_form, save_quick
+
+        # A destination created while the form was open is listed like any other new one.
+        catalog, _ = favorites_form(self.hass, "")
+        offered = set(self._initial_quick[2].values())
+        save_quick(self.hass, account.subentry_id, arranged(
+            [key for key in selected[2] if key in catalog], {key: row for key, row in catalog.items() if key in offered}))
 
     def _account_credentials_changed(self) -> bool:
         """Check the selected account again after catalog or device operations."""
@@ -1149,20 +1202,8 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             data, errors = await self.async_normalized_account(user_input)
             if errors.get("base") == "account_changed":
                 return self.async_abort(reason="account_changed")
-            quick = None
-            if self._initial_quick and not errors:
-                revision, original, by_label = self._initial_quick
-                values = user_input.get("quick_contacts", user_input)
-                rows = values.get("quick_order", original)
-                if rows != original:
-                    keys = [by_label.get(row["target"]) for row in rows
-                            if isinstance(row, dict) and isinstance(row.get("target"), str)]
-                    if len(keys) != len(rows) or not all(isinstance(k, str) for k in keys) or len(set(keys)) != len(keys):
-                        errors["quick_order"] = "quick_invalid"
-                    else:
-                        quick = revision, "replace", keys
             if not errors:
-                return await self._finish(data, quick=quick, remove_mailbox=data.get("voicemail", {}).get("enabled") is False,
+                return await self._finish(data, remove_mailbox=data.get("voicemail", {}).get("enabled") is False,
                     physical_bindings=user_input.get("physical_bindings"))
             return self._account_form(
                 step_id="sip_account",

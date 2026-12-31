@@ -97,7 +97,7 @@ async def test_directory_configure_and_refresh_use_actual_private_api_client_pro
             "configure_directory", "refresh_ldap_directory")]
         configure = messages[3]
         assert [item.string_ for item in configure.args] == ["127.0.0.1", "", "ou=phonebook,dc=voip",
-            "uid={username},ou=accounts,ou=phonebook,dc=voip", "ha", "", ""]
+            "uid={username},ou=espbooks,ou=phonebook,dc=voip", "ha", "", ""]
         assert configure.args[1].int_ == lab.runtime.ldap_server.port
         assert not configure.args[5].bool_ and configure.args[6].bool_
         assert not messages[4].args

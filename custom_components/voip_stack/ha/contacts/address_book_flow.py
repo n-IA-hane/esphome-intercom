@@ -193,7 +193,8 @@ class AddressBookSubentryFlowHandler(ConfigSubentryFlow):
             title = self._title(data)
             if self._current is not None:
                 return self.async_update_and_abort(
-                    self._get_entry(), self._current, unique_id=unique_id, title=title, data=data
+                    self._get_entry(), self._current, unique_id=unique_id, title=title, data=data,
+                    reason="reconfigure_successful",
                 )
             return self.async_create_entry(title=title, data=data, unique_id=unique_id)
         return self.async_show_form(

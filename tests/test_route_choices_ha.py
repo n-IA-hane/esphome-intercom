@@ -55,7 +55,7 @@ def pick(rows, section, **match):
 async def test_card_lists_every_extension_the_own_numbers_and_the_own_mailbox_first(office):
     client = office.client
     ok(await office.call("set_destination_visibility", subentry_id=office.accounts["anna"]["subentry_id"],
-                         visibility="book", previous="quick"))
+                         visibility="visible", previous="visible"))
     await async_refresh_directory(office.hass, peers=[])
     answer = ok(await ask(client))
     rows = answer["choices"]
@@ -73,7 +73,7 @@ async def test_card_lists_every_extension_the_own_numbers_and_the_own_mailbox_fi
 
 async def test_a_hidden_account_is_offered_only_to_the_same_person_and_the_administrator(office):
     ok(await office.call("set_destination_visibility", subentry_id=office.accounts["laptop"]["subentry_id"],
-                         visibility="hidden", previous="quick"))
+                         visibility="hidden", previous="visible"))
     await async_refresh_directory(office.hass, peers=[])
 
     def names(account, **options):

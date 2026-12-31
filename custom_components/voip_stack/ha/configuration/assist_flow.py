@@ -68,7 +68,8 @@ class AssistPhoneFlow(ConfigSubentryFlow):
                                   "advanced_call_context": profile.advanced}
                     return self._form(None, reception=True)
                 if current is not None:
-                    return self.async_update_and_abort(entry, current, data=profile.as_data(), title=profile.name)
+                    return self.async_update_and_abort(entry, current, data=profile.as_data(), title=profile.name,
+                        reason="reconfigure_successful")
                 return self.async_create_entry(title=profile.name, data=profile.as_data())
         if reception:
             return self._receptionist_form(previous, values, destinations, errors)

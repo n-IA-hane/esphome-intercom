@@ -89,9 +89,14 @@ def _trunk_target_choices(hass, entry, existing):
     names = set()
     if runtime is not None:
         names.update(endpoint.name for endpoint in runtime.endpoints.endpoints)
+    if runtime is not None:
+        from .quick_contacts import list_filter
+
+        offered = list_filter(runtime)
     for item in _entry_route_mappings(entry, entry.data if entry is not None else existing):
         flags = item.get("metadata") or {}
-        if not flags.get("quick_dial", True) or not flags.get("directory_shared", True):
+        if (not flags.get("directory_shared", True)
+                or runtime is not None and not offered(str(item.get("id") or ""), flags)):
             continue
         name = str(item.get("name") or item.get("id") or "").strip()
         if name:

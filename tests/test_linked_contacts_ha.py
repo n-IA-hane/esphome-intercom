@@ -234,13 +234,13 @@ async def test_tel_matching_a_linked_line_is_one_choice_on_card_esp_and_assist(w
     assert published.metadata["number_labels"] == {mobile: "cell"}
     line = directory.resolve("205")
     for own in ("", line.reference.endpoint_id):
-        merged, = [attrs for _, attrs, _ in server.browse_records(viewer, own=own, labels=True)
+        merged, = [attrs for _, attrs in server.browse_records(viewer, own=own, labels=True)
                    if attrs.get("cn") == (b"Alex",)]
         assert merged["voipnumberlabel"] == (b"cell " + mobile.encode(),)
         assert merged.get("voippreferrednumber") == (None if imported else (mobile.encode(),))
         assert merged["telephonenumber"] == (mobile.encode(),)
         assert set(merged["voipsipaccount"]) == ({b"lab-b 206"} if own else {b"lab-a 205", b"lab-b 206"})
-    assert {attrs["cn"] for _, attrs, _ in server.ranked_records(viewer) if "cn" in attrs} >= {
+    assert {attrs["cn"] for _, attrs in server.visible_records(viewer) if "cn" in attrs} >= {
         (b"Alex",), (b"Alex Studio",), (b"Portable",)}
     choice = contact_choice(directory, directory.snapshot(), "Alex", "work", viewer=viewer, allowed=lambda _: True)
     assert choice.error == "contact_number_missing"
@@ -250,7 +250,7 @@ async def test_tel_matching_a_linked_line_is_one_choice_on_card_esp_and_assist(w
     page = directory_page(directory.contact_book, "Alex", 0, 10, viewer, directory.listed_destinations(viewer))
     assert "205" not in json.dumps(page)
     assert "lab-a" not in json.dumps(page)
-    merged, = [attrs for _, attrs, _ in server.browse_records(viewer, labels=True) if attrs.get("cn") == (b"Alex",)]
+    merged, = [attrs for _, attrs in server.browse_records(viewer, labels=True) if attrs.get("cn") == (b"Alex",)]
     assert merged["telephonenumber"] == (mobile.encode(),)
     assert merged["voipsipaccount"] == (b"lab-b 206",)
 
@@ -286,7 +286,7 @@ async def test_only_tel_is_a_linked_line_and_the_contact_name_keeps_its_own_audi
     await async_refresh_directory(ws.hass, peers=[])
     assert lookup(viewer) is None
     assert not offered_photo(ws.hass, endpoint, reference)
-    ws.store.set_destination_visibility(link["subentry_id"], "quick")
+    ws.store.set_destination_visibility(link["subentry_id"], "visible")
     ws.store.upsert_manual([replace(card, visible_to=(), share_override="hide")])
     await async_refresh_directory(ws.hass, peers=[])
     assert lookup(viewer) is None
@@ -308,16 +308,16 @@ async def test_private_number_filter_reaches_the_sensor_and_both_ldap_views(ws):
     directory = ws.runtime.directory
     server = LdapDirectoryServer(directory, lambda *_: None, contact_book=lambda: directory.contact_book)
     # Desk phones and managed ESPs consume the same ranked records before trimming.
-    records = [(attrs, rank) for _, attrs, rank in server.ranked_records() if attrs.get("cn") == (b"Nina",)]
-    assert len(records) == 1 and records[0][1] == 0
-    assert records[0][0]["telephonenumber"] == (b"+9613222222",)
+    records = [attrs for _, attrs in server.visible_records() if attrs.get("cn") == (b"Nina",)]
+    assert len(records) == 1
+    assert records[0]["telephonenumber"] == (b"+9613222222",)
     assert b"3111111" not in str(records).encode()
     assert not directory.contact_book.search("3111111", shared=True)[1]
     saved["numbers"][1]["private"] = True
     ok(await ws.call("save", contact=saved))
     snapshot = await async_refresh_directory(ws.hass, peers=[])
     assert "Nina" not in dump_roster_json(ws.runtime.phonebook._published_rows(snapshot))
-    assert not any(attrs.get("cn") == (b"Nina",) for _, attrs, _ in server.ranked_records())
+    assert not any(attrs.get("cn") == (b"Nina",) for _, attrs in server.visible_records())
     assert directory.caller_display_name("03111111") == "Nina"
 
 

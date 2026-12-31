@@ -32,8 +32,8 @@ def test_sources_explain_priority_and_keep_the_esp_estimate_separate_on_mobile()
         expect(family).to_contain_text("Priority 1")
         expect(family).to_contain_text("Suppliers, Sales")
         expect(panel).to_contain_text("73 address book contacts are shared with desk phones.")
-        expect(panel).to_contain_text("36 of 50 shared address book contacts fit")
-        expect(panel).to_contain_text("14 shared address book contacts exceed the ESP limit.")
+        expect(panel).to_contain_text("ESP phones show the first 56 favorites of their account.")
+        expect(panel).to_contain_text("Office has 60 favorites. Its ESP phones leave out the last ones.")
         for label, example in (("Home region", "IT"), ("Local photo folder", "205.jpg"),
                                ("ESP static contact reserve", "56")):
             control = page.get_by_label(label)

@@ -95,7 +95,7 @@ def directory_page(book, query, offset, limit, viewer="", destinations=(), selec
         if isinstance(record, Contact):
             if selected is not None:
                 selected.add((record.source_id, record.id))
-            metadata = {"contact_source": record.source_id, "quick_dial": record.quick_dial,
+            metadata = {"contact_source": record.source_id, "quick_dial": False,
                         "contact_numbers": list(remote_numbers(record)), "organization": record.organization,
                         "categories": sorted(record.categories)}
             if record.numbers:
@@ -103,7 +103,7 @@ def directory_page(book, query, offset, limit, viewer="", destinations=(), selec
             if linked_contact_id(record) in grouped:
                 metadata["linked_accounts"] = [{"id": a.id, "extension": a.extension} for a in links[record.id]]
         else:
-            metadata = {"contact_source": "internal", "quick_dial": record.metadata.get("quick_dial", True)}
+            metadata = {"contact_source": "internal"}
             if identity in siblings:
                 metadata["linked_accounts"] = [{"id": a.id, "extension": a.extension} for a in siblings[identity]]
         items.append({"id": identity, "name": name, "extension": extension,

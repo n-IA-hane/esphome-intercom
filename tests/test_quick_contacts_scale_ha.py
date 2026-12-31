@@ -202,7 +202,7 @@ async def test_office_account_order_and_visibility(hass, ws, hass_ws_client, mon
         current = await save(initial, ordered)
         assert [r["key"] for r in current["items"]] == ordered
         assert await view("chiara") == chiara
-        assert quick.get(second) is None
+        assert quick.layout(second) is None
         generation = quick.generation
         assert await save(current, ordered) == current
         failed(await command("set_quick", action="replace", revision=initial["revision"], keys=[]), "phonebook_changed")
@@ -245,7 +245,7 @@ async def test_office_account_order_and_visibility(hass, ws, hass_ws_client, mon
     before = quick.snapshot(), quick.generation
     garage, _ = add_account(ws, "garage", extension="489")
     await async_refresh_directory(hass, peers=[])
-    assert (quick.snapshot(), quick.generation) == before and quick.get(garage.subentry_id) is None
+    assert (quick.snapshot(), quick.generation) == before and quick.layout(garage.subentry_id) is None
     assert not quick_view(hass, garage.subentry_id)["custom"]
     updated = replace(person, name="Daniele Updated", numbers=tuple(reversed(person.numbers)))
     ws.store.apply_delta(ws.source_id, [updated], [])
@@ -255,22 +255,22 @@ async def test_office_account_order_and_visibility(hass, ws, hass_ws_client, mon
     assert [r["key"] for r in renamed["items"]] == [*ordered, garage_key]
     assert renamed["items"][0]["name"] == "Daniele Updated"
     for mode in ("hide", "share"):
-        ws.store.set_contact_visibility(ws.source_id, person.id, value=mode, quick_dial=False, visible_to=())
+        ws.store.set_contact_visibility(ws.source_id, person.id, value=mode, visible_to=())
         await async_refresh_directory(hass, peers=[])
         assert directory.caller_display_name(CELL) == "Daniele Updated"
         current = await view()
         assert [r["key"] for r in current["items"]] == [*([internal, *suppliers] if mode == "hide" else ordered), garage_key]
-        assert quick.get(first) == tuple(ordered)
+        assert quick.layout(first).order == tuple(ordered)
         check_routes(hass, directory)
     ws.store.drop_partition(ws.source_id)
-    assert quick.get(first) == quick.get(second) == (internal,)
+    assert quick.layout(first).order == quick.layout(second).order == (internal,)
     hass.config_entries.async_remove_subentry(ws.entry, peer)
     prune_directory_accounts(ws.entry)
-    assert quick.get(first) == quick.get(second) == ()
+    assert quick.layout(first).order == quick.layout(second).order == ()
     await async_refresh_directory(hass, peers=[])
     remaining = await view()
     assert [r["key"] for r in remaining["items"]] == [garage_key]
     auto = await save(remaining, [], action="reset")
-    assert not auto["custom"] and quick.get(first) is None
+    assert not auto["custom"] and quick.layout(first) is None
     assert any(r.get("endpoint_id") == "garage" for r in auto["items"])
-    assert quick.get(second) == ()
+    assert quick.layout(second).order == ()

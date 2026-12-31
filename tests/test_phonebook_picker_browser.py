@@ -926,8 +926,8 @@ def test_sip_phonebook_stars_explicit_numbers_and_keeps_dialing_separate(card_pa
     page = card_page
     install_quick_contacts(page)
     menu = page.locator(".destination-select")
-    assert menu.locator("option").all_text_contents() == ["Phonebook…", "Kitchen"]
-    menu.select_option(index=0)
+    assert menu.locator("option").all_text_contents() == ["Kitchen · 102", "Phonebook…"]
+    menu.select_option(label="Phonebook…")
     page.locator(".directory-person").filter(has_text="Alex").click()
     stars = page.locator(".directory-numbers .directory-star")
     expect(stars).to_have_count(2)
@@ -1218,7 +1218,7 @@ def test_dashboard_account_grid_retains_live_phone_and_reacts_to_other_clients(d
     expect(page.locator(".tile-extension").first).to_have_text("222")
     expect(page.locator("#dashboard-contacts-heading")).to_have_text("Favorites (3)")
     description = page.locator("#dashboard-contacts-heading + .section-description")
-    expect(description).to_have_text("Saved numbers, groups and automations")
+    expect(description).to_have_text("All phones on this SIP account share these favorites.")
     expect(page.locator(".tile-dial")).to_have_count(0)
     page.locator(".tile-main").first.click()
     assert page.evaluate("calls") == [["studio", "222"]]
@@ -1230,9 +1230,10 @@ def test_dashboard_account_grid_retains_live_phone_and_reacts_to_other_clients(d
     expect(page.locator(".tile-name")).to_have_text(["Kitchen", "Alex", "Phonebook"])
     page.evaluate("setList([])")
     expect(page.locator(".tile-name")).to_have_text(["Phonebook"])
+    # A list nobody has changed looks the same: one section, in the account's order.
     page.evaluate("setList(['kitchen'],false)")
-    expect(page.locator(".section:visible")).to_have_count(2)
-    expect(description).to_have_text("Saved numbers, groups and automations")
+    expect(page.locator(".section:visible")).to_have_count(1)
+    expect(page.locator(".tile-name")).to_have_text(["Kitchen", "Phonebook"])
     assert page.evaluate("watchers.length") == 1
     page.evaluate("card.remove()")
     assert page.evaluate("watchers.filter(s=>s.active).length") == 0

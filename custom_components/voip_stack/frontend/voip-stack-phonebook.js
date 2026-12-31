@@ -3,7 +3,7 @@
 // Your support helps me maintain this project and build new ones.
 // https://github.com/sponsors/n-IA-hane
 
-/** Account stars and ordering refine the shared favorites. */
+/** The favorites of one account, in the order the server lists them for its phones. */
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
 const { publicDialTarget, publicDisplayName, publicDisplayAddress } =
   await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
@@ -71,7 +71,7 @@ export class AccountDirectory {
   // Resolve only published rows. A number is an explicit choice, even when
   // the contact also has a primary number, an extension or a SIP address.
   static ordered(rows, quick) {
-    if (!quick?.custom && !quick?.linked) return null;
+    if (!quick) return null;
     const allowed = new Map(rows.map(row => [row.id, row]));
     const ordered = [];
     for (const item of quick.items) {
@@ -114,13 +114,7 @@ export class AccountDirectory {
   async load(hass, request) {
     let response;
     try {
-      const message = {type:"voip_stack/phonebook/for_account", endpoint_id:request.endpoint};
-      try {
-        response = await hass.callWS({...message, include_quick:true});
-      } catch (error) {
-        if (error?.code !== "invalid_format" || request !== this.scope) throw error;
-        response = await hass.callWS(message);
-      }
+      response = await hass.callWS({type:"voip_stack/phonebook/for_account", endpoint_id:request.endpoint, include_quick:true});
     } catch { /* Leave only the common sensor rows available. */ }
     if (request !== this.scope) return;
     const ready = response?.account_directory === request.version && Array.isArray(response?.contacts);

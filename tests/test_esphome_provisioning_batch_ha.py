@@ -122,7 +122,7 @@ async def test_unchanged_inventory_has_no_global_replacement(managed, monkeypatc
 
 
 async def test_quick_order_visits_only_the_selected_handset(managed, monkeypatch):
-    from custom_components.voip_stack.ha.configuration.quick_contacts import save_quick
+    from custom_components.voip_stack.ha.configuration.quick_contacts import arranged, save_quick
     from custom_components.voip_stack.ha.configuration.managed_phones import managed_account_subentries
     from custom_components.voip_stack.ha.contacts.store import ContactStore
 
@@ -143,7 +143,7 @@ async def test_quick_order_visits_only_the_selected_handset(managed, monkeypatch
         visits.append(phone.device_id)
 
     monkeypatch.setattr(lab.controller, "_deliver_directory_refresh", visit)
-    save_quick(lab.hass, account.subentry_id, ())
+    save_quick(lab.hass, account.subentry_id, arranged((), {}))
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     assert visits == [device]
     await store.async_flush()

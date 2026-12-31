@@ -538,7 +538,7 @@ async def test_removing_one_account_retires_its_routes_popup_and_mailbox_after_r
     await contacts.async_load()
     links = tuple(AccountLink(entry.entry_id, child.subentry_id) for child in (first, second))
     contacts.upsert_manual([Contact("shared", MANUAL_SOURCE, "Shared", account_links=links)])
-    contacts.set_destination_visibility(group.subentry_id, "book", (first.subentry_id, second.subentry_id))
+    contacts.set_destination_visibility(group.subentry_id, "visible", (first.subentry_id, second.subentry_id))
     queues = await async_setup_queues(hass, entry)
     queues.set_agent_state("billing", "second", "paused")
     queues.agent_stats["billing"] = {"first": {"consecutive_misses": 1}}

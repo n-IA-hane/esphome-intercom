@@ -197,7 +197,15 @@ def build_phonebook_service_handlers(
             from ..configuration.group_config import contact_group_destination
             commands = ((contact_group_destination(asdict(entry)), call.data['ring_group']),)
             entries[-1] = replace(entry, metadata={key: value for key, value in entry.metadata.items() if key != 'ring_group'})
+        from ..configuration.quick_contacts import star_new_contact
+        from ..runtime.entry import runtime_data
+
+        # The action also works while the PBX itself is not running.
+        store = getattr(runtime_data(hass), "contacts", None)
+        known = store is None or store.manual_contact(entry.id) is not None
         _store_administrator_contacts(hass, entries, group_commands=commands, preserve_profiles=True)
+        if not known and (added := store.manual_contact(entry.id)) is not None:
+            star_new_contact(hass, added)
         await refresh_and_push_phonebook(hass)
         _LOGGER.info("Phonebook contact added: %s", entry.id)
 

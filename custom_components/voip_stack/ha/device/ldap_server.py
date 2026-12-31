@@ -25,7 +25,7 @@ from ...core.task_cleanup import async_wait_for_cleanup, run_cleanup
 from ...core.task_runtime import create_deferred_task
 from ...core.utilities import ldap_codec as codec
 from ...core.utilities.ldap_dn import name_key, parse_name, parse_name_key
-from ...pbx.contacts.book import ContactBook, esp_contact_budget, ldap_contact_uid, linked_contact_id
+from ...pbx.contacts.book import ContactBook, esp_favorites_budget, ldap_contact_uid, linked_contact_id
 from ...pbx.contacts.model import MANUAL_SOURCE, dialable, valid_photo_id
 from ...pbx.plan.phone_directory import PhoneDirectory
 from ...pbx.plan.directory import DirectoryService
@@ -42,7 +42,6 @@ _OPERATIONAL = {"supportedldapversion", "namingcontexts", "supportedcontrol", "s
 _RESPONSES = {"modifyRequest": "modifyResponse", "addRequest": "addResponse", "delRequest": "delResponse",
               "modDNRequest": "modDNResponse", "compareRequest": "compareResponse", "extendedReq": "extendedResp"}
 Authenticate = Callable[[str, bytes], Awaitable[object | None]]
-_UNRANKED = 1 << 30  # A manual row the book no longer ranks sorts after every ranked one.
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,40 +296,38 @@ class LdapDirectoryServer:
         return groups[0][0][1], key[1] == (("ou", "espbooks"),)
 
     def records(self) -> Iterable[tuple[str, dict[str, tuple[bytes, ...]]]]:
-        for dn, attributes, _rank in self.ranked_records():
-            yield dn, attributes
+        yield from self.visible_records()
 
-    def ranked_records(self, viewer="", *, quick_only=False, ordered=None, choices_for=None) -> Iterable[tuple[str, dict[str, tuple[bytes, ...]], int | None]]:
-        """Every record with its share rank: None for internal rows."""
+    def visible_records(self, viewer="", *, ordered=None, choices_for=None) -> Iterable[tuple[str, dict[str, tuple[bytes, ...]]]]:
+        """Every record this account may read, or its favorites in their own order."""
         self.validate_records()
         base_attributes = {"objectclass": (b"top", b"organizationalUnit")}
         for attribute, value in parse_name(self.base_dn)[0]:
             if attribute == "ou":
                 base_attributes["ou"] = (value.encode(),)
-        yield self.base_dn, base_attributes, None
+        yield self.base_dn, base_attributes
         for category in _CATEGORIES:
-            yield f"ou={category},{self.base_dn}", {"objectclass": (b"top", b"organizationalUnit"), "ou": (category.encode(),)}, None
+            yield f"ou={category},{self.base_dn}", {"objectclass": (b"top", b"organizationalUnit"), "ou": (category.encode(),)}
         extras = {}
         if choices_for is not None:
             # Join before a per-number favorite replaces the directory uid.
-            wanted = {(item["key"].startswith("c"), item["id"]) for item in ordered} if ordered is not None else None
+            wanted = {(item["key"].startswith("c"), item["id"]) for item in ordered}
             targets = {self._contact_dns.get(contact) for contact, _ in self._links.values()}
-            rows = [(dn, attrs, rank) for dn, attrs, rank, viewers, quick, key in self._directory_records
-                    if (not viewers or viewer in viewers)
-                    and (dn in self._links or dn in targets or (key in wanted if wanted is not None else quick))]
+            rows = [(dn, attrs) for dn, attrs, viewers, key in self._directory_records
+                    if (not viewers or viewer in viewers) and (dn in self._links or dn in targets or key in wanted)]
             extras, _ = self._choice_rows(rows, viewer, choices_for, True, favorites=True)
         if ordered is not None:
             yield from self._ordered_rows(ordered, viewer, extras)
             return
-        for dn, attributes, rank, viewers, quick, _key in self._directory_records:
-            if (not viewers or viewer in viewers) and (not quick_only or quick):
-                yield dn, extras.get(dn, attributes), rank
+        for dn, attributes, viewers, _key in self._directory_records:
+            if not viewers or viewer in viewers:
+                yield dn, attributes
 
     def _ordered_rows(self, ordered, viewer, extras):
         """Apply one line's order to authorized records without modifying the shared cache."""
         from ..contacts.quick import token
 
-        records = {key: (dn, extras.get(dn, attrs)) for dn, attrs, _, viewers, _, key in self._directory_records
+        records = {key: (dn, extras.get(dn, attrs)) for dn, attrs, viewers, key in self._directory_records
                    if not viewers or viewer in viewers}
         for item in ordered:
             external = item["key"].startswith("c")
@@ -355,7 +352,7 @@ class LdapDirectoryServer:
                     self._check_bounds(dn, attrs)
                 except ValueError:
                     continue
-            yield dn, attrs, None
+            yield dn, attrs
 
     def validate_records(self):
         """Validate one immutable directory generation and notify its HA owner once."""
@@ -366,7 +363,6 @@ class LdapDirectoryServer:
         if self._record_generation == key:
             return self.record_faults
         from ..contacts.projection import listed_row, public_number_choices
-        from ..contacts.runtime import is_ranked_row
 
         book = self.contact_book() if self.contact_book is not None else None
         records, faults = [], {}
@@ -390,16 +386,11 @@ class LdapDirectoryServer:
                 continue
             if record is None:
                 continue
-            rank = None
             if entry.linked_contact_id:
                 self._links[record[0]] = (entry.linked_contact_id, entry.reference.endpoint_id)
-            if is_ranked_row(entry):
+            if entry.metadata.get("contact_source") == MANUAL_SOURCE:
                 self._contact_dns[entry.id] = record[0]
-                rank = book.share_rank(entry.id) if book is not None else None
-                if rank is None:
-                    rank = _UNRANKED
-            records.append((*record, rank, entry.visible_to, entry.metadata.get("quick_dial", True),
-                            (bool(entry.metadata.get("contact_source")), entry.id)))
+            records.append((*record, entry.visible_to, (bool(entry.metadata.get("contact_source")), entry.id)))
         if book is not None:
             records.extend(self._remote_records(book))
             for contact, _ in book.directory_contacts():
@@ -427,25 +418,25 @@ class LdapDirectoryServer:
         merged, omitted = {}, set()
         if self._links:
             targets = {self._contact_dns.get(contact) for contact, _ in self._links.values()}
-            linked = [(dn, attrs, rank) for dn, attrs, rank, viewers, _, _key in self._directory_records
+            linked = [(dn, attrs) for dn, attrs, viewers, _key in self._directory_records
                       if (dn in self._links or dn in targets) and (not viewers or viewer in viewers)]
             merged, omitted = self._choice_rows(linked, viewer, own, labels)
-        for dn, attrs, rank in self.ranked_records(viewer):
+        for dn, attrs in self.visible_records(viewer):
             if dn in omitted:
                 continue
             if dn in merged:
                 attrs = merged[dn]
             elif labels and dn in self._labels:
                 attrs, _ = self._choice_data(dn, attrs, (), own, labels, False)
-            yield dn, attrs, rank
+            yield dn, attrs
 
     def _choice_rows(self, rows, viewer, own, labels, *, favorites=False):
         """Keep each favorite's dial target and BLF identity while sharing the browse choices."""
-        visible = {dn for dn, _, _ in rows}
+        visible = {dn for dn, _ in rows}
         accounts = {}
         first_line = {}
         book = self.contact_book() if self.contact_book else None
-        for dn, attrs, _ in rows:
+        for dn, attrs in rows:
             if dn not in self._links:
                 continue
             contact, endpoint = self._links[dn]
@@ -461,7 +452,7 @@ class LdapDirectoryServer:
 
         merged = {}
         omitted = set()
-        for dn, attrs, _ in rows:
+        for dn, attrs in rows:
             group = accounts.get(dn, ())
             if not group and not (labels and dn in self._labels):
                 continue
@@ -517,7 +508,7 @@ class LdapDirectoryServer:
         """Shared remote contacts, in share order. A bad one is skipped, never a fault."""
         from ..contacts.projection import publishable_target, remote_numbers
 
-        for rank, (contact, viewers) in enumerate(book.directory_contacts()):
+        for contact, viewers in book.directory_contacts():
             if contact.source_id == MANUAL_SOURCE or not (target := publishable_target(contact)):
                 continue
             number, sip_uri = target
@@ -545,7 +536,7 @@ class LdapDirectoryServer:
                 continue
             if linked := linked_contact_id(contact):
                 self._contact_dns[linked] = dn
-            yield dn, attributes, rank, viewers, contact.quick_dial, (True, uid)
+            yield dn, attributes, viewers, (True, uid)
 
     def _contact_extras(self, attributes, uri, photo, categories, dn, reference):
         """``labeledURI`` (the dial URI first, then the photo link) and ``businessCategory``.
@@ -872,52 +863,33 @@ class _Connection:
             code = 34
         await self._send(codec.encode_result(request.message_id, "searchResDone", code, page_cookie=cookie), generation)
 
-    async def _budgeted(self, rows, request, base, reserve, deadline, *, custom=False):
-        """Trim the filter-matched shared contacts to the managed ESP's budget.
-
-        Every internal row stays. The bound account's own row is not counted,
-        because the firmware skips it. Filters run first; the lowest-ranked
-        contacts that fit are kept and the original order is preserved.
-        """
+    async def _favorites(self, rows, request, base, reserve, deadline):
+        """Number the matching favorites and keep the first ones that fit on the ESP."""
         rows = list(rows)
-        own = {name.casefold() for name in (self.endpoint_id, self.bind_username) if name}
-        internal = 0
-        ranked = []
-        if custom:
-            remaining = esp_contact_budget(0, reserve)
-            positioned = []
-        for index, (dn, attributes, rank) in enumerate(rows):
+        budget = esp_favorites_budget(reserve)
+        kept = []
+        position = 0
+        for index, (dn, attributes) in enumerate(rows):
             if asyncio.get_running_loop().time() >= deadline:
                 break  # The paging loop reports the time limit.
-            name = parse_name_key(dn)
-            under = len(name) >= len(base) and name[-len(base):] == base
-            selected = name == base if request.scope == 0 else under and len(name) == len(base) + 1 if request.scope == 1 else under
-            if selected and matches(request.filter, attributes) is True:
-                if custom and "uid" in attributes:
-                    if len(positioned) < remaining:
-                        positioned.append(index)
-                elif rank is not None:
-                    ranked.append((rank, index))
-                elif (uids := attributes.get("uid")) and not any(
-                        value.decode(errors="replace").casefold() in own for value in uids):
-                    # Containers carry no uid and the bound account is skipped
-                    # by the firmware: neither takes a slot.
-                    internal += 1
+            if "uid" not in attributes:
+                kept.append((dn, attributes))
+            elif position < budget:
+                name = parse_name_key(dn)
+                under = len(name) >= len(base) and name[-len(base):] == base
+                selected = name == base if request.scope == 0 else under and len(name) == len(base) + 1 if request.scope == 1 else under
+                if selected and matches(request.filter, attributes) is True:
+                    position += 1
+                    kept.append((dn, {**attributes, "voipquickdialposition": (str(position).encode(),)}))
             if index % 16 == 15:
                 await asyncio.sleep(0)
-        if custom:
-            positions = {index: (str(i).encode(),) for i, index in enumerate(positioned, 1)}
-            return [(dn, {**attrs, "voipquickdialposition": positions[index]} if index in positions else attrs, rank)
-                    for index, (dn, attrs, rank) in enumerate(rows) if index in positions or "uid" not in attrs]
-        keep = {index for _rank, index in sorted(ranked)[:esp_contact_budget(internal, reserve)]}
-        dropped = {index for _rank, index in ranked} - keep
-        return [row for index, row in enumerate(rows) if index not in dropped]
+        return kept
 
     async def _search_directory(self, request, generation):
         now = asyncio.get_running_loop().time()
         viewer = self.server.viewer_for(self.endpoint_id) if self.endpoint_id and self.server.viewer_for else ""
         reserve = (self.server.esp_reserve_for(self.principal)
-                   if self._esp_view and self.server.esp_reserve_for is not None else None)
+                   if self._esp_view and self.server.quick_for is not None else None)
 
         def state():
             revision = self.server.quick_revision
@@ -947,8 +919,6 @@ class _Connection:
             if query is not request.filter:
                 request = replace(request, filter=query)
         base = parse_name_key(request.base_dn)
-        ordered = (self.server.quick_for(viewer)
-                   if viewer and reserve is not None and self.server.quick_for else None)
         requested = {_attribute(attr) for attr in request.attributes}
         photos = (requested & codec.PHOTO_ATTRIBUTES.keys()
                   if self.principal is not None and not self._esp_view and self.server.photo_read else set())
@@ -956,14 +926,14 @@ class _Connection:
             first, rows = remaining
         elif reserve is not None:
             choices = {"voipsipaccount", "voipnumberlabel", "voipquickdialposition"} <= requested
-            rows = self.server.ranked_records(viewer, quick_only=True, ordered=ordered,
-                                              choices_for=self.endpoint_id if choices else None)
+            rows = self.server.visible_records(viewer, ordered=self.server.quick_for(viewer),
+                                               choices_for=self.endpoint_id if choices else None)
         elif "voipsipaccount" in requested:
             # Standard desk phones may show only the first value of telephoneNumber.
             # Only clients requesting the grouped routes can safely hide the original rows.
             rows = self.server.browse_records(viewer, own=self.endpoint_id, labels="voipnumberlabel" in requested)
         else:
-            rows = self.server.ranked_records(viewer)
+            rows = self.server.visible_records(viewer)
         # RFC 2696 bounds each page. The client's LDAP sizeLimit applies
         # across the entire search, including entries sent on earlier pages.
         page_limit = self.server.limits.results
@@ -979,10 +949,10 @@ class _Connection:
         more = False
         code = 0
         if reserve is not None:
-            rows = await self._budgeted(rows, request, base, reserve, deadline, custom=ordered is not None)
+            rows = await self._favorites(rows, request, base, reserve, deadline)
         rows = iter(rows)
         page = chain((first,), rows) if remaining is not None else rows
-        for index, (dn, attributes, _rank) in enumerate(page):
+        for index, (dn, attributes) in enumerate(page):
             if asyncio.get_running_loop().time() >= deadline:
                 code = 3
                 break
@@ -1008,7 +978,7 @@ class _Connection:
                             if reserve is None:
                                 # Keep the lookahead row and the existing iterator,
                                 # scoped to this bind, directory and filter only.
-                                remaining = ((dn, attributes, _rank), rows)
+                                remaining = ((dn, attributes), rows)
                         else:
                             code = 4
                         break

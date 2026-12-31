@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from custom_components.voip_stack.ha.configuration.quick_contacts import choices, quick_view
+from custom_components.voip_stack.ha.configuration.quick_contacts import arranged, choices, quick_view
 from custom_components.voip_stack.ha.contacts.quick import number_key
 from custom_components.voip_stack.ha.contacts.store import ContactStore
 from custom_components.voip_stack.pbx.contacts.vcard import cards_to_contacts, parse_vcards
@@ -40,7 +40,7 @@ async def test_quick_tel_follows_native_identity_instead_of_position_or_number(w
     available = [item for item in choices(ws.entry, viewer.subentry_id, include_all=True)
                  if item["kind"] == "contact"]
     key = next(x["key"] for x in available if x["number"] == "+12025550123")
-    store.save_quick(viewer.subentry_id, (key,))
+    store.save_quick(viewer.subentry_id, arranged([key], {}))
     updated = contact(source, [("2.7", "+12025550124"), ("1.7", "+12025550123")],
                       clients=[(7, CLIENT)], name="Updated")
     store.apply_delta(source, [updated], [])
@@ -57,7 +57,7 @@ async def test_quick_tel_follows_native_identity_instead_of_position_or_number(w
     store.replace_partition(source, [updated])
     assert store.revision == revision
     store.drop_partition(source)
-    assert store.quick.get(viewer.subentry_id) == () and not store.quick.selected_pids()
+    assert store.quick.layout(viewer.subentry_id).order == () and not store.quick.selected_pids()
 
 
 async def test_shared_pid_alias_survives_absence_reload_and_later_return(hass):
@@ -66,12 +66,12 @@ async def test_shared_pid_alias_survives_absence_reload_and_later_return(hass):
     original = contact("dav", [("5.1,2.2", "100"), ("3.2", "300")])
     store.replace_partition("dav", [original])
     key = number_key(original, original.numbers[0])
-    store.save_quick("desk", (key,))
+    store.save_quick("desk", arranged([key], {}))
     store.apply_delta("dav", [], ["person"])
     await store.async_flush()
     restored = ContactStore(hass, "fixture")
     await restored.async_load()
-    assert restored.quick.get("desk") == (key,)
+    assert restored.quick.layout("desk").order == (key,)
     for alias in ("2.2", "5.1"):
         updated = contact("dav", [(alias, "200")])
         restored.apply_delta("dav", [updated], [])
@@ -95,11 +95,11 @@ async def test_ambiguous_or_unmapped_property_never_takes_a_previous_number(hass
     original = contact("dav", [("1.1","100")])
     store.replace_partition("dav", [original])
     key = number_key(original, original.numbers[0])
-    store.save_quick("desk", (key,))
+    store.save_quick("desk", arranged([key], {}))
     store.replace_partition("dav", [contact("dav", phones, clients=clients)])
     saved, = store.contacts("dav")
     assert key not in {number_key(saved,n) for n in saved.numbers}
-    assert store.quick.get("desk") == (key,)
+    assert store.quick.layout("desk").order == (key,)
     store.replace_partition("dav", [contact("dav", [("1.1", "400")])])
     saved, = store.contacts("dav")
     assert number_key(saved, saved.numbers[0]) == key
@@ -111,7 +111,7 @@ async def test_legacy_reference_can_only_adopt_a_pid_on_the_same_normalized_numb
     old = contact("dav", [(None, "+1-202-555-0123")], version="3.0")
     store.replace_partition("dav", [old])
     key = number_key(old, old.numbers[0])
-    store.save_quick("desk", (key,))
+    store.save_quick("desk", arranged([key], {}))
     store.replace_partition("dav", [contact("dav", [("1.1", "+12025550123")])])
     store.replace_partition("dav", [contact("dav", [("2.1", "+12025550123"), ("1.1", "+12025550124")])])
     saved, = store.contacts("dav")
@@ -127,14 +127,14 @@ async def test_two_tel_identities_must_not_merge_or_split_into_different_destina
     original = contact("dav", [("1.1", "100"), ("2.1", "200")])
     store.replace_partition("dav", [original])
     keys = tuple(number_key(original, n) for n in original.numbers)
-    store.save_quick("desk", keys)
+    store.save_quick("desk", arranged(keys, {}))
     store.replace_partition("dav", [contact("dav", [("1.1,2.1", "400")])])
     merged, = store.contacts("dav")
     assert number_key(merged, merged.numbers[0]) not in keys
     await store.async_flush()
     restored = ContactStore(hass, "fixture")
     await restored.async_load()
-    assert restored.quick.get("desk") == keys
+    assert restored.quick.layout("desk").order == keys
     restored.replace_partition("dav", [contact("dav", [("2.1", "500"), ("1.1", "600")])])
     separate, = restored.contacts("dav")
     assert tuple(number_key(separate, n) for n in separate.numbers) == keys[::-1]

@@ -84,37 +84,6 @@ def with_contact_photo(store, contact: Contact) -> Contact:
     return contact
 
 
-def is_ranked_row(row) -> bool:
-    """True for a store manual contact row: it is ranked and budgeted for ESPs.
-
-    Every other directory row (accounts, groups, services, SIP device and
-    Automation contacts) is internal and is never trimmed.
-    """
-    return (getattr(row, "metadata", None) or {}).get("contact_source") == MANUAL_SOURCE
-
-
-def ldap_internal_count(runtime) -> int:
-    """Directory rows no ESP budget can trim: every enabled, shared, non-ranked row.
-
-    This is the phone-agnostic view of the count the LDAP server uses when it
-    trims for a managed ESP (``is_ranked_row`` decides what is trimmable). It
-    does not subtract an ESP's own row, because the firmware skips that row
-    per phone, so the figure is the conservative one: a given ESP may hold one
-    slot more. Rows the LDAP encoder rejects are counted too.
-    """
-    directory = getattr(runtime, "directory", None)
-    if directory is None:
-        return 0
-    return sum(
-        1
-        for row in directory.snapshot()
-        if row.enabled
-        and (row.metadata or {}).get("directory_shared", True)
-        and row.metadata.get("quick_dial", True)
-        and not is_ranked_row(row)
-    )
-
-
 def current_book(entry) -> ContactBook | None:
     """The book installed in the entry's directory, or None before setup built one."""
     directory = getattr(getattr(entry, "runtime_data", None), "directory", None)

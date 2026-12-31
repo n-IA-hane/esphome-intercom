@@ -338,6 +338,8 @@ class VoipStackDashboardCard extends HTMLElement {
     const ordered = this._ordered;
     const sections = dashboardSections(this._store.phones, this._roster, this._config.device_id, ordered);
     e.sections.internals.section.hidden = !!ordered;
+    e.sections.contacts.description.textContent = this._t(ordered
+      ? "All phones on this SIP account share these favorites." : "Saved numbers, groups and automations");
     e.scroller.setAttribute("aria-label", ordered ? this._t("Favorites") :
       `${this._t("Extensions")}, ${this._t("Favorites")}`);
     this._ensurePhoneView();

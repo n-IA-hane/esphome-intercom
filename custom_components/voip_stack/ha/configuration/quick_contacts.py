@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
+from ...pbx.contacts.model import MANUAL_SOURCE
 from ...pbx.contacts.portable import portable_sip_uris
 from ...pbx.plan.directory_aliases import directory_account_id
 from ...pbx.plan.phone_directory import directory_destination_kind
 from ..contacts.panel_directory import destination_owner
-from ..contacts.quick import QuickLayout, card_key, destination_key, recipients, token
+from ..contacts.quick import QuickLayout, card_key, destination_key, recipients, source_prefix, starts_starred, token
 from .account_records import is_sip_account
 from .destination_visibility import destination_owners
 from .entry import config_entry
@@ -22,7 +23,6 @@ def choices(entry, viewer, *, selected=None, include_all=False, destinations=Non
     directory = runtime.directory
     source = directory.listed_destinations(viewer) if destinations is None else destinations
     owners = destination_owners(entry)
-    book = directory.contact_book
     for row in source:
         if row.metadata.get("contact_source"):
             continue
@@ -33,31 +33,28 @@ def choices(entry, viewer, *, selected=None, include_all=False, destinations=Non
         # A destination ID can be an internal queue reference or the name
         # itself. It still identifies the route, but is not a second label.
         address = row.extension or row.number or ""
-        favorite = book.linked_favorites.get(owner) if book and endpoint else None
-        automatic = row.metadata.get("quick_dial", True)
-        if favorite and (not favorite.visible_to or viewer in favorite.visible_to):
-            automatic = favorite.use_linked_quick_dial()
         yield dict(key=destination_key(owner), id=row.id, name=row.display_name,
                    kind=directory_destination_kind(row), extension=row.extension or "",
                    label="" if address == row.display_name else address, number=row.number or "",
                    sip_uri=next(portable_sip_uris([row.sip_uri]), "") if not endpoint and row.sip_uri else "",
-                   endpoint_id=endpoint, automatic=automatic)
-    if book is None:
+                   endpoint_id=endpoint)
+    book = directory.contact_book
+    starred = None if include_all or book is None else runtime.contacts.quick.cards(viewer)
+    if book is None or not (include_all or starred):
         return
-    custom = runtime.contacts.quick.get(viewer) if not include_all else None
-    selected_cards = {ref.rsplit(".", 1)[0] if ref.count(".") == 2 else ref for ref in custom or ()}
     for owner, contact in book.listed_contacts(viewer, selected):
-        if not include_all and not contact.quick_dial and (not selected_cards or card_key(owner) not in selected_cards):
+        if starred is not None and card_key(owner) not in starred:
             continue
-        for index, item in enumerate(recipients(owner, contact)):
+        for item in recipients(owner, contact):
             # Only the authorized card asks for photos. Keep this side index
             # out of phone/LDAP rows and use the exact visible number key.
             if photo_ids is not None and contact.photo:
                 photo_ids[item["key"]] = contact.photo
-            yield dict(item, automatic=index == 0 and contact.quick_dial)
+            yield item
 
 
-def _order(item):
+def default_order(item):
+    """Destinations by extension, then by name."""
     extension = item["extension"]
     return (not item.get("endpoint_id") and item["kind"] == "contact",
             int(extension) if extension.isdecimal() and len(extension) < 16 else 10**16,
@@ -69,50 +66,55 @@ def quick_view(hass, viewer, *, catalog=None, photo_ids=None):
     account = entry.subentries.get(viewer) if entry else None
     if not account or not is_sip_account(account) or not account.data.get("enabled", True):
         return {"custom": False, "items": [], "revision": ""}
-    runtime = entry.runtime_data
-    store = runtime.contacts
+    quick = entry.runtime_data.contacts.quick
     if catalog is None:
         catalog = {row["key"]: row for row in choices(entry, viewer, photo_ids=photo_ids)}
-    defaults = [r["key"] for r in sorted((row for row in catalog.values() if row["automatic"]), key=_order)]
-    saved = store.quick.layout(viewer)
-    if viewer in store.quick.legacy:
-        keys = saved.order
-    else:
-        keys = saved.resolve(defaults) if saved else defaults
+    saved = quick.layout(viewer)
+    keys = (saved or QuickLayout()).resolve(default_keys(catalog))
     items = [catalog[k] for k in keys if k in catalog]
-    revision = token(viewer, store.revision, store.quick.revision(viewer), *(r["key"] for r in items))
-    book = runtime.directory.contact_book
-    linked = book and any((owner == viewer or destination_key(owner) in catalog)
-                          and (not contact.visible_to or viewer in contact.visible_to)
-                          for owner, contact in book.linked_favorites.items())
-    return {"custom": saved is not None, "revision": revision, "items": items,
-            **({"linked": True} if linked else {})}
+    # Only a change to this list asks for a review, never an unrelated contact.
+    revision = token(viewer, quick.revision(viewer), *(r["key"] for r in items))
+    return {"custom": saved is not None, "revision": revision, "items": items}
+
+
+def favorites_form(hass, viewer):
+    """The list an account editor starts from. An account being created sees every destination."""
+    entry = config_entry(hass)
+    catalog = {row["key"]: row for row in choices(entry, viewer, include_all=True)}
+    if viewer:
+        return catalog, quick_view(hass, viewer, catalog=catalog)
+    return catalog, {"custom": False, "revision": "", "items": [catalog[key] for key in default_keys(catalog)]}
+
+
+def default_keys(catalog):
+    """Every destination in the catalog, in the order a new account shows them."""
+    return [r["key"] for r in sorted((r for k, r in catalog.items() if starts_starred(k)), key=default_order)]
 
 
 def esp_quick_items(hass, viewer):
-    """Use the same account view for linked favorites and explicitly arranged lists."""
-    entry = config_entry(hass)
-    runtime = entry.runtime_data
-    book = runtime.directory.contact_book
-    if runtime.contacts.quick.get(viewer) is None and not (book and book.linked_favorites):
-        return None
-    view = quick_view(hass, viewer)
-    return view["items"] if view["custom"] or view.get("linked") else None
+    """An ESP phone shows its account's list. Without an account it shows the destinations."""
+    if viewer:
+        return quick_view(hass, viewer)["items"]
+    return sorted(choices(config_entry(hass), ""), key=default_order)
 
 
-def _ordered(keys, defaults):
-    """Preserve old slots, including temporarily hidden destinations."""
-    return QuickLayout(tuple(keys), frozenset(keys).difference(defaults), frozenset(defaults).difference(keys), True)
+def esp_lists(hass, entry):
+    """The length of the list each ESP phone shows, by account."""
+    from .managed_phones import bound_handset
+
+    return [(row.title, len(quick_view(hass, row.subentry_id)["items"])) for row in entry.subentries.values()
+            if is_sip_account(row) and row.data.get("enabled", True) and bound_handset(row.data)]
 
 
-def migrate_quick(entry):
-    """Convert each previous full list once the live directory has been assembled."""
-    store = entry.runtime_data.contacts
-    for viewer in tuple(store.quick.legacy):
-        account = entry.subentries.get(viewer)
-        if account and is_sip_account(account) and account.data.get("enabled", True):
-            defaults = {row["key"] for row in choices(entry, viewer) if row["automatic"]}
-            store.save_quick(viewer, _ordered(store.quick.get(viewer), defaults))
+def arranged(keys, catalog, previous=None):
+    """Save this exact sequence. Whatever is hidden for now keeps its slot."""
+    previous = previous or QuickLayout()
+    keys = list(keys)
+    for index, key in enumerate(previous.order):
+        if key not in catalog:
+            keys.insert(index, key)
+    excluded = previous.excluded.union(k for k in catalog if starts_starred(k)).difference(keys)
+    return QuickLayout(tuple(keys), excluded, True)
 
 
 def prepare_quick(hass, viewer, revision, action, keys):
@@ -125,40 +127,18 @@ def prepare_quick(hass, viewer, revision, action, keys):
     if action == "reset":
         return None
     layout = entry.runtime_data.contacts.quick.layout(viewer) or QuickLayout()
-    defaults = {k for k, row in catalog.items() if row["automatic"]}
-    targets = set(keys)
-    if action in ("add", "remove"):
-        selected = {r["key"] for r in view["items"]}
-        targets = targets - selected if action == "add" else targets & selected
-        if not targets:
-            return entry.runtime_data.contacts.quick.layout(viewer)
-        added = layout.added - targets
-        excluded = layout.excluded - targets
-        order = [k for k in layout.order if k not in targets]
-        if action == "add":
-            added |= targets - defaults
-            order.extend(k for k in keys if k in targets and (layout.ordered or k in added))
-        else:
-            excluded |= targets & defaults
-        if not (layout.ordered or added or excluded):
-            return None
-        return QuickLayout(tuple(order), added, excluded, layout.ordered)
-    keys = list(keys)
-    for index, key in enumerate(layout.order):
-        if key not in catalog:
-            keys.insert(index, key)
-    # A reorder must not implicitly star a global item or unstar a hidden one.
-    added = (layout.added | (targets - defaults)).intersection(keys)
-    excluded = (layout.excluded | defaults) - targets
-    return QuickLayout(tuple(keys), added, excluded, True)
+    if action == "replace":
+        return arranged(keys, catalog, layout)
+    selected = {r["key"] for r in view["items"]}
+    if action == "add":
+        return layout.add([k for k in keys if k not in selected])
+    return layout.remove(selected.intersection(keys))
 
 
-def save_quick(hass, viewer, keys):
+def save_quick(hass, viewer, layout):
     entry = config_entry(hass)
     runtime = entry.runtime_data
-    if isinstance(keys, tuple) and runtime.directory is not None:
-        keys = _ordered(keys, {r["key"] for r in choices(entry, viewer) if r["automatic"]})
-    if not runtime.contacts.save_quick(viewer, keys):
+    if not runtime.contacts.save_quick(viewer, layout):
         return
     async_dispatcher_send(hass, QUICK_CHANGED, viewer)
     if (schedule := getattr(getattr(runtime, "physical_phones", None), "quick_contacts_changed", None)):
@@ -171,17 +151,39 @@ def save_quick(hass, viewer, keys):
             runtime.phone_provisioning.schedule(directory_device=device)
 
 
-def assign_quick(hass, key, add, remove):
+def assign_quick(hass, keys, add, remove):
     """Validate all affected accounts before writing any. Leave other orders alone."""
     entry = config_entry(hass)
     if add & remove or not (add | remove) <= entry.subentries.keys():
         raise ValueError("phonebook_changed")
-    pending = {}
-    for viewer in add | remove:
-        view = quick_view(hass, viewer)
-        if (key in {row["key"] for row in view["items"]}) != (viewer in remove):
-            raise ValueError("phonebook_changed")
-        pending[viewer] = prepare_quick(hass, viewer, view["revision"],
-                                        "add" if viewer in add else "remove", [key])
-    for viewer, order in pending.items():
-        save_quick(hass, viewer, order)
+    pending = {viewer: prepare_quick(hass, viewer, quick_view(hass, viewer)["revision"],
+                                     "add" if viewer in add else "remove", keys)
+               for viewer in add | remove}
+    for viewer, layout in pending.items():
+        save_quick(hass, viewer, layout)
+
+
+def star_new_contact(hass, contact):
+    """A contact typed by hand starts as a favorite of every account that already exists.
+
+    A person linked to an account is already listed there by extension.
+    """
+    entry = config_entry(hass)
+    if contact.account_links:
+        return
+    from ...pbx.contacts.book import ContactBook
+
+    if first := next(recipients(contact, ContactBook._published(contact)), None):
+        quick = entry.runtime_data.contacts.quick
+        for account in entry.subentries.values():
+            if is_sip_account(account):
+                save_quick(hass, account.subentry_id,
+                           (quick.layout(account.subentry_id) or QuickLayout()).add([first["key"]]))
+
+
+def list_filter(runtime):
+    """Destination pickers offer every destination, and a contact only when someone starred it."""
+    starred = runtime.contacts.quick.cards() if runtime.contacts is not None else ()
+    prefix = source_prefix(MANUAL_SOURCE)
+    return lambda identity, metadata: (metadata.get("contact_source") != MANUAL_SOURCE
+                                       or prefix + token(identity) in starred)

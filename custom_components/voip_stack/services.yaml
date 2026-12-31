@@ -1181,7 +1181,7 @@ hangup:
             selects the call.
 add_contact:
   name: Add Phonebook Contact
-  description: Add or replace one manual contact in the central JSON phonebook.
+  description: Add or replace one manual contact in the central JSON phonebook. A new contact starts in the favorites of every SIP account.
   fields:
     type:
       name: Contact type
