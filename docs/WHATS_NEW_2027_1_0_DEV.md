@@ -68,7 +68,7 @@ For private connections between sites, use a VPN. To register SIP phones directl
 
 <img src="images/sip-authentication-source-blocked.png" width="430" alt="The Home Assistant Notifications panel shows an example six-hour block for 203.0.113.42">
 
-This example uses a six-hour block. The duration is configurable. The first request for credentials is part of a normal SIP login. VoIP Stack counts distinct authentication failures and ignores identical retries. A block applies to phones sharing the same public IP.
+This example uses a six-hour block. The default is five minutes and you can change it with **Authentication block duration (seconds)**. A normal login never counts as an error. Every new attempt with a wrong password does. A block applies to all the phones sharing the same public IP.
 
 Check the source first. If it is your phone, correct its password. Under **VoIP Stack > Banned IPs**, an administrator can check the expiry time or choose **Unban**. Dismissing the notification leaves the block in place. Restarting Home Assistant preserves the deadline.
 
@@ -153,8 +153,8 @@ another managed line also switches the phonebook and shortcuts.
 
 ## Give your desk phone a voicemail key
 
-`mailbox+401` plays messages for extension 401 after you enter its PIN from
-another phone. `voicemail+401` lets you leave a new message without making
+`mailbox+201` plays messages for extension 201 after you enter its PIN from
+another phone. `voicemail+201` lets you leave a new message without making
 Alex's desk ring. Keep using `*97`, `*98` and `*60` or choose your own
 keypad codes under **Reconfigure > Function codes**. The same page can add
 star codes for queue login and pause. [See every function name](FEATURE_ADDRESSES.md)
@@ -416,11 +416,11 @@ The receiver got every sample in both runs. The difference was **when** it arriv
 
 ### Hear the start of an Assist reply
 
-The first word could break up even when every packet arrived on time. If Home Assistant got busy after sending just the first syllable, the audio engine could run out of speech. It kept the call going by sending silence.
+An early build of the new engine could still break up the first word, even when every packet arrived on time. If Home Assistant got busy after sending just the first syllable, the audio engine could run out of speech. It kept the call going by sending silence.
 
-VoIP Stack now collects the first burst of speech for up to one audio interval (20 ms). In a controlled test, I paused Home Assistant for 700 ms just as the first audio went out. With Opus, G.722 and PCMA the old playback path inserted 440 to 620 ms of silence. The new one played the sentence without an extra pause in all nine repeats. A pause before the voice provider delivers anything can still delay the start of a reply.
+VoIP Stack now collects the first burst of speech for up to one audio interval (20 ms). In a controlled test, I paused Home Assistant for 700 ms just as the first audio went out. With Opus, G.722 and PCMA that early build inserted 440 to 620 ms of silence. The current one played the sentence without an extra pause in all nine repeats. A pause before the voice provider delivers anything can still delay the start of a reply.
 
-If the engine runs out of speech during playback, check the Home Assistant log for **Audio ran out during playback**. It counts only the silent packets the engine had to insert. Pauses already present in the voice don't trigger this message.
+If the engine runs out of speech during playback, the log says **Audio ran out during playback**. You need the `info` log level for `custom_components.voip_stack` to see it. It counts only the silent packets the engine had to insert. Pauses already present in the voice don't trigger this message.
 
 ### A small gap every ten seconds
 

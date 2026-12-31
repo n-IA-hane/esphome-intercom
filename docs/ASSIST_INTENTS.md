@@ -203,7 +203,7 @@ use SalesMail on 3000. If they ask for Alex, offer Alex's mailbox instead.
 Ask before connecting them." If you enable only the voicemail command,
 Reception can take messages without ringing those accounts.
 
-<img src="images/telephone-assistant.png" width="390" alt="Reception on 404 with optional phone availability, presence and voicemail controls for Sales desk and SalesMail">
+<img src="images/telephone-assistant.png" width="390" alt="Receptionist settings with a greeting, the call controls and Office and Sales approved">
 
 The receptionist checks the loaded agent and its selected APIs before
 answering, before each turn and on tool use. Speech recognition feeds the

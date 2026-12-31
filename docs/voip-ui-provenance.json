@@ -1298,15 +1298,6 @@
         "sha256": "e4e23ea3bf53c420d4bbc40ae1246fd353ed527eb7eafa0b549c2d79e1132433"
       },
       {
-        "path": "docs/images/telephone-assistant.png",
-        "dimensions": [
-          580,
-          1604
-        ],
-        "bytes": 197033,
-        "sha256": "ee3fbb079a249bb9745f5dede88985eee2ca4fd8acc637ad420adaf5eb667f21"
-      },
-      {
         "path": "docs/images/trunk-local-sip-port.png",
         "dimensions": [
           532,
@@ -1394,7 +1385,7 @@
     "theme": "Frosted Glass Dark",
     "source": "Home Assistant 2026.12.3 in an isolated network, Chromium, this commit's integration and English text.",
     "presentation": "Fictional accounts, contacts, shifts and reserved example numbers. A simulated SIP call from Kitchen is parked in slot 701.",
-    "processing": "Browser screenshots cropped to the action, calendar week, queue audio section, function codes, phone card and contact list.",
+    "processing": "Browser screenshots cropped to the action, calendar week, queue audio section, function codes, phone card, contact list and receptionist settings.",
     "files": [
       {
         "path": "docs/images/automation-ask-question.png",
@@ -1449,6 +1440,15 @@
         ],
         "bytes": 100829,
         "sha256": "df406e4e1c0bb44a23116cbad1daad40bee9e01f0f25e75c3eab408ab1f9c55f"
+      },
+      {
+        "path": "docs/images/telephone-assistant.png",
+        "dimensions": [
+          870,
+          1784
+        ],
+        "bytes": 278657,
+        "sha256": "6959604ae74afebf4f4e997703c0eaf61925d22f318d47e2b50d8f14b8135d4e"
       }
     ]
   }
