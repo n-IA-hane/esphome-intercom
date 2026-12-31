@@ -3,7 +3,12 @@
 Home Assistant 2026.11 moved HACS into **Settings > Marketplace**. The
 Marketplace offers stable releases by default. To try a fix from the
 development branch, enable prereleases for **VoIP Stack**. The screenshots
-show a previous update. Check the version and requirements on the release you choose.
+show an update from v2026.12.2 to v2027.1.0-dev. Check the version and
+requirements on the release you choose.
+
+**Make a backup before you start.** Open **Settings > System > Backups** and
+include the Home Assistant settings. You need it if you want to
+[go back to the stable release](#go-back-to-the-stable-release).
 
 1. Sign in as an administrator and open **Settings > Marketplace**. On your
    first visit, read the notice, check **I understand the risks and agree** if
@@ -81,3 +86,15 @@ with **Reinstall**. Restart Home Assistant as in step 6.
 ![Reinstall confirmation for the currently installed development version](images/marketplace/reinstall.png)
 
 </details>
+
+## Go back to the stable release
+
+Restore the backup you made before installing the prerelease. It brings back
+both the stable version and the settings that belong to it.
+
+Installing the older version over the newer settings is not enough. A
+prerelease can save options that the stable release does not know. For
+example, v2026.12.2 does not start with queue settings saved by v2027.1.0-dev:
+the integration page shows **Correct the saved duration policy through
+Repairs**. If you see this message after going back, restore the backup or
+install the prerelease again.
