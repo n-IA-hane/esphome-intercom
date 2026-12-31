@@ -175,7 +175,7 @@ async def test_discovered_x3u_pro_follows_existing_account_keys(
     assert text[prefix + "data.confirm"] == "Applica le posizioni mostrate sopra"
     description = text[prefix + "description"].format_map(preview["description_placeholders"])
     assert "Front desk" in description and "Office" in description
-    assert "Segui questo account" in description and "follow_notice" not in description
+    assert "Usa i preferiti dell'account" in description and "follow_notice" not in description
     assert not preview["data_schema"]({})["confirm"]
     assert set(physical_phone_records(lab.entry)) == before
     created = await flow.async_configure(card["flow_id"], {"confirm": True})
