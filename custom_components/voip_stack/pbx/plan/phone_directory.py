@@ -21,7 +21,7 @@ from ..contacts.model import dialable
 
 if TYPE_CHECKING:
     from ..contacts.book import ContactBook
-    from ..contacts.model import Contact
+    from ..contacts.model import Contact, ContactNumber
 
 _LOGGER = logging.getLogger(__name__)
 _PRIVATE_FIELDS = {"password", "auth_password", "secret", "token", "pin", "pin_hash", "authorization"}
@@ -200,6 +200,7 @@ class PhoneDirectory:
         route, name = parse_person_route(target) or (None, target)
         people: list[dict[str, RosterEntry]] = []
         for contact in self._contact_book.named(name, viewer):
+            numbers: tuple[ContactNumber, ...]
             if route is None:
                 default = contact.default_number()
                 if default is None and contact.numbers:

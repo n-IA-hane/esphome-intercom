@@ -315,10 +315,15 @@ class PeerAliases(NamedTuple):
         return self.name
 
 
-def _one_outside_number(rows, target: str) -> bool:
+def _is_contact(row: RosterEntry | PeerAliases) -> bool:
+    return isinstance(row, RosterEntry) and bool(row.addressing.physical_contact)
+
+
+def _one_outside_number(rows: Iterable[RosterEntry | PeerAliases], target: str) -> bool:
     """A number listed for several people, like a shared landline, is still one destination."""
-    return all(row.number and _dial_alias_key(row.number) == _dial_alias_key(target)
-               and row.addressing.physical_contact and not row.extension and not row.sip_address.request_uri()
+    return all(isinstance(row, RosterEntry) and row.addressing.physical_contact
+               and row.number and _dial_alias_key(row.number) == _dial_alias_key(target)
+               and not row.extension and not row.sip_address.request_uri()
                for row in rows)
 
 
@@ -364,7 +369,7 @@ def find_entry[T: (RosterEntry, PeerAliases)](
             identity = str(entry.reference.endpoint_id or entry.id).casefold()
             primary[identity] = entry
     # Two people with one name are ambiguous. A login, extension, group or service keeps its own.
-    if people and all(entry.addressing.physical_contact for entry in primary.values()):
+    if people and all(_is_contact(entry) for entry in primary.values()):
         primary.update(people)
     if len(primary) > 1 and raw.isdecimal() and any(str(row.extension).strip().casefold() == raw for row in primary.values()):
         primary = {identity: entry for identity, entry in primary.items()
