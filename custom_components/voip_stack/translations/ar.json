@@ -602,6 +602,10 @@
           "number": "رقم للاختبار",
           "choice": "الخطوة التالية"
         }
+      },
+      "contacts": {
+        "title": "دليل الهاتف كأجهزة",
+        "description": "أضف جهازًا لكل جهة اتصال مشتركة ليس لها حساب SIP، مع صورتها وأرقامها وبريدها الإلكتروني. جهات الاتصال المرتبطة بحساب تظهر بالفعل ضمن ذلك الحساب. تبقى جهات الاتصال في دليل الهاتف، ويمكنك إزالة هذا الإدخال في أي وقت دون فقدان أي منها.\n\nيمكن لكل مستخدمي Home Assistant قراءة هذه الكيانات. الأرقام الخاصة وجهات الاتصال المقيّدة غير مشمولة."
       }
     },
     "error": {
@@ -723,7 +727,8 @@
       "phone_catalog_unavailable": "كتالوج ملفات تعريف الهواتف الموثّق غير متاح. حاول مرة أخرى لاحقًا.",
       "phone_language_unsupported": "اللغة المطلوبة غير مدعومة. اختر لغة بديلة مدعومة.",
       "single_instance_allowed": "يمكن تكوين PBX واحد فقط لـ VoIP Stack.",
-      "phone_configured": "تم حفظ الهاتف. إذا طلب الهاتف إعداده مسبقاً على هذه الشبكة المحلية، يستطيع VoIP Stack إرسال العنوان فوراً. وإلا سينتظر طلب SIP Plug and Play التالي.\n\n[الإعداد اليدوي]({provisioning_panel_url})"
+      "phone_configured": "تم حفظ الهاتف. إذا طلب الهاتف إعداده مسبقاً على هذه الشبكة المحلية، يستطيع VoIP Stack إرسال العنوان فوراً. وإلا سينتظر طلب SIP Plug and Play التالي.\n\n[الإعداد اليدوي]({provisioning_panel_url})",
+      "contacts_no_settings": "لا توجد إعدادات لهذا الإدخال. عدّل جهات الاتصال من لوحة جهات الاتصال."
     }
   },
   "config_subentries": {
@@ -3094,6 +3099,39 @@
           "processed": "تمت معالجته",
           "mixed": "مدمج"
         }
+      },
+      "contact_mobile": {
+        "name": "الجوال"
+      },
+      "contact_mobile_more": {
+        "name": "الجوال {position}"
+      },
+      "contact_home": {
+        "name": "المنزل"
+      },
+      "contact_home_more": {
+        "name": "المنزل {position}"
+      },
+      "contact_work": {
+        "name": "العمل"
+      },
+      "contact_work_more": {
+        "name": "العمل {position}"
+      },
+      "contact_fax": {
+        "name": "فاكس"
+      },
+      "contact_fax_more": {
+        "name": "فاكس {position}"
+      },
+      "contact_other": {
+        "name": "أخرى"
+      },
+      "contact_other_more": {
+        "name": "أخرى {position}"
+      },
+      "contact_email": {
+        "name": "البريد الإلكتروني"
       }
     },
     "switch": {
@@ -3126,6 +3164,32 @@
           "paused": "متوقف مؤقتًا",
           "logged_out": "تم تسجيل الخروج من الطابور"
         }
+      },
+      "contact_default": {
+        "name": "الرقم الافتراضي",
+        "state": {
+          "extension": "الرقم الداخلي",
+          "mobile": "الجوال",
+          "home": "المنزل",
+          "work": "العمل",
+          "fax": "فاكس",
+          "other": "أخرى",
+          "mobile_2": "الجوال 2",
+          "mobile_3": "الجوال 3",
+          "mobile_4": "الجوال 4",
+          "home_2": "المنزل 2",
+          "home_3": "المنزل 3",
+          "home_4": "المنزل 4",
+          "work_2": "العمل 2",
+          "work_3": "العمل 3",
+          "work_4": "العمل 4",
+          "fax_2": "فاكس 2",
+          "fax_3": "فاكس 3",
+          "fax_4": "فاكس 4",
+          "other_2": "أخرى 2",
+          "other_3": "أخرى 3",
+          "other_4": "أخرى 4"
+        }
       }
     },
     "button": {
@@ -3137,6 +3201,11 @@
       },
       "physical_phone_rotate": {
         "name": "تدوير بيانات اعتماد التهيئة التلقائية"
+      }
+    },
+    "image": {
+      "contact_photo": {
+        "name": "الصورة"
       }
     }
   },

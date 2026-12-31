@@ -602,6 +602,10 @@
           "number": "Test a number",
           "choice": "Next step"
         }
+      },
+      "contacts": {
+        "title": "Phonebook as devices",
+        "description": "Add a device for each shared contact without a SIP account, with its photo, numbers and email address. Contacts linked to an account already appear on that account. Contacts stay in the phonebook, and you can remove this entry at any time without losing any.\n\nEvery Home Assistant user can read these entities. Private numbers and restricted contacts are not included."
       }
     },
     "error": {
@@ -723,7 +727,8 @@
       "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
       "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
       "single_instance_allowed": "Only one VoIP Stack PBX can be configured.",
-      "phone_configured": "Phone saved. VoIP Stack can send the setup address immediately if the phone has already requested it on this LAN. Otherwise it waits for the next SIP Plug and Play request.\n\n[Manual setup]({provisioning_panel_url})"
+      "phone_configured": "Phone saved. VoIP Stack can send the setup address immediately if the phone has already requested it on this LAN. Otherwise it waits for the next SIP Plug and Play request.\n\n[Manual setup]({provisioning_panel_url})",
+      "contacts_no_settings": "This entry has no settings. Edit contacts in the Contacts panel."
     }
   },
   "config_subentries": {
@@ -3094,6 +3099,39 @@
           "processed": "Processed",
           "mixed": "Mixed"
         }
+      },
+      "contact_mobile": {
+        "name": "Mobile"
+      },
+      "contact_mobile_more": {
+        "name": "Mobile {position}"
+      },
+      "contact_home": {
+        "name": "Home"
+      },
+      "contact_home_more": {
+        "name": "Home {position}"
+      },
+      "contact_work": {
+        "name": "Work"
+      },
+      "contact_work_more": {
+        "name": "Work {position}"
+      },
+      "contact_fax": {
+        "name": "Fax"
+      },
+      "contact_fax_more": {
+        "name": "Fax {position}"
+      },
+      "contact_other": {
+        "name": "Other"
+      },
+      "contact_other_more": {
+        "name": "Other {position}"
+      },
+      "contact_email": {
+        "name": "Email"
       }
     },
     "switch": {
@@ -3126,6 +3164,32 @@
           "paused": "Paused",
           "logged_out": "Logged out of queue"
         }
+      },
+      "contact_default": {
+        "name": "Default number",
+        "state": {
+          "extension": "Extension",
+          "mobile": "Mobile",
+          "home": "Home",
+          "work": "Work",
+          "fax": "Fax",
+          "other": "Other",
+          "mobile_2": "Mobile 2",
+          "mobile_3": "Mobile 3",
+          "mobile_4": "Mobile 4",
+          "home_2": "Home 2",
+          "home_3": "Home 3",
+          "home_4": "Home 4",
+          "work_2": "Work 2",
+          "work_3": "Work 3",
+          "work_4": "Work 4",
+          "fax_2": "Fax 2",
+          "fax_3": "Fax 3",
+          "fax_4": "Fax 4",
+          "other_2": "Other 2",
+          "other_3": "Other 3",
+          "other_4": "Other 4"
+        }
       }
     },
     "button": {
@@ -3137,6 +3201,11 @@
       },
       "physical_phone_rotate": {
         "name": "Rotate provisioning credential"
+      }
+    },
+    "image": {
+      "contact_photo": {
+        "name": "Photo"
       }
     }
   },

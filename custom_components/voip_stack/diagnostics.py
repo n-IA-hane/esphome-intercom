@@ -19,10 +19,12 @@ from typing import Any
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntry
 
 from .ha.configuration.config import trunk_config
 from .ha.configuration.const import DOMAIN, INTEGRATION_VERSION
+from .ha.configuration.entry import is_contacts_entry
 from .ha.diagnostics.runtime_diagnostics import runtime_resource_snapshot
 from .ha.runtime.entry import (
     call_projection,
@@ -273,6 +275,9 @@ async def async_get_config_entry_diagnostics(
 ) -> dict[str, Any]:
     """Return privacy-safe diagnostics for the integration entry."""
 
+    if is_contacts_entry(entry):
+        return {"integration": {"version": INTEGRATION_VERSION},
+                "phonebook_devices": len(dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id))}
     bucket = hass.data.get(DOMAIN, {})
     return {
         "integration": {

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Callable, Collection
+from datetime import UTC, datetime
 import hashlib
 import io
 import os
@@ -239,6 +240,16 @@ class PhotoStore:
 
     async def async_read(self, pid: str) -> bytes | None:
         return await self._hass.async_add_executor_job(self._read, pid)
+
+    async def async_stored_at(self, pid: str) -> datetime | None:
+        """When this photo was saved, or None without a file."""
+        def read() -> datetime | None:
+            path = self._path(pid)
+            try:
+                return datetime.fromtimestamp(path.stat().st_mtime, UTC) if path else None
+            except OSError:
+                return None
+        return await self._hass.async_add_executor_job(read)
 
     async def async_read_phone_png(self, pid: str) -> bytes | None:
         """Keep both file access and image processing off the event loop."""

@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant, CoreState, Event
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import AnyDeviceEntry
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.typing import ConfigType
 from ..configuration.config import entry_assist_config as _entry_assist_config, entry_transport_config as _entry_transport_config, entry_trunk_config as _entry_trunk_config, transport_config as _get_transport_config
 from .config_entry_runtime import async_config_entry_updated as _async_config_entry_updated, async_initialize_directory as _initialize_directory, entry_phone_signature as _entry_phone_signature, entry_runtime_signature as _entry_runtime_signature
@@ -26,6 +27,7 @@ from ...drivers.sip.audio_engine import AudioEngine
 from ..configuration.phone_config import async_bootstrap_initial_account, async_setup_endpoint_registry
 from ..configuration.account_records import phone_subentries
 from ..entities.endpoint_device import async_ensure_endpoint_device
+from ..runtime.phonebook import CONTACTS_UPDATED
 from ..runtime.entry import VoipStackConfigEntry, VoipStackRuntime, registration_data, runtime_data as _runtime_data
 from ..configuration.contact_config import contact_dicts
 from ..web.websocket_api import async_register_websocket_api
@@ -38,6 +40,7 @@ PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.EVENT,
+    Platform.IMAGE,
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
@@ -380,7 +383,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     from ..entities.phone_entity import async_remove_retired_account_entities
 
     async_remove_retired_account_entities(hass, entry)
+    from ..entities.contact_entities import ContactEntities
+
+    contacts = entry.runtime_data.entity_managers["contacts"] = ContactEntities(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    contacts.start()
     from ...logbook import async_setup_account_activity
     async_setup_account_activity(hass, entry)
     if (setup_configuration is not None
@@ -598,6 +605,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) -
 
     bucket.pop("manual_roster_entries", None)
     bucket.pop(entry.entry_id, None)
+    async_dispatcher_send(hass, CONTACTS_UPDATED)
 
 
 async def async_remove_config_entry_device(hass: HomeAssistant, config_entry: VoipStackConfigEntry,

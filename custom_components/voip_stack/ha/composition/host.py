@@ -17,6 +17,7 @@ from homeassistant.helpers.typing import ConfigType
 from ..runtime.hooks import IntegrationHost
 from ..configuration import migrations
 from ..configuration.const import DOMAIN
+from ..configuration.entry import is_contacts_entry
 from . import integration
 from ..runtime.entry import VoipStackConfigEntry, VoipStackRuntime
 
@@ -41,21 +42,34 @@ class HomeAssistantHost:
     async def setup(self, hass: HomeAssistant, config: ConfigType) -> bool:
         return await integration.async_setup(hass, config)
 
+    # The phonebook entry only owns devices. It never reaches the PBX lifecycle,
+    # which would stop calls when it unloads and delete contacts when it is removed.
+
     async def setup_entry[Data](self, hass: HomeAssistant, entry: ConfigEntry[Data]) -> bool:
+        if is_contacts_entry(entry):
+            from ..entities.contact_entities import async_setup_contacts_entry
+            return await async_setup_contacts_entry(hass, entry)
         return await integration.async_setup_entry(hass, _entry(entry))
 
     async def unload_entry[Data](self, hass: HomeAssistant, entry: ConfigEntry[Data]) -> bool:
+        if is_contacts_entry(entry):
+            from ..entities.contact_entities import CONTACT_PLATFORMS
+            return await hass.config_entries.async_unload_platforms(entry, CONTACT_PLATFORMS)
         return await integration.async_unload_entry(hass, _entry(entry))
 
     async def remove_entry[Data](self, hass: HomeAssistant, entry: ConfigEntry[Data]) -> None:
-        await integration.async_remove_entry(hass, _entry(entry))
+        if not is_contacts_entry(entry):
+            await integration.async_remove_entry(hass, _entry(entry))
 
     async def remove_device[Data](self, hass: HomeAssistant, entry: ConfigEntry[Data],
                                   device: AnyDeviceEntry) -> bool:
+        if is_contacts_entry(entry):
+            from ..entities.contact_entities import async_remove_contact_device
+            return await async_remove_contact_device(hass, device)
         return await integration.async_remove_config_entry_device(hass, _entry(entry), device)
 
     async def migrate_entry[Data](self, hass: HomeAssistant, entry: ConfigEntry[Data]) -> bool:
-        return await migrations.async_migrate_entry(hass, _entry(entry))
+        return is_contacts_entry(entry) or await migrations.async_migrate_entry(hass, _entry(entry))
 
 
 HOST: IntegrationHost = HomeAssistantHost()

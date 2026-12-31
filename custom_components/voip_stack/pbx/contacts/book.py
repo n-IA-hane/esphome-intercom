@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import unicodedata
 from collections.abc import Iterable, Mapping
 from copy import copy
@@ -48,7 +49,12 @@ def linked_contact_id(contact: Contact) -> str:
     return ""
 
 
+_NOT_DIGITS = re.compile(r"[^0-9]+")
+
+
 def _digits(text: str) -> str:
+    if text.isascii():
+        return _NOT_DIGITS.sub("", text)
     out: list[str] = []
     for ch in text:
         value = unicodedata.decimal(ch, None)

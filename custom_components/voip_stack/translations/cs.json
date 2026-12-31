@@ -602,6 +602,10 @@
           "number": "Zkušební číslo",
           "choice": "Další krok"
         }
+      },
+      "contacts": {
+        "title": "Telefonní seznam jako zařízení",
+        "description": "Přidá zařízení pro každý sdílený kontakt bez účtu SIP, s fotografií, čísly a e-mailem. Kontakty propojené s účtem se už u tohoto účtu zobrazují. Kontakty zůstávají v telefonním seznamu a tuto položku můžete kdykoli odebrat, aniž byste o ně přišli.\n\nTyto entity může číst každý uživatel Home Assistantu. Soukromá čísla a omezené kontakty nejsou zahrnuty."
       }
     },
     "error": {
@@ -723,7 +727,8 @@
       "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
       "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
       "single_instance_allowed": "Only one VoIP Stack PBX can be configured.",
-      "phone_configured": "Telefon uložen. Pokud již požádal o konfiguraci v místní síti, může VoIP Stack adresu odeslat ihned. Jinak počká na další požadavek SIP Plug and Play.\n\n[Ruční nastavení]({provisioning_panel_url})"
+      "phone_configured": "Telefon uložen. Pokud již požádal o konfiguraci v místní síti, může VoIP Stack adresu odeslat ihned. Jinak počká na další požadavek SIP Plug and Play.\n\n[Ruční nastavení]({provisioning_panel_url})",
+      "contacts_no_settings": "Tato položka nemá žádná nastavení. Kontakty upravte v panelu Kontakty."
     }
   },
   "config_subentries": {
@@ -3094,6 +3099,39 @@
           "processed": "Zpracováváno",
           "mixed": "Smíšené"
         }
+      },
+      "contact_mobile": {
+        "name": "Mobil"
+      },
+      "contact_mobile_more": {
+        "name": "Mobil {position}"
+      },
+      "contact_home": {
+        "name": "Domů"
+      },
+      "contact_home_more": {
+        "name": "Domů {position}"
+      },
+      "contact_work": {
+        "name": "Práce"
+      },
+      "contact_work_more": {
+        "name": "Práce {position}"
+      },
+      "contact_fax": {
+        "name": "Fax"
+      },
+      "contact_fax_more": {
+        "name": "Fax {position}"
+      },
+      "contact_other": {
+        "name": "Jiný"
+      },
+      "contact_other_more": {
+        "name": "Jiný {position}"
+      },
+      "contact_email": {
+        "name": "E-mail"
       }
     },
     "switch": {
@@ -3126,6 +3164,32 @@
           "paused": "Paused",
           "logged_out": "Logged out of queue"
         }
+      },
+      "contact_default": {
+        "name": "Výchozí číslo",
+        "state": {
+          "extension": "Klapka",
+          "mobile": "Mobil",
+          "home": "Domů",
+          "work": "Práce",
+          "fax": "Fax",
+          "other": "Jiný",
+          "mobile_2": "Mobil 2",
+          "mobile_3": "Mobil 3",
+          "mobile_4": "Mobil 4",
+          "home_2": "Domů 2",
+          "home_3": "Domů 3",
+          "home_4": "Domů 4",
+          "work_2": "Práce 2",
+          "work_3": "Práce 3",
+          "work_4": "Práce 4",
+          "fax_2": "Fax 2",
+          "fax_3": "Fax 3",
+          "fax_4": "Fax 4",
+          "other_2": "Jiný 2",
+          "other_3": "Jiný 3",
+          "other_4": "Jiný 4"
+        }
       }
     },
     "button": {
@@ -3137,6 +3201,11 @@
       },
       "physical_phone_rotate": {
         "name": "Rotate provisioning credential"
+      }
+    },
+    "image": {
+      "contact_photo": {
+        "name": "Fotografie"
       }
     }
   },

@@ -19,7 +19,7 @@ from __future__ import annotations
 import base64
 import binascii
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 import logging
@@ -1075,18 +1075,23 @@ async def websocket_save(hass, connection, msg, entry, runtime):
 
 @_command({vol.Required("ids"): vol.All([str], vol.Length(max=MAX_BATCH))})
 async def websocket_delete(hass, connection, msg, entry, runtime):
-    store = runtime.contacts
-    wanted = set(msg["ids"])
-    stored = store.contacts(MANUAL_SOURCE)
-    doomed = [c.id for c in stored if c.id in wanted]
     try:
-        commit = _release_from_groups(hass, entry, runtime, doomed, [c for c in stored if c.id not in wanted])
+        removed = delete_contacts(hass, entry, runtime, msg["ids"])
     except ValueError as err:
         connection.send_error(msg["id"], "namespace_conflict", str(err))
         return
-    removed = store.remove_manual(msg["ids"]) if msg["ids"] else 0
-    commit()
     connection.send_result(msg["id"], {"removed": removed})
+
+
+def delete_contacts(hass, entry, runtime, ids: Collection[str]) -> int:
+    """Delete manual contacts and release them from conference groups, or raise before any write."""
+    store, wanted = runtime.contacts, set(ids)
+    stored = store.contacts(MANUAL_SOURCE)
+    doomed = [c.id for c in stored if c.id in wanted]
+    commit = _release_from_groups(hass, entry, runtime, doomed, [c for c in stored if c.id not in wanted])
+    removed = store.remove_manual(list(ids)) if ids else 0
+    commit()
+    return removed
 
 
 def _require_ringtone(hass, entry, value, previous=None):

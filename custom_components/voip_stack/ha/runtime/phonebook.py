@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 
 
 PHONEBOOK_UPDATED = "voip_stack_phonebook_updated"
+# After every rebuild, also when only details outside the public roster changed.
+CONTACTS_UPDATED = "voip_stack_contacts_updated"
 
 
 async def async_refresh_directory(hass: HomeAssistant) -> None:

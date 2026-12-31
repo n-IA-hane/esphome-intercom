@@ -298,7 +298,9 @@ async def test_provisioning_admin_and_trunk_selectors_keep_their_existing_scope(
     assert 'purge_devices' not in actions
     assert not lab.hass.services.has_service('voip_stack', 'purge_devices')
     for service in ('provision_phone', 'get_phone_provisioning_state', 'rotate_phone_provisioning_token'):
-        assert phone_field(actions, service, ('device_id',))['selector']['device'] == {'integration': 'voip_stack', 'multiple': False}
+        # Physical phones carry buttons. Accounts, trunks and phonebook contacts do not.
+        assert phone_field(actions, service, ('device_id',))['selector']['device'] == {
+            'integration': 'voip_stack', 'entity': [{'integration': 'voip_stack', 'domain': ['button']}], 'multiple': False}
     assert phone_field(actions, 'call', ('trunk_id',))['selector']['device'] == {
         'filter': [{'integration': 'voip_stack', 'model': 'SIP trunk'}], 'multiple': False}
     assert phone_field(actions, 'send_to_voicemail', ('specific_call', 'device_id'))['selector']['device'] == {

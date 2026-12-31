@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .ha.entities.contact_entities import attach_contact_entities
 from .ha.runtime.entry import get_queue_manager
 from .ha.configuration.const import DOMAIN
 
@@ -24,6 +26,8 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Follow membership and state without another operational store."""
+    if attach_contact_entities(entry, Platform.SELECT, async_add_entities):
+        return
     manager = get_queue_manager(hass)
     if manager is None:
         return

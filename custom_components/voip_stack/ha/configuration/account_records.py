@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from ...pbx.account.phone_endpoint import EndpointKind
 from ...pbx.contacts.numbers import dialable
+from ...pbx.plan.feature_address import PersonRoute
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry, ConfigSubentry
@@ -111,6 +112,20 @@ def person_account(entry, contact) -> tuple[str, bool]:
     chosen = next((dialable(n.raw) for n in contact.numbers if n.preferred and not n.private), "")
     preferred = next((row for row, data in accounts if chosen and chosen in (data.get("username"), data.get("extension"))), "")
     return named or preferred or accounts[0][0], bool(named or preferred or not chosen)
+
+
+def name_calls(entry, contact, public) -> tuple[str, str]:
+    """The type and exact number the name alone calls. Both are empty when it must be chosen.
+
+    ``public`` is the same contact without private numbers.
+    """
+    account, by_name = person_account(entry, contact)
+    if by_name:
+        data = entry.subentries[account].data
+        return PersonRoute.EXTENSION.value, str(data.get("extension") or data.get("username") or "")
+    if (chosen := public.default_number()) is None:
+        return "", ""
+    return PersonRoute.of(chosen.label).value, dialable(chosen.raw)
 
 
 def linked_contact(entry, row):

@@ -2862,6 +2862,9 @@ provision_phone:
       selector:
         device:
           integration: voip_stack
+          entity:
+          - integration: voip_stack
+            domain: button
     phone_id:
       name: Physical phone ID
       selector:
@@ -2876,6 +2879,9 @@ get_phone_provisioning_state:
       selector:
         device:
           integration: voip_stack
+          entity:
+          - integration: voip_stack
+            domain: button
     phone_id:
       name: Physical phone ID
       selector:
@@ -2903,6 +2909,9 @@ rotate_phone_provisioning_token:
       selector:
         device:
           integration: voip_stack
+          entity:
+          - integration: voip_stack
+            domain: button
     phone_id:
       name: Physical phone ID
       selector:

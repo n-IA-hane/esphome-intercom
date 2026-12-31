@@ -49,7 +49,7 @@ async def test_a_linked_person_is_one_result_with_every_visible_number(actions):
     await actions.publish(person("d", "Dan Example", number(MOBILE, "cell"), number(OFFICE, "work"),
                                  number(SECRET, "home", private=True), links=[desk], email="dan@example.com",
                                  organization="Example Ltd"))
-    expected = {"name": "Dan Example", "default": "extension", "organization": "Example Ltd",
+    expected = {"name": "Dan Example", "default": "extension", "default_number": "418", "organization": "Example Ltd",
                 "email": "dan@example.com",
                 "numbers": [{"type": "extension", "number": "418"}, {"type": "mobile", "number": MOBILE},
                             {"type": "work", "number": OFFICE}]}

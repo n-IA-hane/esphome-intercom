@@ -14,27 +14,26 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.device_registry import DeviceEntry
+
 from ...pbx.contacts.model import MANUAL_SOURCE, Contact
 from ...pbx.contacts.numbers import dialable
 from ...pbx.plan.feature_address import PersonRoute
-from .websocket import admitted_contact
+from ..configuration.contact_rules import ContactRouteConflict
+from ..configuration.device_identifiers import contact_device_key
+from ..contacts.quick import card_key
+from ..contacts.websocket import admitted_contact
+from ..runtime.entry import runtime_data
+from ..runtime.errors import service_error
 
 NUMBER_TYPES = tuple(route for route in PersonRoute if route is not PersonRoute.EXTENSION)
 
 
-class ContactUpdateError(ValueError):
-    """A change that cannot be applied, with the key of its translated message."""
-
-    def __init__(self, message: str, code: str, **values: str) -> None:
-        super().__init__(message)
-        self.code, self.values = code, values
-
-
 def update_contact(hass, entry, runtime, contact: Contact, changes: Mapping[str, Any]) -> None:
-    """Save the given fields. Private numbers belong to the panel and never change here."""
-    if contact.source_id != MANUAL_SOURCE:
-        raise ContactUpdateError(f"{contact.display_name()} is synced from an address book",
-                                 "contact_read_only", contact=contact.display_name())
+    """Save the given fields or raise a translated error. Private numbers never change here."""
+    require_manual(contact)
     raw = contact.to_dict()
     raw.update({field: changes[field] for field in ("name", "organization", "email") if field in changes})
     for route in NUMBER_TYPES:
@@ -42,8 +41,26 @@ def update_contact(hass, entry, runtime, contact: Contact, changes: Mapping[str,
             _set_number(contact, raw["numbers"], route, changes[route.value].strip())
     if wanted := changes.get("default_number"):
         _set_default(contact, raw["numbers"], wanted.strip())
-    updated, _links, _accounts = admitted_contact(hass, entry, runtime, raw, contact)
+    try:
+        updated, _links, _accounts = admitted_contact(hass, entry, runtime, raw, contact)
+    except ContactRouteConflict as err:
+        raise service_error(str(err), "contact_route_conflict", **err.placeholders) from err
+    except ValueError as err:
+        raise ServiceValidationError(str(err)) from err
     runtime.contacts.upsert_manual([updated])
+
+
+def device_contact(hass: HomeAssistant, device: DeviceEntry) -> Contact | None:
+    """The saved contact behind a phonebook device."""
+    store = getattr(runtime_data(hass), "contacts", None)
+    key = contact_device_key(device)
+    return next((c for c in store.contacts() if card_key(c) == key), None) if store is not None and key else None
+
+
+def require_manual(contact: Contact) -> None:
+    if contact.source_id != MANUAL_SOURCE:
+        raise service_error(f"{contact.display_name()} is synced from an address book",
+                            "contact_read_only", contact=contact.display_name())
 
 
 def _one(contact: Contact, rows: list[dict[str, Any]], wanted: str) -> dict[str, Any]:
@@ -51,9 +68,9 @@ def _one(contact: Contact, rows: list[dict[str, Any]], wanted: str) -> dict[str,
         return rows[0]
     name = contact.display_name()
     if rows:
-        raise ContactUpdateError(f"{name} has several numbers of type {wanted}",
-                                 "contact_number_ambiguous", contact=name, number=wanted)
-    raise ContactUpdateError(f"{name} has no {wanted} number", "contact_number_missing", contact=name, number=wanted)
+        raise service_error(f"{name} has several numbers of type {wanted}",
+                            "contact_number_ambiguous", contact=name, number=wanted)
+    raise service_error(f"{name} has no {wanted} number", "contact_number_missing", contact=name, number=wanted)
 
 
 def _public(numbers: list[dict[str, Any]], route: PersonRoute) -> list[dict[str, Any]]:

@@ -11,11 +11,13 @@ from .ha.runtime.entry import integration_services as _integration_services
 import time
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from .ha.entities.contact_entities import attach_contact_entities
 from .ha.entities.endpoint_device import (
     endpoint_call_state_attributes,
     endpoint_public_attributes,
@@ -52,6 +54,8 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
+    if attach_contact_entities(entry, Platform.SENSOR, async_add_entities):
+        return
     from .ha.entities.esphome_line import async_setup_esphome_line_sensors
     from .ha.entities.physical_phone_entity import async_setup_physical_phone_sensors
 

@@ -67,13 +67,14 @@ def person_photo_url(hass: HomeAssistant, endpoint_id: str, *, png: bool = False
     """Return a ready SIP caller icon without file I/O or a directory lookup."""
     if not isinstance(endpoint_id, str) or not endpoint_id:
         return ""
-    loaded = [entry for entry in hass.config_entries.async_entries(DOMAIN)
-              if entry.state is ConfigEntryState.LOADED]
+    # The optional phonebook entry has no photo store of its own.
+    loaded = [entry.runtime_data for entry in hass.config_entries.async_entries(DOMAIN)
+              if entry.state is ConfigEntryState.LOADED
+              and getattr(getattr(entry, "runtime_data", None), "contact_photos", None) is not None]
     if len(loaded) != 1:
         return ""
-    runtime = getattr(loaded[0], "runtime_data", None)
-    photos = getattr(runtime, "contact_photos", None)
-    sources = getattr(photos, "sources", None)
+    runtime = loaded[0]
+    sources = getattr(runtime.contact_photos, "sources", None)
     if sources is None or not (pid := sources.sip_person_photo(endpoint_id)):
         return ""
     try:

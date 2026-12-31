@@ -25,6 +25,7 @@ from homeassistant.config_entries import (
     ConfigSubentryFlow,
 )
 from homeassistant.core import callback
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.selector import (
     BooleanSelector,
     EntitySelector,
@@ -50,6 +51,7 @@ from .ha.configuration.config_validation import (
     mailbox_conflicting_route,
     mailbox_namespace_conflicts,
 )
+from .ha.configuration.entry import CONTACTS_KIND, is_contacts_entry, is_pbx_entry
 from .ha.configuration.phone_config import PHONE_SUBENTRY_TYPE
 from .ha.configuration.remote_phones import public_host, remote_phone_config
 from .ha.configuration.const import (
@@ -149,6 +151,8 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
         cls, config_entry: ConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Expose the native Add phone flow on the integration entry."""
+        if is_contacts_entry(config_entry):
+            return {}
         from .ha.configuration.contact_flow import ContactSubentryFlowHandler
         from .ha.configuration.trunk_flow import TrunkSubentryFlowHandler
         from .ha.configuration.paging_flow import PagingSubentryFlowHandler
@@ -170,8 +174,7 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
     def _current_entry(self) -> ConfigEntry | None:
         if self.source == SOURCE_RECONFIGURE:
             return self._get_reconfigure_entry()
-        return next((entry for entry in self._async_current_entries()
-                     if entry.source != "ignore"), None)
+        return next((entry for entry in self._async_current_entries() if is_pbx_entry(entry)), None)
 
     def _current_entry_data(self) -> tuple[ConfigEntry | None, Mapping[str, Any]]:
         current_entry = self._current_entry()
@@ -214,6 +217,8 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_reconfigure(self, user_input=None):
         """Reconfigure the existing VoIP Stack entry from HA's native menu."""
+        if is_contacts_entry(self._get_reconfigure_entry()):
+            return self.async_abort(reason="contacts_no_settings")
         return self.async_show_menu(
             step_id="reconfigure",
             menu_options=[
@@ -330,6 +335,8 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_integration_discovery(self, discovery_info):
         """Native discovery card chains into the existing PBX's child editor."""
+        if discovery_info == {"kind": CONTACTS_KIND}:
+            return await self.async_step_contacts()
         candidate = discovery_info.get("discovery_candidate", {}) if isinstance(discovery_info, Mapping) else {}
         if not isinstance(candidate, Mapping):
             return self.async_abort(reason="invalid_phone_discovery")
@@ -344,6 +351,19 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="configure_pbx_first")
         self._physical_entry_id = entry.entry_id
         return await self.async_step_phone_discovered()
+
+    async def async_step_contacts(self, user_input=None):
+        """Show the shared phonebook as devices, next to the one PBX."""
+        if (pbx := self._current_entry()) is None:
+            return self.async_abort(reason="configure_pbx_first")
+        # Adding it by hand also works while the proposal is waiting.
+        await self.async_set_unique_id(CONTACTS_KIND, raise_on_progress=self.source != SOURCE_USER)
+        self._abort_if_unique_id_configured(error="single_instance_allowed")
+        if user_input is None:
+            return self.async_show_form(step_id="contacts")
+        labels = await async_get_translations(self.hass, self.hass.config.language, "common", [DOMAIN])
+        label = labels.get(f"component.{DOMAIN}.common.contacts", "Contacts")
+        return self.async_create_entry(title=f"{pbx.title} · {label}", data={"kind": CONTACTS_KIND})
 
     def _observed_phone_candidate(self):
         """Read the current owner and announcement without allocating a draft."""
@@ -420,7 +440,7 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
         from .ha.configuration.assist_profiles import ASSIST_LIMIT, DEFAULT_ASSIST_LIMIT, MAX_ASSIST_LIMIT, call_limit, profiles
         _current_entry, existing = self._current_entry_data()
         if _current_entry is not None and self.source == SOURCE_USER:
-            return self.async_abort(reason="single_instance_allowed")
+            return await self.async_step_contacts()
         defaults = {
             "default_ringing_timeout": existing.get("default_ringing_timeout", INITIAL_RINGING_TIMEOUT),
             CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES: existing.get(CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES, DEFAULT_MAX_DIALOG_SUBSCRIPTION_EXPIRES),

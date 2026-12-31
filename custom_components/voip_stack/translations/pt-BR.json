@@ -602,6 +602,10 @@
           "number": "Número de teste",
           "choice": "Próximo passo"
         }
+      },
+      "contacts": {
+        "title": "Agenda como dispositivos",
+        "description": "Adicione um dispositivo para cada contato compartilhado sem conta SIP, com foto, números e e-mail. Os contatos vinculados a uma conta já aparecem nela. Os contatos permanecem na agenda e você pode remover esta entrada quando quiser sem perder nenhum.\n\nTodos os usuários do Home Assistant podem ler estas entidades. Números privados e contatos restritos não são incluídos."
       }
     },
     "error": {
@@ -723,7 +727,8 @@
       "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
       "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
       "single_instance_allowed": "Only one VoIP Stack PBX can be configured.",
-      "phone_configured": "Telefone salvo. Se o telefone já solicitou a configuração nesta rede local, o VoIP Stack pode enviar o endereço imediatamente. Caso contrário, aguarda a próxima solicitação SIP Plug and Play.\n\n[Configuração manual]({provisioning_panel_url})"
+      "phone_configured": "Telefone salvo. Se o telefone já solicitou a configuração nesta rede local, o VoIP Stack pode enviar o endereço imediatamente. Caso contrário, aguarda a próxima solicitação SIP Plug and Play.\n\n[Configuração manual]({provisioning_panel_url})",
+      "contacts_no_settings": "Esta entrada não tem configurações. Edite os contatos no painel Contatos."
     }
   },
   "config_subentries": {
@@ -3094,6 +3099,39 @@
           "processed": "Processado",
           "mixed": "Misto"
         }
+      },
+      "contact_mobile": {
+        "name": "Celular"
+      },
+      "contact_mobile_more": {
+        "name": "Celular {position}"
+      },
+      "contact_home": {
+        "name": "Casa"
+      },
+      "contact_home_more": {
+        "name": "Casa {position}"
+      },
+      "contact_work": {
+        "name": "Trabalho"
+      },
+      "contact_work_more": {
+        "name": "Trabalho {position}"
+      },
+      "contact_fax": {
+        "name": "Fax"
+      },
+      "contact_fax_more": {
+        "name": "Fax {position}"
+      },
+      "contact_other": {
+        "name": "Outro"
+      },
+      "contact_other_more": {
+        "name": "Outro {position}"
+      },
+      "contact_email": {
+        "name": "E-mail"
       }
     },
     "switch": {
@@ -3126,6 +3164,32 @@
           "paused": "Paused",
           "logged_out": "Logged out of queue"
         }
+      },
+      "contact_default": {
+        "name": "Número padrão",
+        "state": {
+          "extension": "Ramal",
+          "mobile": "Celular",
+          "home": "Casa",
+          "work": "Trabalho",
+          "fax": "Fax",
+          "other": "Outro",
+          "mobile_2": "Celular 2",
+          "mobile_3": "Celular 3",
+          "mobile_4": "Celular 4",
+          "home_2": "Casa 2",
+          "home_3": "Casa 3",
+          "home_4": "Casa 4",
+          "work_2": "Trabalho 2",
+          "work_3": "Trabalho 3",
+          "work_4": "Trabalho 4",
+          "fax_2": "Fax 2",
+          "fax_3": "Fax 3",
+          "fax_4": "Fax 4",
+          "other_2": "Outro 2",
+          "other_3": "Outro 3",
+          "other_4": "Outro 4"
+        }
       }
     },
     "button": {
@@ -3137,6 +3201,11 @@
       },
       "physical_phone_rotate": {
         "name": "Rotate provisioning credential"
+      }
+    },
+    "image": {
+      "contact_photo": {
+        "name": "Foto"
       }
     }
   },

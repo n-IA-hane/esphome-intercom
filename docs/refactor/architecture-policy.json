@@ -7,6 +7,7 @@
     "config_flow.py",
     "diagnostics.py",
     "event.py",
+    "image.py",
     "llm.py",
     "logbook.py",
     "repairs.py",
@@ -1452,6 +1453,13 @@
       "responsibility": "Declared HA clients from saved dashboards, popup opt-ins and migration data.",
       "review": "explicit proposed owner; inspect boundary findings before moving",
       "target": "ha/web/ha_bindings.py"
+    },
+    "image.py": {
+      "component": "ha.entities",
+      "layer": "ha",
+      "responsibility": "Contact photos from the shared phonebook.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/entities/image.py"
     },
     "inbound_answer.py": {
       "component": "drivers.sip",

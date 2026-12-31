@@ -11,16 +11,16 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from homeassistant.core import ServiceCall
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from ..configuration.account_records import phone_subentry_by_endpoint_id
-from ..configuration.contact_rules import ContactRouteConflict
+from ..configuration.device_identifiers import contact_device_key
 from ..configuration.entry import config_entry
-from ..contacts.contact_update import ContactUpdateError, update_contact as save_contact_changes
 from ..runtime.entry import runtime_data
 from ..runtime.errors import service_error
 from ..web.phonebook_search import find_contacts as search_contacts
+from .contact_update import device_contact, update_contact as save_contact_changes
 from ...pbx.account.endpoint_registry import EndpointLookup
 
 
@@ -31,6 +31,8 @@ def _selected_contact(hass, entry, runtime, selector):
     if device is None:
         wanted = selector.strip().casefold()
         found = [c for c in store.contacts() if wanted in (c.id.casefold(), c.display_name().casefold())]
+    elif contact_device_key(device):
+        found = [device_contact(hass, device)]
     else:
         endpoint = runtime.endpoints.resolve(selector, namespace=EndpointLookup.DEVICE_ID)
         record = phone_subentry_by_endpoint_id(entry, endpoint.endpoint_id) if endpoint is not None else None
@@ -57,14 +59,7 @@ def build_contact_service_handlers(
         if entry is None or runtime is None or runtime.contacts is None:
             raise HomeAssistantError("The phonebook is unavailable")
         contact = _selected_contact(hass, entry, runtime, call.data["contact"])
-        try:
-            save_contact_changes(hass, entry, runtime, contact, call.data)
-        except ContactUpdateError as err:
-            raise service_error(str(err), err.code, **err.values) from err
-        except ContactRouteConflict as err:
-            raise service_error(str(err), "contact_route_conflict", **err.placeholders) from err
-        except ValueError as err:
-            raise ServiceValidationError(str(err)) from err
+        save_contact_changes(hass, entry, runtime, contact, call.data)
         await refresh_and_push_phonebook(hass)
 
     return {"find_contacts": find_contacts, "update_contact": update_contact}

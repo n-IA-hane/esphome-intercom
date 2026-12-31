@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from ..configuration.const import DOMAIN
+from ..configuration.entry import config_entry
 from ..runtime.ports import NativeDeviceLookup
 from ..runtime.entry import runtime_data
 from ..runtime.esphome_inventory import connected, device_info, entity_role, runtime_for_entry, slugify_route_id
@@ -30,8 +30,7 @@ class VoipDeviceResolver(NativeDeviceLookup):
         """Read native phone hardware; DeviceInfo never supplies a SIP route."""
         entity_registry = er.async_get(self.hass)
         device_registry = dr.async_get(self.hass)
-        entry = next((item for item in self.hass.config_entries.async_entries(DOMAIN)
-                      if getattr(item, "source", None) != "ignore"), None)
+        entry = config_entry(self.hass)
         provisioner = getattr(getattr(entry, "runtime_data", None), "phone_provisioning", None)
         entities_by_device = {}
         phone_device_ids = set()

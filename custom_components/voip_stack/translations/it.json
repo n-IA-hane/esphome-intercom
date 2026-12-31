@@ -602,6 +602,10 @@
           "number": "Numero da provare",
           "choice": "Passaggio successivo"
         }
+      },
+      "contacts": {
+        "title": "Rubrica come dispositivi",
+        "description": "Aggiungi un dispositivo per ogni contatto condiviso senza account SIP, con foto, numeri ed email. I contatti collegati a un account compaiono già su quell'account. I contatti restano nella rubrica e puoi rimuovere questa voce quando vuoi senza perderne nessuno.\n\nOgni utente di Home Assistant può leggere queste entità. Numeri privati e contatti riservati sono esclusi."
       }
     },
     "error": {
@@ -723,7 +727,8 @@
       "phone_catalog_unavailable": "Il catalogo verificato dei profili non è disponibile. Riprova più tardi.",
       "phone_language_unsupported": "La lingua richiesta non è supportata. Scegli una lingua alternativa supportata.",
       "single_instance_allowed": "È possibile configurare un solo PBX VoIP Stack.",
-      "phone_configured": "Telefono salvato. Se il telefono ha già chiesto la configurazione sulla rete locale, VoIP Stack può inviargli subito l'indirizzo. Altrimenti attende la prossima richiesta SIP Plug and Play.\n\n[Configurazione manuale]({provisioning_panel_url})"
+      "phone_configured": "Telefono salvato. Se il telefono ha già chiesto la configurazione sulla rete locale, VoIP Stack può inviargli subito l'indirizzo. Altrimenti attende la prossima richiesta SIP Plug and Play.\n\n[Configurazione manuale]({provisioning_panel_url})",
+      "contacts_no_settings": "Questa voce non ha impostazioni. Modifica i contatti nel pannello Contatti."
     }
   },
   "config_subentries": {
@@ -3094,6 +3099,39 @@
           "processed": "Elaborato",
           "mixed": "Misto"
         }
+      },
+      "contact_mobile": {
+        "name": "Cellulare"
+      },
+      "contact_mobile_more": {
+        "name": "Cellulare {position}"
+      },
+      "contact_home": {
+        "name": "Casa"
+      },
+      "contact_home_more": {
+        "name": "Casa {position}"
+      },
+      "contact_work": {
+        "name": "Ufficio"
+      },
+      "contact_work_more": {
+        "name": "Ufficio {position}"
+      },
+      "contact_fax": {
+        "name": "Fax"
+      },
+      "contact_fax_more": {
+        "name": "Fax {position}"
+      },
+      "contact_other": {
+        "name": "Altro"
+      },
+      "contact_other_more": {
+        "name": "Altro {position}"
+      },
+      "contact_email": {
+        "name": "Email"
       }
     },
     "switch": {
@@ -3126,6 +3164,32 @@
           "paused": "In pausa",
           "logged_out": "Uscito dalla coda"
         }
+      },
+      "contact_default": {
+        "name": "Numero predefinito",
+        "state": {
+          "extension": "Interno",
+          "mobile": "Cellulare",
+          "home": "Casa",
+          "work": "Ufficio",
+          "fax": "Fax",
+          "other": "Altro",
+          "mobile_2": "Cellulare 2",
+          "mobile_3": "Cellulare 3",
+          "mobile_4": "Cellulare 4",
+          "home_2": "Casa 2",
+          "home_3": "Casa 3",
+          "home_4": "Casa 4",
+          "work_2": "Ufficio 2",
+          "work_3": "Ufficio 3",
+          "work_4": "Ufficio 4",
+          "fax_2": "Fax 2",
+          "fax_3": "Fax 3",
+          "fax_4": "Fax 4",
+          "other_2": "Altro 2",
+          "other_3": "Altro 3",
+          "other_4": "Altro 4"
+        }
       }
     },
     "button": {
@@ -3137,6 +3201,11 @@
       },
       "physical_phone_rotate": {
         "name": "Ruota credenziale di provisioning"
+      }
+    },
+    "image": {
+      "contact_photo": {
+        "name": "Foto"
       }
     }
   },

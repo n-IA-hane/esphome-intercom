@@ -3,6 +3,39 @@
     "sensor": {
       "phone_endpoint_call_state": {
         "default": "mdi:phone-in-talk"
+      },
+      "contact_mobile": {
+        "default": "mdi:cellphone"
+      },
+      "contact_mobile_more": {
+        "default": "mdi:cellphone"
+      },
+      "contact_home": {
+        "default": "mdi:home"
+      },
+      "contact_home_more": {
+        "default": "mdi:home"
+      },
+      "contact_work": {
+        "default": "mdi:office-building"
+      },
+      "contact_work_more": {
+        "default": "mdi:office-building"
+      },
+      "contact_fax": {
+        "default": "mdi:fax"
+      },
+      "contact_fax_more": {
+        "default": "mdi:fax"
+      },
+      "contact_other": {
+        "default": "mdi:phone"
+      },
+      "contact_other_more": {
+        "default": "mdi:phone"
+      },
+      "contact_email": {
+        "default": "mdi:email"
       }
     },
     "event": {
@@ -20,6 +53,16 @@
     },
     "binary_sensor": {
       "phone_endpoint_connectivity": {
+        "default": "mdi:phone-check"
+      }
+    },
+    "image": {
+      "contact_photo": {
+        "default": "mdi:account"
+      }
+    },
+    "select": {
+      "contact_default": {
         "default": "mdi:phone-check"
       }
     }

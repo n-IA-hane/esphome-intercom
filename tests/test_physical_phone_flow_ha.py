@@ -1285,7 +1285,8 @@ async def test_main_discovery_requires_the_current_cached_candidate(physical_flo
 async def test_main_user_still_enforces_one_pbx(physical_flow):
     state = physical_flow
     result = await state.lab.hass.config_entries.flow.async_init("voip_stack", context={"source": SOURCE_USER})
-    assert result["type"] == "abort" and result["reason"] == "single_instance_allowed"
+    # Adding again never offers a second PBX, only the devices of the existing phonebook.
+    assert (result["type"], result["step_id"]) == ("form", "contacts")
     assert len([entry for entry in state.lab.hass.config_entries.async_entries("voip_stack")
                 if entry.source != SOURCE_IGNORE]) == 1
 

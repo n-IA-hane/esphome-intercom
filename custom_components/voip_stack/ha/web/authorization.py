@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.exceptions import Unauthorized, UnknownUser
 
+from ..configuration.device_identifiers import CONTACT_PREFIX
 from ..runtime.entity_identity import shared_entity_ids
 
 if TYPE_CHECKING:
@@ -74,6 +75,8 @@ def _endpoint_permission_entity_ids(hass: Any, endpoint: Any) -> tuple[str, ...]
                 for item in er.async_entries_for_device(
                     registry, device_id, include_disabled_entities=True
                 )
+                # Reading a person's number never grants control of the phone.
+                if not str(getattr(item, "unique_id", "")).startswith(CONTACT_PREFIX)
             )
         except (AttributeError, ImportError):
             pass

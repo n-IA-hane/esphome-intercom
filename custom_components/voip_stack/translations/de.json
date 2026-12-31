@@ -602,6 +602,10 @@
           "number": "Nummer prüfen",
           "choice": "Nächster Schritt"
         }
+      },
+      "contacts": {
+        "title": "Telefonbuch als Geräte",
+        "description": "Für jeden freigegebenen Kontakt ohne SIP-Konto wird ein Gerät mit Foto, Nummern und E-Mail-Adresse angelegt. Mit einem Konto verknüpfte Kontakte erscheinen bereits bei diesem Konto. Die Kontakte bleiben im Telefonbuch. Du kannst diesen Eintrag jederzeit entfernen, ohne Kontakte zu verlieren.\n\nAlle Benutzer von Home Assistant können diese Entitäten lesen. Private Nummern und eingeschränkte Kontakte sind nicht enthalten."
       }
     },
     "error": {
@@ -723,7 +727,8 @@
       "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
       "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
       "single_instance_allowed": "Only one VoIP Stack PBX can be configured.",
-      "phone_configured": "Telefon gespeichert. Hat das Telefon im lokalen Netz bereits seine Konfiguration angefordert, kann VoIP Stack die Adresse sofort senden. Andernfalls wartet es auf die nächste SIP-Plug-and-Play-Anfrage.\n\n[Manuelle Einrichtung]({provisioning_panel_url})"
+      "phone_configured": "Telefon gespeichert. Hat das Telefon im lokalen Netz bereits seine Konfiguration angefordert, kann VoIP Stack die Adresse sofort senden. Andernfalls wartet es auf die nächste SIP-Plug-and-Play-Anfrage.\n\n[Manuelle Einrichtung]({provisioning_panel_url})",
+      "contacts_no_settings": "Dieser Eintrag hat keine Einstellungen. Bearbeite Kontakte im Bereich Kontakte."
     }
   },
   "config_subentries": {
@@ -3094,6 +3099,39 @@
           "processed": "Verarbeitet",
           "mixed": "Gemischt"
         }
+      },
+      "contact_mobile": {
+        "name": "Mobiltelefon"
+      },
+      "contact_mobile_more": {
+        "name": "Mobiltelefon {position}"
+      },
+      "contact_home": {
+        "name": "Privat"
+      },
+      "contact_home_more": {
+        "name": "Privat {position}"
+      },
+      "contact_work": {
+        "name": "Arbeit"
+      },
+      "contact_work_more": {
+        "name": "Arbeit {position}"
+      },
+      "contact_fax": {
+        "name": "Fax"
+      },
+      "contact_fax_more": {
+        "name": "Fax {position}"
+      },
+      "contact_other": {
+        "name": "Sonstige"
+      },
+      "contact_other_more": {
+        "name": "Sonstige {position}"
+      },
+      "contact_email": {
+        "name": "E-Mail"
       }
     },
     "switch": {
@@ -3126,6 +3164,32 @@
           "paused": "Pausiert",
           "logged_out": "Abgemeldet"
         }
+      },
+      "contact_default": {
+        "name": "Standardnummer",
+        "state": {
+          "extension": "Nebenstelle",
+          "mobile": "Mobiltelefon",
+          "home": "Privat",
+          "work": "Arbeit",
+          "fax": "Fax",
+          "other": "Sonstige",
+          "mobile_2": "Mobiltelefon 2",
+          "mobile_3": "Mobiltelefon 3",
+          "mobile_4": "Mobiltelefon 4",
+          "home_2": "Privat 2",
+          "home_3": "Privat 3",
+          "home_4": "Privat 4",
+          "work_2": "Arbeit 2",
+          "work_3": "Arbeit 3",
+          "work_4": "Arbeit 4",
+          "fax_2": "Fax 2",
+          "fax_3": "Fax 3",
+          "fax_4": "Fax 4",
+          "other_2": "Sonstige 2",
+          "other_3": "Sonstige 3",
+          "other_4": "Sonstige 4"
+        }
       }
     },
     "button": {
@@ -3137,6 +3201,11 @@
       },
       "physical_phone_rotate": {
         "name": "Rotate provisioning credential"
+      }
+    },
+    "image": {
+      "contact_photo": {
+        "name": "Foto"
       }
     }
   },

@@ -18,7 +18,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from ..runtime.esphome_inventory import entity_role
 from ..directory.directory_runtime import async_refresh_directory as refresh_directory_entries
-from ..runtime.phonebook import PHONEBOOK_UPDATED
+from ..runtime.phonebook import CONTACTS_UPDATED, PHONEBOOK_UPDATED
 from ..runtime.ports import PhonebookRuntimePort
 from ..presentation.phonebook_runtime import format_entry_unified
 from ..presentation.phonebook_references import visible_references
@@ -206,6 +206,7 @@ class PhonebookCoordinator(PhonebookRuntimePort):
         if changed and self._current() and self.runtime.phone_provisioning is not None:
             # Deliver LDAP configuration/refresh commands, never directory rows.
             self.runtime.phone_provisioning.schedule()
+        async_dispatcher_send(self.hass, CONTACTS_UPDATED)
 
     def _published_rows(self, rows):
         """The shared set only: what handsets see is what dashboard cards see.

@@ -13,7 +13,7 @@ from ...pbx.contacts.model import MANUAL_SOURCE, Contact, valid_photo_id
 from ...pbx.contacts.portable import portable_sip_uris
 from ...pbx.plan.roster import parse_roster_json, roster_contacts
 from ...pbx.plan.feature_address import PersonRoute
-from ..configuration.account_records import person_account
+from ..configuration.account_records import name_calls
 from ..configuration.destination_visibility import viewer_id
 from ..configuration.entry import config_entry
 from ..configuration.quick_contacts import QUICK_CHANGED, choices, prepare_quick, quick_view, save_quick
@@ -116,6 +116,7 @@ def find_contacts(hass, query, *, viewer="", limit=50):
 
     Only what ``viewer`` may see is returned, never a private number. The
     default is what the name alone calls and is empty when it must be chosen.
+    ``default_number`` tells apart two accounts or two numbers of the same type.
     """
     directory = getattr(runtime_data(hass), "directory", None)
     if directory is None or directory.closed or directory.contact_book is None:
@@ -134,14 +135,14 @@ def find_contacts(hass, query, *, viewer="", limit=50):
         owner, public = people.get(item["id"], (None, None))
         lines = [*([item] if public is None or item["extension"] else []), *item["metadata"].get("linked_accounts", ())]
         numbers = [{"type": PersonRoute.EXTENSION.value, "number": line["extension"] or line["id"]} for line in lines]
-        default = PersonRoute.EXTENSION.value if numbers else ""
+        default = (numbers[0]["type"], numbers[0]["number"]) if numbers else ("", "")
         if public is not None:
             numbers += [{"type": PersonRoute.of(label).value, "number": number}
                         for number, label, _preferred in public_number_choices(public)]
-            chosen = public.default_number()
-            if chosen is not None and not person_account(entry, owner)[1]:
-                default = PersonRoute.of(chosen.label).value
-        found.append({"name": item["name"], "default": default, "numbers": numbers,
+            called = name_calls(entry, owner, public)
+            if {"type": called[0], "number": called[1]} in numbers:
+                default = called
+        found.append({"name": item["name"], "default": default[0], "default_number": default[1], "numbers": numbers,
                       **({"address": item["sip_uri"]} if item["sip_uri"] else {}),
                       **({"organization": public.organization} if public and public.organization else {}),
                       **({"email": owner.email} if owner and owner.email else {})})
