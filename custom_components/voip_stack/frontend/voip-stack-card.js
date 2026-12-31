@@ -50,6 +50,7 @@ const [
     formatCallError,
     guardPresses,
     formatEndReason,
+    failedCallReason,
     formatVideoFailureReason,
     normaliseAudioMode,
     normaliseCardConfig,
@@ -2632,9 +2633,13 @@ class VoipStackCard extends HTMLElement {
       (activeControls || mailboxControls) && !mailboxVisible &&
       !visualMediaVisible && !showSettingsPanel && !keypadOpen && !transferring);
     if (this._dashboardEmbedded) {
+      const failure = espState === "idle" && !missed ? failedCallReason(this._lastEndInfo) : "";
       const presentation = {
         video: visualMediaVisible && !reading, settings: showSettingsPanel, transfer: transferring,
-        controls: activeControls, mailbox: mailboxVisible, reading, callNotice, missed: missed?.occurrence,
+        controls: activeControls, mailbox: mailboxVisible, reading, missed: missed?.occurrence,
+        // The status line is out of sight once the dashboard shows its tiles again.
+        callNotice: callNotice || (failure &&
+          [this._lastEndInfo.peer, this._t(`Reason: ${failure}`)].filter(Boolean).join(" · ")),
         mailboxAvailable: mailboxControls, mailboxUnread,
         keypad: !showSettingsPanel && !els.keypadPanel.hidden,
         keypadAvailable: !els.keypadBtn.hidden, optionsAvailable: !els.settingsBtn.hidden,

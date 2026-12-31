@@ -303,46 +303,46 @@ export function formatDurationSeconds(durationSeconds) {
   return hours ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
+/** What a person reads for each cause the phone system can report. */
+const END_REASONS = {
+  local_hangup: "Local hangup",
+  remote_hangup: "Remote hangup",
+  remote_device_lost: "Remote device lost",
+  declined: "Declined",
+  timeout: "Timeout",
+  no_answer: "No answer",
+  busy: "Busy",
+  dnd: "Do Not Disturb",
+  unavailable: "Unavailable",
+  phone_removed: "Unavailable",
+  not_found: "Number not found",
+  forbidden: "Not allowed",
+  cancelled: "Cancelled",
+  forwarded: "Forwarded",
+  transfer_failed: "Transfer failed",
+  media_incompatible: "Media incompatible",
+  transport_unreachable: "Unreachable",
+  auth_required_unsupported: "Authentication unsupported",
+  protocol_error: "Protocol error",
+  bridge_error: "Bridge error",
+};
+/** Ends that need no explanation once the phone is free again. */
+const ORDINARY_ENDS = new Set(["", "completed", "local_hangup", "remote_hangup", "cancelled", "forwarded"]);
+
 export function reasonKey(reason) {
-  const text = String(reason || "").trim();
-  if (!text) return "";
-  if (text === "busy") return "busy";
-  const normalized = text.toLowerCase().replace(/[\s-]+/g, "_");
-  const known = new Set([
-    "local_hangup",
-    "remote_hangup",
-    "remote_device_lost",
-    "declined",
-    "timeout",
-    "busy",
-    "cancelled",
-    "forwarded",
-    "media_incompatible",
-    "transport_unreachable",
-    "auth_required_unsupported",
-    "protocol_error",
-    "bridge_error",
-  ]);
-  return known.has(normalized) ? normalized : "";
+  const key = String(reason || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return Object.hasOwn(END_REASONS, key) ? key : "";
 }
 
 export function formatKnownReason(reason) {
-  switch (reasonKey(reason)) {
-    case "local_hangup": return "Local hangup";
-    case "remote_hangup": return "Remote hangup";
-    case "remote_device_lost": return "Remote device lost";
-    case "declined": return "Declined";
-    case "timeout": return "Timeout";
-    case "busy": return "Busy";
-    case "cancelled": return "Cancelled";
-    case "forwarded": return "Forwarded";
-    case "media_incompatible": return "Media incompatible";
-    case "transport_unreachable": return "Unreachable";
-    case "auth_required_unsupported": return "Authentication unsupported";
-    case "protocol_error": return "Protocol error";
-    case "bridge_error": return "Bridge error";
-    default: return "";
-  }
+  return END_REASONS[reasonKey(reason)] || "";
+}
+
+/** Why a call did not go as the person here wanted, or nothing to report. */
+export function failedCallReason(info) {
+  const reason = String(info?.reason || "").trim().toLowerCase();
+  const ownDecision = reason === "declined" && info.origin === "self";
+  return !info || ownDecision || ORDINARY_ENDS.has(reason) ? "" : formatEndReason(info);
 }
 
 export function formatEndReason(info) {

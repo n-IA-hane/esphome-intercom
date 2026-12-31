@@ -491,11 +491,8 @@ def test_application_caller_cannot_answer_or_ring_and_next_incoming_remains_answ
     assert page.evaluate("mics") == 0
 
 
-def test_dashboard_real_embedded_phone_keeps_application_caller_outgoing(popup_page):
+def mount_dashboard(page):
     """Use the real Dashboard, embedded card and engine, controlling only HA I/O."""
-    from playwright.sync_api import expect
-
-    page = popup_page
     page.evaluate("""async () => {
       phone={...phone,kind:'sip_account',endpoint_id:'sip:tecnodata',name:'Tecnodata'};
       current={...current,endpoint_id:phone.endpoint_id,kind:phone.kind,can_answer:false};
@@ -521,6 +518,45 @@ def test_dashboard_real_embedded_phone_keeps_application_caller_outgoing(popup_p
       dashboard.setConfig({device_id:phone.device_id});document.body.append(dashboard);root.provideHass(dashboard);
     }""")
     page.wait_for_function("dashboard._phoneView?._accountSnapshot?.endpoint_id==='sip:tecnodata'&&dashboard._store.ready")
+
+
+@pytest.mark.parametrize("language,reason,origin,shown", [
+    ("en", "busy", "remote", "Front desk · Reason: Busy"),
+    ("it", "busy", "remote", "Front desk · Motivo: Occupato"),
+    ("it", "no_answer", "remote", "Front desk · Motivo: Nessuna risposta"),
+    ("it", "not_found", "remote", "Front desk · Motivo: Numero non trovato"),
+    ("en", "completed", "remote", ""), ("en", "local_hangup", "self", ""), ("en", "remote_hangup", "remote", ""),
+    ("en", "cancelled", "self", ""), ("en", "declined", "self", ""),
+])
+def test_dashboard_says_why_a_call_failed_after_its_tiles_return(popup_page, language, reason, origin, shown):
+    page = popup_page
+    page.set_default_timeout(4000)
+    page.evaluate("language=>{hass.language=language}", language)
+    mount_dashboard(page)
+    page.evaluate("""() => {
+      push({state:'calling',call_id:'out',generation:1,direction:'outgoing',role:'caller',callee:'Front desk',
+        peer_name:'Front desk'});
+      pushOwner({state:'calling',calls:[{id:'out',state:'early',direction:'outgoing',peer_name:'Front desk',generation:1}]});
+    }""")
+    page.wait_for_function("dashboard._phoneView._accountSnapshot.state==='calling'&&!dashboard._els.ownerCall.hidden")
+    page.evaluate("""([reason,origin]) => {
+      push({state:'idle',call_id:'out',generation:1,direction:'outgoing',role:'caller',callee:'Front desk',
+        peer_name:'Front desk',terminal_reason:reason,origin});
+      pushOwner({state:'idle',calls:[]});
+    }""", [reason, origin])
+    page.wait_for_function("dashboard._phoneView._accountSnapshot.state==='idle'&&dashboard._els.ownerCall.hidden")
+    notice = page.locator("voip-stack-dashboard-card .notice")
+    assert not page.evaluate("dashboard._els.scroller.hidden")
+    assert (notice.inner_text() if notice.is_visible() else "") == shown
+    if language == "en" and shown:
+        page.wait_for_function("dashboard._els.notice.hidden", timeout=6500)
+
+
+def test_dashboard_real_embedded_phone_keeps_application_caller_outgoing(popup_page):
+    from playwright.sync_api import expect
+
+    page = popup_page
+    mount_dashboard(page)
     page.evaluate("""() => {
       push({state:'ringing',call_id:'application-source',generation:1,direction:'outgoing',role:'caller',owner:'automation',
         caller:'Tecnodata',callee:'Annunci ufficio',peer_name:'Annunci ufficio',can_answer:false,auto_answer:true});
