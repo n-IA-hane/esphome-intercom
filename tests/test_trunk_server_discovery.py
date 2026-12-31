@@ -6,6 +6,7 @@ import pytest
 
 from .voip_phase1_support import _load_intercom_module, sip, sip_client, sip_resolution, sip_trunk
 
+trunk_identity = _load_intercom_module("drivers.sip.trunk_identity")
 trunk_signaling = _load_intercom_module("drivers.sip.trunk_signaling")
 
 
@@ -103,6 +104,24 @@ async def test_automatic_port_registers_with_the_backup_when_the_preferred_serve
         assert len(primary.requests) == len(backup.requests) == 1
     finally:
         await trunk.stop()
+
+
+async def test_automatic_port_registers_when_another_published_server_has_no_address(provider):
+    current = await provider.add("current.example", priority=20)
+    provider.records.insert(0, sip_resolution.SrvRecord(10, 0, 5060, "retired.example."))
+    trunk = provider.trunk()
+    try:
+        await trunk.start()
+        assert await trunk.wait_for_registration(timeout=5)
+        assert len(current.requests) == 1
+    finally:
+        await trunk.stop()
+
+
+def test_call_restrictions_recognize_a_trunk_without_a_configured_port():
+    config = {"trunk_server": "provider.example", "trunk_port": 0}
+    assert trunk_identity.is_trunk_uri("sip:030123@provider.example;transport=udp", config)
+    assert not trunk_identity.is_trunk_uri("sip:030123@other.example;transport=udp", config)
 
 
 async def test_refresh_stays_on_the_registered_server_when_dns_order_changes(provider):

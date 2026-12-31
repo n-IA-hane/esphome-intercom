@@ -166,10 +166,11 @@ providers and enter the name they supply as **Provider server**, for example
 `tel.t-online.de` for Deutsche Telekom.
 
 Home Assistant then looks up the SRV records for the selected transport and
-tries the servers in the published order. If one does not answer or reports
-`503`, registration moves to the next. Refreshes stay on the registered server
-while DNS still lists it. Without SRV records, the trunk uses the server name
-with port 5060, or 5061 for TLS.
+tries the servers in the published order. If one reports `503`, registration
+moves to the next at once. A server that does not answer over UDP is given up
+after about half a minute. A published server without an address is skipped.
+Refreshes stay on the registered server while DNS still lists it. Without SRV
+records, the trunk uses the server name with port 5060, or 5061 for TLS.
 
 Any other port connects directly to that port without an SRV lookup. An
 **Outbound proxy** entered without a port follows the same setting.

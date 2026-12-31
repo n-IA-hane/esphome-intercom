@@ -185,6 +185,7 @@ class SipServerResolver:
             if isinstance(item, SrvRecord) and item.target != ".":
                 grouped.setdefault(item.priority, []).append(item)
         targets: list[SipServerTarget] = []
+        unavailable: OSError | None = None
         for priority in sorted(grouped):
             pending = grouped[priority]
             while pending:
@@ -197,15 +198,21 @@ class SipServerResolver:
                         selected = item
                         break
                 pending.remove(selected)
-                targets.append(
-                    await self._address_target(
-                        selected.target.rstrip("."),
-                        selected.port,
-                        transport,
-                        priority=selected.priority,
-                        weight=selected.weight,
+                try:
+                    targets.append(
+                        await self._address_target(
+                            selected.target.rstrip("."),
+                            selected.port,
+                            transport,
+                            priority=selected.priority,
+                            weight=selected.weight,
+                        )
                     )
-                )
+                except OSError as err:
+                    # One published server without an address leaves the others usable.
+                    unavailable = err
+        if unavailable is not None and not targets:
+            raise unavailable
         return targets
 
     async def _address_target(

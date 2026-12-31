@@ -368,12 +368,12 @@ class SipTrunkClient:
         )
         if not candidates:
             raise OSError(f"SIP registrar {host!r} has no reachable address")
-        if self.registered:
+        if self.registered and (active := self._registrar_candidate) is not None:
             # Equal SRV priorities resolve in random order. A refresh keeps the
-            # server that owns the registration while DNS still offers it.
-            active = self.active_registrar_target
+            # server that owns the registration while DNS still offers it. The
+            # addresses of one host keep following DNS.
             candidates = tuple(sorted(
-                candidates, key=lambda item: (item.addresses[0], item.port) != active,
+                candidates, key=lambda item: (item.host, item.port) != (active.host, active.port),
             ))
         self._registrar_candidates = candidates
         self._registrar_candidate_index = 0

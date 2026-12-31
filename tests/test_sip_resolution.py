@@ -57,6 +57,29 @@ async def test_naptr_srv_priority_weight_and_dual_stack_are_one_route() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("missing", [("first",), ("second",), ("first", "second")])
+async def test_published_server_without_an_address_leaves_the_others_usable(missing) -> None:
+    async def dns_query(name: str, kind: str):
+        found = (name, kind) == ("_sip._udp.pbx.example", "SRV")
+        return ((SrvRecord(10, 0, 5070, "first.example."),
+                 SrvRecord(20, 0, 5080, "second.example.")) if found else ()), 60
+
+    async def addresses(host: str, _port: int, _transport: str):
+        if host.split(".")[0] in missing or host == "pbx.example":
+            raise OSError(f"{host} has no address")
+        return ("192.0.2.10",)
+
+    resolver = SipServerResolver(dns_query=dns_query, address_query=addresses)
+    uri = sip.parse_sip_uri("sip:pbx.example")
+    if len(missing) == 2:
+        with pytest.raises(OSError, match="second.example has no address"):
+            await resolver.resolve(uri, transport="UDP")
+        return
+    target, = await resolver.resolve(uri, transport="UDP")
+    assert target.host == ("second.example" if missing == ("first",) else "first.example")
+
+
+@pytest.mark.asyncio
 async def test_explicit_port_bypasses_naptr_and_srv() -> None:
     async def unexpected_dns(_name: str, _kind: str):
         raise AssertionError("explicit port must bypass NAPTR and SRV")
