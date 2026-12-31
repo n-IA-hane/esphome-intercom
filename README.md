@@ -30,7 +30,7 @@ On a smaller screen, the **SIP account** card keeps your favorites in the same o
 
 Give **Kitchen** the number **101**. Open its phone card on a tablet and register a desk phone with the same account. Dial **101** and both ring. Answer on either one and the other falls silent.
 
-![The doorbell, a SIP phone, an ESPHome device and a dashboard share one Home Assistant phone system](docs/images/home-assistant-local-sip-pbx.png)
+![Human contact is overrated. Automate it. A courier rings the doorbell. Raven answers on the dashboard while n-IA-hane sips coffee. ESPHome, Android and SIP phones share the same PBX.](docs/images/home-assistant-local-sip-pbx.png)
 
 An extension belongs to a SIP account. You choose which devices answer it. You can try the whole setup with two browsers. [Try it now](#make-your-first-call) or [connect a desk phone](#connect-desk-phones-and-outside-lines).
 
@@ -505,7 +505,7 @@ Have an LVGL screen without a phone? [ESP Remote Desktop](https://github.com/n-I
 
 ### Share a microphone and speaker
 
-![A single ESP shares its audio hardware across calls, wake word, Assist and music](docs/images/shared-audio-aec-pipeline.png)
+![One device. Every voice. The music dips when Raven calls. The ESP uses a copy of the speaker audio to cancel echo in the microphone signal for wake word detection, Assist and VoIP.](docs/images/shared-audio-aec-pipeline.png)
 
 Choose a **FULL** profile to run Assist, Micro Wake Word, timers and a phone on one device. On supported boards you can also play music with Sendspin. The audio profile handles microphone processing and echo cancellation. During a video call, supported profiles pause wake word detection and resume it when the audio hardware is ready.
 
