@@ -82,7 +82,7 @@ def make_directory(internal, book, extra_rows=()):
 @pytest.fixture
 async def make_server():
     from custom_components.voip_stack.ha.device.ldap_server import LdapDirectoryServer
-    from custom_components.voip_stack.pbx.contacts.numbers import dialable
+    from custom_components.voip_stack.pbx.contacts.model import dialable
     from custom_components.voip_stack.core.sip import SipUri
 
     started = []

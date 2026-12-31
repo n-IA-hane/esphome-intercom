@@ -12,8 +12,7 @@ from dataclasses import dataclass, field, replace
 import hashlib
 import json
 
-from .model import Contact
-from .numbers import dialable
+from .model import Contact, dialable
 from .portable import portable_sip_uris
 
 MAX_CONFLICT_PASSES = 5

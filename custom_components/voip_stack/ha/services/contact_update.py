@@ -18,8 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceEntry
 
-from ...pbx.contacts.model import MANUAL_SOURCE, Contact
-from ...pbx.contacts.numbers import dialable
+from ...pbx.contacts.model import MANUAL_SOURCE, Contact, dialable
 from ...pbx.plan.feature_address import PersonRoute
 from ..configuration.contact_rules import ContactRouteConflict
 from ..configuration.device_identifiers import contact_device_key

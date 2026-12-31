@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import replace
-from functools import lru_cache
 import re
 
 import phonenumbers
@@ -47,27 +46,6 @@ def caller_keys(raw: str, region: str) -> tuple[str, ...]:
         if international and international not in keys:
             keys.append(international)
     return tuple(keys)
-
-
-@lru_cache(maxsize=65536)
-def dialable(raw: str) -> str:
-    """Keep digits, ``*``, ``#`` and a ``+`` that opens the number.
-
-    The ``+`` counts only when it is the first non-whitespace character,
-    optionally after opening parentheses.
-    """
-    out: list[str] = []
-    leading = True
-    for ch in raw or "":
-        if ch.isascii() and ch.isdigit() or ch in "*#":
-            out.append(ch)
-            leading = False
-        elif ch == "+" and leading:
-            out.append(ch)
-            leading = False
-        elif not (ch.isspace() or ch == "("):
-            leading = False
-    return "".join(out)
 
 
 def with_e164(numbers: Iterable[ContactNumber], region: str) -> tuple[ContactNumber, ...]:

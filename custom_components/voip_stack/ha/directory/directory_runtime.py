@@ -292,7 +292,7 @@ def directory_uri(hass, row):
 def directory_number_uri(hass, number: str) -> str:
     """A PBX address that dials ``number`` through HA, or ``""`` without a host."""
     from ...core.sip import SipUri
-    from ...pbx.contacts.numbers import dialable
+    from ...pbx.contacts.model import dialable
 
     runtime = require_runtime_data(hass)
     host = runtime.transport_config.get("advertise_host") or getattr(runtime.directory, "advertise_host", "")

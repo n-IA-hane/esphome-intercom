@@ -20,8 +20,7 @@ from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 
-from ...pbx.contacts.model import MANUAL_SOURCE
-from ...pbx.contacts.numbers import dialable
+from ...pbx.contacts.model import MANUAL_SOURCE, dialable
 
 _UPLOADED = re.compile(r"/api/image/serve/([0-9a-f]{32})/(?:original|\d+x\d+)")
 _TYPES = {".jpg", ".jpeg", ".png", ".webp"}

@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from ...pbx.account.phone_endpoint import EndpointKind
-from ...pbx.contacts.numbers import dialable
+from ...pbx.contacts.model import dialable
 from ...pbx.plan.feature_address import PersonRoute
 
 if TYPE_CHECKING:

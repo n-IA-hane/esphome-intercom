@@ -9,11 +9,10 @@ from hashlib import sha256
 import secrets
 from time import monotonic
 
-from ...pbx.contacts.model import MANUAL_SOURCE
+from ...pbx.contacts.model import MANUAL_SOURCE, dialable
 from ...pbx.contacts.book import ldap_contact_uid
 from ...pbx.contacts.portable import portable_sip_uris
 from .projection import publishable_target, remote_dial_target, remote_numbers
-from ...pbx.contacts.numbers import dialable
 
 
 def token(*parts):

@@ -17,7 +17,7 @@ from .directory_aliases import contact_key_reference, directory_account_username
 from .roster import RosterEntry, RosterError, find_entry
 from .feature_address import parse_person_route
 from ..account.identity import normalize_roster_key
-from ..contacts.numbers import dialable
+from ..contacts.model import dialable
 
 if TYPE_CHECKING:
     from ..contacts.book import ContactBook

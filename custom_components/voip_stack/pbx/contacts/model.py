@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 import re
 from typing import Any, Literal
 
@@ -20,6 +21,27 @@ ShareMode = Literal["caller_id_only", "all", "categories"]
 _PHOTO_ID = re.compile(r"[0-9a-f]{40}")
 _EMAIL_ATOM = re.compile(r"[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+")
 _DOMAIN_LABEL = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
+
+
+@lru_cache(maxsize=65536)
+def dialable(raw: str) -> str:
+    """Keep digits, ``*``, ``#`` and a ``+`` that opens the number.
+
+    The ``+`` counts only when it is the first non-whitespace character,
+    optionally after opening parentheses.
+    """
+    out: list[str] = []
+    leading = True
+    for ch in raw or "":
+        if ch.isascii() and ch.isdigit() or ch in "*#":
+            out.append(ch)
+            leading = False
+        elif ch == "+" and leading:
+            out.append(ch)
+            leading = False
+        elif not (ch.isspace() or ch == "("):
+            leading = False
+    return "".join(out)
 
 
 def normalize_email(value: object) -> str:

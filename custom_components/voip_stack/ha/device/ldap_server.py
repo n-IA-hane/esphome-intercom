@@ -26,8 +26,7 @@ from ...core.task_runtime import create_deferred_task
 from ...core.utilities import ldap_codec as codec
 from ...core.utilities.ldap_dn import name_key, parse_name, parse_name_key
 from ...pbx.contacts.book import ContactBook, esp_contact_budget, ldap_contact_uid, linked_contact_id
-from ...pbx.contacts.model import MANUAL_SOURCE, valid_photo_id
-from ...pbx.contacts.numbers import dialable
+from ...pbx.contacts.model import MANUAL_SOURCE, dialable, valid_photo_id
 from ...pbx.plan.phone_directory import PhoneDirectory
 from ...pbx.plan.directory import DirectoryService
 from ...pbx.plan.roster import RosterEntry

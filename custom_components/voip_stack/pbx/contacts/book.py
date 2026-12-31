@@ -15,8 +15,8 @@ from copy import copy
 from dataclasses import dataclass, replace
 
 from ..account.identity import normalize_roster_key
-from .model import MANUAL_SOURCE, Contact, ShareMode
-from .numbers import caller_keys, dialable
+from .model import MANUAL_SOURCE, Contact, ShareMode, dialable
+from .numbers import caller_keys
 
 ESP_MAX_CONTACTS = 64
 DEFAULT_ESP_RESERVE = 8

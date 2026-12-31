@@ -2,10 +2,9 @@
 
 import pytest
 
-from custom_components.voip_stack.pbx.contacts.model import Contact, ContactNumber, normalize_email
+from custom_components.voip_stack.pbx.contacts.model import Contact, ContactNumber, dialable, normalize_email
 from custom_components.voip_stack.pbx.contacts.numbers import (
     caller_keys,
-    dialable,
     normalize_number,
     with_e164,
 )

@@ -37,8 +37,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 from homeassistant.util import dt as dt_util
 
-from ...pbx.contacts.model import MANUAL_SOURCE, Contact
-from ...pbx.contacts.numbers import dialable
+from ...pbx.contacts.model import MANUAL_SOURCE, Contact, dialable
 from ...pbx.plan.feature_address import PersonRoute
 from ..configuration.account_records import is_sip_account, name_calls
 from ..configuration.const import DOMAIN

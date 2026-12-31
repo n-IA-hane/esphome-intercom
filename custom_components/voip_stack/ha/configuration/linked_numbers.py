@@ -4,7 +4,8 @@ from __future__ import annotations
 from collections import Counter
 from typing import NamedTuple
 
-from ...pbx.contacts.numbers import dialable, normalize_number
+from ...pbx.contacts.model import dialable
+from ...pbx.contacts.numbers import normalize_number
 from ...pbx.plan.feature_address import PersonRoute
 from .account_records import phone_subentry_by_endpoint_id
 

@@ -16,8 +16,7 @@ from typing import Any
 
 from ...core.sip import parse_sip_uri
 from ...pbx.contacts.book import ContactBook, ldap_contact_uid
-from ...pbx.contacts.model import MANUAL_SOURCE, Contact
-from ...pbx.contacts.numbers import dialable
+from ...pbx.contacts.model import MANUAL_SOURCE, Contact, dialable
 from ...pbx.plan.roster import RosterEntry, RosterError, parse_roster_json, roster_field_allowed
 
 
