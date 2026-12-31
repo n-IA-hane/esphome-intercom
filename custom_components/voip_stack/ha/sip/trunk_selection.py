@@ -46,7 +46,7 @@ class TrunkSelection:
 def trunk_destination_uri(config, destination) -> SipUri:
     """Construct a logical trunk target independently from its transport hop."""
     return SipUri(str(destination), str(config.get("trunk_domain") or config.get("trunk_server") or ""),
-                  int(config.get("trunk_port") or 5060),
+                  int(config.get("trunk_port", 5060)) or None,
                   params=(("transport", str(config.get("trunk_transport") or "udp").lower()),))
 
 
