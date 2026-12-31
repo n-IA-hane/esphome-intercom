@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import replace
+from functools import lru_cache
 import re
 
 import phonenumbers
@@ -48,6 +49,7 @@ def caller_keys(raw: str, region: str) -> tuple[str, ...]:
     return tuple(keys)
 
 
+@lru_cache(maxsize=65536)
 def dialable(raw: str) -> str:
     """Keep digits, ``*``, ``#`` and a ``+`` that opens the number.
 

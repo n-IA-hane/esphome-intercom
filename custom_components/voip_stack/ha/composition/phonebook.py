@@ -215,22 +215,15 @@ class PhonebookCoordinator(PhonebookRuntimePort):
         the sensor. Any HA user can read sensor state, so a personal address
         book must not leak into it.
         """
-        from ...pbx.plan.roster import parse_roster_json
-        from ..contacts.projection import publishable_target, remote_roster_entry
+        from ..contacts.projection import remote_row
         from ...pbx.contacts.model import MANUAL_SOURCE
 
         published = [row for row in rows if not row.visible_to and row.metadata.get("directory_shared", True)]
         directory = self.runtime.directory
         book = directory.contact_book if directory is not None else None
         if book is not None:
-            for contact in book.shared():
-                if contact.source_id == MANUAL_SOURCE or not (target := publishable_target(contact)):
-                    continue
-                try:
-                    # One entry at a time: a bad remote contact must never stop the sensor.
-                    published.extend(parse_roster_json([remote_roster_entry(contact, target)]))
-                except ValueError:  # RosterError
-                    _LOGGER.debug("Skipping a remote contact the roster cannot hold")
+            published += [row for contact in book.shared()
+                          if contact.source_id != MANUAL_SOURCE and (row := remote_row(contact)) is not None]
         from ..configuration.voicemail_config import mailbox_codes
         return visible_references(published, rows, book, codes=mailbox_codes(self.hass))
 

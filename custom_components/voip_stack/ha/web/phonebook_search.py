@@ -11,7 +11,7 @@ from homeassistant.components import websocket_api
 from ...pbx.contacts.book import contact_matches, ldap_contact_uid, linked_contact_id
 from ...pbx.contacts.model import MANUAL_SOURCE, Contact, valid_photo_id
 from ...pbx.contacts.portable import portable_sip_uris
-from ...pbx.plan.roster import parse_roster_json, roster_contacts
+from ...pbx.plan.roster import roster_contacts
 from ...pbx.plan.feature_address import PersonRoute
 from ..configuration.account_records import name_calls
 from ..configuration.destination_visibility import viewer_id
@@ -19,7 +19,7 @@ from ..configuration.entry import config_entry
 from ..configuration.quick_contacts import QUICK_CHANGED, choices, prepare_quick, quick_view, save_quick
 from ..contacts.photo_http import photo_path
 from ..contacts.projection import (
-    number_labels, public_number_choices, publishable_target, remote_dial_target, remote_numbers, remote_roster_entry,
+    number_labels, public_number_choices, publishable_target, remote_dial_target, remote_numbers, remote_row,
 )
 from ..runtime.entity_identity import shared_entity_ids
 from ..runtime.entry import runtime_data
@@ -200,12 +200,8 @@ async def websocket_for_account(hass, connection, msg):
         return
     rows = [replace(row, metadata={**row.metadata, "directory_shared": True})
             for row in directory.listed_destinations(viewer, personal_only=True)]
-    for contact in directory.contact_book.personal(viewer):
-        if contact.source_id != MANUAL_SOURCE and (target := publishable_target(contact)):
-            try:
-                rows.extend(parse_roster_json([remote_roster_entry(contact, target)]))
-            except ValueError:
-                continue
+    rows += [row for contact in directory.contact_book.personal(viewer)
+             if contact.source_id != MANUAL_SOURCE and (row := remote_row(contact)) is not None]
     links = {}
     if rows:
         # The public sensor cannot expose a link to a personal row. Join both

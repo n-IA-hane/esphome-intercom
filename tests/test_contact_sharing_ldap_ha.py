@@ -254,6 +254,27 @@ async def test_bad_remote_contacts_do_not_stop_the_sensor(hass, sensor_lab):
     assert "Pal" in {row["name"] for row in json.loads(lab.coordinator.roster_json)["contacts"]}
 
 
+async def test_editing_one_contact_rebuilds_only_its_own_row(hass, sensor_lab, monkeypatch):
+    """With 900 contacts, rebuilding every row stopped Home Assistant for more than half a second."""
+    from custom_components.voip_stack.ha.contacts import projection
+
+    lab, built = sensor_lab, []
+    shared = lab.sources["shared"]
+    original = projection.remote_roster_entry
+    monkeypatch.setattr(projection, "remote_roster_entry",
+                        lambda item, target=None: built.append(item.name) or original(item, target))
+    people = [contact(shared, f"r{i}", f"Row {i}", f"+96130001{i:02}") for i in range(20)]
+    lab.store.replace_partition(shared, people)
+    await hass.async_block_till_done()
+    assert sorted(built) == sorted(item.name for item in people)
+    built.clear()
+    lab.store.replace_partition(shared, [replace(people[0], name="Renamed"), *people[1:]])
+    await hass.async_block_till_done()
+    assert built == ["Renamed"]
+    names = {row["name"] for row in json.loads(lab.coordinator.roster_json)["contacts"]}
+    assert {"Renamed", "Row 1", "Row 19"} <= names and "Row 0" not in names
+
+
 def test_remote_projection_prefers_the_number_and_falls_back_to_the_first_sip_uri():
     from custom_components.voip_stack.ha.contacts.projection import is_publishable, remote_roster_entry
 

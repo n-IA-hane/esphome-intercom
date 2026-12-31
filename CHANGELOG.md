@@ -69,6 +69,12 @@ phone card and the dashboard until it is refreshed. The note stays hidden
 during a call. It works from this version onward and needs the automatic
 frontend resource; an address added by hand carries no version to compare.
 
+### Change a contact without a pause
+
+With 900 synced contacts, saving one kept Home Assistant busy for 0.6 to 1
+second. The other contacts are no longer processed again. The same change now
+takes about a third of a second.
+
 ### Say "Call the kitchen"
 
 - In English, "Call the kitchen" now reaches a contact or an area named

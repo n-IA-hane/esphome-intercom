@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import lru_cache
 import hashlib
 from itertools import chain
 import json
@@ -17,6 +18,7 @@ from ...core.sip import parse_sip_uri
 from ...pbx.contacts.book import ContactBook, ldap_contact_uid
 from ...pbx.contacts.model import MANUAL_SOURCE, Contact
 from ...pbx.contacts.numbers import dialable
+from ...pbx.plan.roster import RosterEntry, RosterError, parse_roster_json, roster_field_allowed
 
 
 def valid_sip_uri(value: str) -> bool:
@@ -49,9 +51,9 @@ def remote_dial_target(contact: Contact) -> tuple[str, str]:
     return "", uri
 
 
+@lru_cache(maxsize=8192)
 def publishable_target(contact: Contact) -> tuple[str, str] | None:
-    from ...pbx.plan.roster import roster_field_allowed
-
+    """What a listed contact dials. Contacts never change in place, so the answer is kept."""
     name = contact.display_name()
     if not name or not roster_field_allowed("name", name):
         return None
@@ -124,6 +126,17 @@ def remote_roster_entry(contact: Contact, target=None) -> dict[str, Any]:
             **({"quick_dial": False} if not contact.quick_dial else {}),
         },
     }
+
+
+@lru_cache(maxsize=8192)
+def remote_row(contact: Contact) -> RosterEntry | None:
+    """The published row of a synced contact, or None when it cannot be listed."""
+    if not (target := publishable_target(contact)):
+        return None
+    try:
+        return parse_roster_json([remote_roster_entry(contact, target)])[0]
+    except RosterError:
+        return None
 
 
 def quick_destination(row) -> str:
