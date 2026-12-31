@@ -188,7 +188,7 @@ class SipTcpServer:
             invite_authorizer=self.invite_authorizer,
             advertised_ip=self.advertised_ip,
             on_terminated=self.on_terminated,
-            on_register=self.on_register,
+            on_register=self._register if self.on_register is not None else None,
             on_info=self.on_info,
             on_media_update=self.on_media_update,
             on_refer=self.on_refer,
@@ -257,6 +257,18 @@ class SipTcpServer:
         if connection_errors and all(udp_fallback_allowed_before_send(error) for error in connection_errors):
             raise connection_errors[-1]
         raise ConnectionError("SIP subscription next hop is unreachable")
+
+    def owns_flow(self, addr: tuple[str, int]) -> bool:
+        """Whether this listener still reports the closing of that connection."""
+        return (str(addr[0]), int(addr[1])) in self._writers
+
+    async def _register(self, request, addr, transport):
+        result = await self.on_register(request, addr, transport)
+        # A queued REGISTER can run after its connection closed. Its Contact
+        # would then have no owner left to remove it.
+        if not self.owns_flow(addr) and self.on_flow_closed is not None:
+            self.on_flow_closed(addr[0], addr[1], "TCP")
+        return result
 
     def _start_flow(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
                     ready: asyncio.Future | None = None) -> asyncio.Task[None] | None:

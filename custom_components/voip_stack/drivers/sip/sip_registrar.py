@@ -56,6 +56,9 @@ NONCE_TTL = 600.0
 MAX_ACTIVE_NONCES = 256
 MAX_NONCE_USE_RECORDS = 2048
 MAX_AUTH_FAILURE_SOURCES = 256
+# A suspended phone can renew late on the connection it still owns. FreeSWITCH
+# keeps the same margin by default (sip-expires-late-margin).
+TCP_LATE_RENEWAL_MARGIN = 60.0
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -140,6 +143,13 @@ class SipRegistration:
     # Only an accepted REGISTER confirms a download. Older persisted leases
     # without this timestamp and capability updates cannot confirm one.
     registered_at: float = field(default=0.0, compare=False)
+    # Only an open TCP connection can keep a Contact past its granted lease.
+    # Closing that connection removes the Contact immediately.
+    retained_until: float = field(default=0.0, compare=False)
+
+    @property
+    def reachable_until(self) -> float:
+        return max(self.expires_at, self.retained_until)
 
     def matches_source(self, host: str, port: int, transport: str) -> bool:
         return (self.source_host == str(host or "") and int(self.source_port) == int(port)
@@ -222,6 +232,7 @@ class _PreparedContact:
     instance_id: str = ""
     reg_id: int = 0
     outbound: bool = False
+    requested: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -1063,7 +1074,8 @@ class SipRegistrar:
         return selected
 
     async def handle_register(self, request: sip.SipMessage, addr: tuple[str, int], transport: str,
-                              *, remote: bool = False) -> SipRegisterResult:
+                              *, remote: bool = False, connected: bool = False) -> SipRegisterResult:
+        """Admit one REGISTER; connected means its closing TCP flow calls remove_flow."""
         self.last_sip_event = "REGISTER"
         if not self.enabled or request.method != "REGISTER":
             return self._result(405, "Method Not Allowed")
@@ -1160,6 +1172,7 @@ class SipRegistrar:
             if 0 < expires < self.policy.min_expires:
                 return self._result(423, "Interval Too Brief",
                     (("Min-Expires", str(self.policy.min_expires)),))
+            requested = min(expires, self.policy.max_expires)
             expires = min(expires, ceiling)
             if advertised_contact_uri == "*":
                 prepared.append(_PreparedContact("*", 0, "", 1.0))
@@ -1198,6 +1211,7 @@ class SipRegistrar:
                     instance_id,
                     reg_id,
                     outbound,
+                    requested,
                 )
             )
 
@@ -1297,6 +1311,8 @@ class SipRegistrar:
                     transport=transport,
                     registered_at=registered_at,
                     expires_at=registered_at + contact.expires,
+                    retained_until=(registered_at + contact.requested + TCP_LATE_RENEWAL_MARGIN
+                                    if connected else 0.0),
                     advertised_contact_uri=contact.advertised_uri,
                     user_agent=request.header("User-Agent"),
                     call_id=call_id,
@@ -1327,7 +1343,7 @@ class SipRegistrar:
                         updated_binding.capability_observation_id = previous_binding.capability_observation_id
                         if updated_binding.capability_valid_until:
                             now = time.monotonic()
-                            lease = max(0, updated_binding.expires_at - time.time())
+                            lease = max(0, updated_binding.reachable_until - time.time())
                             updated_binding.capability_valid_until = min(updated_binding.capability_valid_until, now + lease)
                             updated_binding.schedule_capability_renewal(now, lease)
                 # A lease renewal still updates storage and proves provisioning.
@@ -1372,7 +1388,10 @@ class SipRegistrar:
 
     def _registration_success(self, username: str, desk: _Desk | None, *, directory_changed=False) -> SipRegisterResult:
         now = time.time()
-        registrations = self.desk_contacts(username) if desk else self.registered_contacts(username)
+        # A retained Contact is still callable but no longer has a granted lease.
+        # Omitting it tells a client that asks to register again.
+        registrations = [item for item in (self.desk_contacts(username) if desk else self.registered_contacts(username))
+                         if item.expires_at > now]
         headers = [
             (
                 "Contact",
@@ -1411,14 +1430,14 @@ class SipRegistrar:
 
     def expire(self) -> bool:
         now = time.time()
-        expired_desks = self._retire_desk_contacts(lambda binding: binding.expires_at <= now)
+        expired_desks = self._retire_desk_contacts(lambda binding: binding.reachable_until <= now)
         monotonic = time.monotonic()
         previously_registered = {
             registration.username.casefold(): registration.username
             for registration in self.registrations.values()
         }
         old = self.registrations
-        self.registrations = {key: reg for key, reg in self.registrations.items() if reg.expires_at > now}
+        self.registrations = {key: reg for key, reg in self.registrations.items() if reg.reachable_until > now}
         expired = old.keys() - self.registrations.keys()
         stale = set()
         for binding in self.registrations.values():
@@ -1447,8 +1466,8 @@ class SipRegistrar:
 
         self.expire()
         now, monotonic = time.time(), time.monotonic()
-        deadlines = [registration.expires_at for registration in self.registrations.values()]
-        deadlines.extend(desk.binding.expires_at for desk in self._desks.values() if desk.binding)
+        deadlines = [registration.reachable_until for registration in self.registrations.values()]
+        deadlines.extend(desk.binding.reachable_until for desk in self._desks.values() if desk.binding)
         deadlines.extend(now + max(0, registration.capability_valid_until - monotonic)
                          for registration in self.registrations.values() if registration.capability_valid_until)
         deadlines.extend(now + max(0, registration.capability_refresh_at - monotonic)

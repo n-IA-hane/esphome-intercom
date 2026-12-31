@@ -118,7 +118,7 @@ class PbxCountSensor(NativeServiceEntity, SensorEntity):
         if registrar is None:
             return 0
         now = time.time()
-        return sum(binding.expires_at > now and binding.username.casefold() in registrar.accounts
+        return sum(binding.reachable_until > now and binding.username.casefold() in registrar.accounts
                    and registrar.accounts[binding.username.casefold()].enabled
                    for binding in registrar.registrations.values())
 

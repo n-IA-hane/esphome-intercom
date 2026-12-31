@@ -494,6 +494,9 @@ class SipEndpointManager:
                     and (not self.udp_enabled or self.udp_server and self.udp_server.ipv6_ready)
                     and (not self.tcp_enabled or self.tcp_server and self.tcp_server.ipv6_ready))
 
+    def owns_tcp_flow(self, addr: tuple[str, int]) -> bool:
+        return self.tcp_server is not None and self.tcp_server.owns_flow(addr)
+
     @property
     def servers(self) -> list[object]:
         return [server for server in (self.udp_server, self.tcp_server) if server is not None]

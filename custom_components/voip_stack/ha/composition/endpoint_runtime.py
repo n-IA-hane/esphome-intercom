@@ -183,7 +183,8 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
             if application_methods.stopping:
                 return SipRegisterResult(503, "Service Unavailable")
             remote = bool(cfg.get("sip_remote_phones")) and remote_address is not None and remote_address.is_remote(addr[0])
-            result = await registrar.handle_register(request, addr, transport, remote=remote)
+            result = await registrar.handle_register(request, addr, transport, remote=remote,
+                connected=transport == "TCP" and endpoint.owns_tcp_flow(addr))
             if runtime_data(hass) is not runtime or runtime.sip is not pbx_runtime:
                 return result
             if 200 <= int(result.status) < 300:

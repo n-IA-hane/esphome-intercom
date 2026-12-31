@@ -52,7 +52,7 @@ async def probe_contact(registrar: SipRegistrar, manager: SipEndpointManager, us
     if current is None:
         return False
     observed = time.monotonic()
-    lease = max(0.0, current.expires_at - time.time())
+    lease = max(0.0, current.reachable_until - time.time())
     duration = min(CONTACT_OPTIONS_TTL, lease)
     if duration <= 0:
         return False
