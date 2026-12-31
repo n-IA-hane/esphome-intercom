@@ -101,6 +101,11 @@ class QueuePresence:
             self.missing_since = state.now
         return self.missing_since + state.policy.no_agent_wait
 
+    def ran_out_first(self, state: QueueSnapshot) -> bool:
+        """An absence that ended before the total wait keeps its own destination."""
+        return (self.missing_since is not None and state.deadline is not None
+                and self.missing_since + state.policy.no_agent_wait < state.deadline)
+
 
 @dataclass(frozen=True, slots=True)
 class QueueDeparture:

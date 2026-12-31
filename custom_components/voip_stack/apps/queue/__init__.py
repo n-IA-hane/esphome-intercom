@@ -121,14 +121,17 @@ class Queue:
                 key.cancel()
             await asyncio.gather(key, return_exceptions=True)
 
-    async def _welcome(self, state: QueueSnapshot) -> None:
+    async def _welcome(self, state: QueueSnapshot, presence: QueuePresence) -> None:
+        """Finish the greeting while the time without operators already counts."""
         remaining = state.deadline - state.now if state.deadline is not None else None
         if state.policy.prompt("welcome") is None or remaining is not None and remaining <= 0:
             return
         prompt = self.call.spawn(self.services.announce("welcome", remaining=remaining), name="queue-welcome")
+        prompt.add_done_callback(lambda _done: self.services.notify())
         try:
-            if self._key is not None:
-                await asyncio.wait((prompt, self._key), return_when=asyncio.FIRST_COMPLETED)
+            while not prompt.done():
+                presence.deadline(self.services.snapshot())
+                await self.services.wait_changed(state.policy.retry_delay)
                 if self._exit_requested():
                     return
             await prompt
@@ -210,7 +213,8 @@ class Queue:
                     await self.fallback(policy, "queue_removed")
                     return
                 if not policy.enabled or state.deadline is not None and state.now >= state.deadline:
-                    await self.fallback(policy, "queue_disabled" if not policy.enabled else "queue_timeout")
+                    await self.fallback(policy, "queue_disabled" if not policy.enabled else
+                                        "queue_no_agents" if presence.ran_out_first(state) else "queue_timeout")
                     return
                 if self._exit_requested():
                     await self.fallback(entry_policy, "queue_key")
@@ -227,7 +231,7 @@ class Queue:
                     joined = True
                     if policy.prompt("welcome") is not None:
                         await self.call.stop_hold_music()
-                        await self._welcome(state)
+                        await self._welcome(state, presence)
                         self.start_music()
                         continue
                     self.start_music()

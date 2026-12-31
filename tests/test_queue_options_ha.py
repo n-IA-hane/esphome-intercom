@@ -542,6 +542,62 @@ async def test_last_operator_logout_obeys_grace_during_an_unlimited_ringing_offe
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("greeting,alone,total,returns,cause", [
+    (1.0, .3, 1.2, False, "queue_no_agents"),  # Used to wait for the total instead.
+    (3.0, .3, 1.0, False, "queue_no_agents"),  # The total cuts the greeting, the absence ran out first.
+    (.6, 5.0, 1.0, False, "queue_timeout"),
+    (1.0, .3, 9.0, True, "answered"),
+])
+async def test_time_without_operators_also_counts_during_the_greeting(
+    queue_lab, monkeypatch, greeting, alone, total, returns, cause
+):
+    from homeassistant.components import tts
+    from custom_components.voip_stack.apps.queue.policy import QueuePrompt
+
+    lab = queue_lab
+    started, heard = asyncio.Event(), []
+
+    class Voice:
+        def async_set_message(self, message):
+            assert message == "Welcome"
+
+        async def async_stream_result(self):
+            started.set()
+            for _ in range(int(greeting * 50)):
+                heard.append(lab.hass.loop.time())
+                yield b"\x80\x01" * 320
+
+    monkeypatch.setattr(tts, "async_create_stream", lambda *_args, **_kwargs: Voice())
+    lab.manager.policies[lab.identity] = replace(lab.manager.policy(lab.identity), join_when="always",
+        stay_when="logged_in", no_agent_wait=alone, max_wait=total, announcement_tts="tts.test",
+        fallback_no_agents="bedroom1", fallback_timeout="bedroom1", announcements=(QueuePrompt("welcome", "Welcome"),))
+    lab.manager.agent_states[lab.identity] = dict.fromkeys(("bedroom0", "bedroom1"), "logged_out")
+    caller, _audio = await dial_queue(lab)
+    call_id = caller.dialog_ids.call_id
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        ticket, = lab.manager.waiting[lab.identity]
+        began = lab.hass.loop.time()
+        if returns:
+            await asyncio.sleep(greeting / 2)
+            lab.manager.set_agent_state(lab.identity, "bedroom0", "available")
+        await wait_for_bridge(lab, call_id)
+        elapsed = lab.hass.loop.time() - began
+        phone = lab.phones[0 if returns else 1]
+        assert len(phone.invites) == 1 and sum(len(p.invites) for p in lab.phones) == 1
+        if returns:
+            assert ticket.adopted_agent == "bedroom0"
+        else:
+            assert ticket.exit.cause == cause
+        # The greeting is heard to the end, unless the total wait runs out.
+        assert min(greeting, total) - .15 <= elapsed <= min(greeting if cause != "queue_timeout" else total, total) + .6
+    finally:
+        await caller.terminate()
+        await wait_until(lambda: not lab.calls.sessions)
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_announced_join_rejection_cannot_route_back_into_the_same_queue(queue_lab, monkeypatch):
     from homeassistant.components import tts
     from custom_components.voip_stack.apps.queue.policy import QueuePrompt
