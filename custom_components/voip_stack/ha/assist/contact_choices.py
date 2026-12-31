@@ -7,29 +7,40 @@ from itertools import chain
 
 from ...pbx.contacts.book import linked_contact_id
 from ...pbx.contacts.model import MANUAL_SOURCE
+from ...pbx.plan.feature_address import PersonRoute
 from ...pbx.plan.phone_directory import PhoneDirectory
 from ...pbx.plan.roster import RosterError
 from ...pbx.plan.router import looks_public_number
 from ..contacts.projection import public_number_choices
 
-NUMBER_TYPES = ("home", "mobile", "work", "extension")
+NUMBER_TYPES = ("home", "mobile", "work", "extension", "fax", "other")
 MOBILE_PROMPT = (
     " When several mobiles match, ask which one in phonebook order. "
     "Set mobile_position only for a mobile explicitly chosen by position, starting at one."
 )
-_KIND = {"cell": "mobile"}
+FIND_CONTACT_DESCRIPTION = (
+    "Look up people in the phonebook by name, company, email address, extension or number. "
+    "Each result lists the numbers by type. The default is what the name alone calls. "
+    "Say a number or email address only when asked for it. "
+    "To call or transfer, use the phone tool with the person's name, never with a number found here. "
+    "If total is higher than the results shown, ask for the full name."
+)
 _FORMS = {
     "it": {
         "home": ("a casa", "casa"),
         "mobile": ("al cellulare", "cellulare", "sul cellulare"),
         "work": ("in ufficio", "ufficio", "al lavoro"),
         "extension": ("all'interno", "interno", "l'interno"),
+        "fax": ("al fax", "fax"),
+        "other": ("all'altro numero", "altro numero", "l'altro numero", "l'altro"),
     },
     "en": {
         "home": ("at home", "home"),
         "mobile": ("on mobile", "mobile", "cell", "cell phone", "on the mobile"),
         "work": ("at work", "work", "office", "at the office"),
         "extension": ("on the extension", "extension", "the extension"),
+        "fax": ("on the fax", "fax", "the fax"),
+        "other": ("on the other number", "other number", "the other number", "the other one"),
     },
 }
 
@@ -131,7 +142,10 @@ def contact_choice(directory, entries, spoken, requested="", *, viewer, allowed,
     visible = [row for row in entries if row.enabled and directory.listing_current(row)
                and (viewer in row.visible_to if row.visible_to else row.metadata.get("directory_shared", True))]
     visible_links = (r.linked_contact_id for r in visible if r.linked_contact_id and _public_line(directory, r))
-    cards = chain(book.shared(), book.personal(viewer), book.line_contacts(viewer, visible_links)) if book else ()
+    cards = [*book.shared(), *book.personal(viewer), *book.line_contacts(viewer, visible_links)] if book else []
+    if suffix and any(_normalized(title) == name for title in chain(
+            (row.display_name for row in visible), (card.display_name() for card in cards))):
+        base, suffix = name, ""  # The whole phrase is somebody's saved name.
     named = [row for row in visible if _matches(row.display_name, base)
              or _normalized(row.account_username or "") == base]
     owners = {row.linked_contact_id for row in named if row.linked_contact_id and _public_line(directory, row)}
@@ -171,7 +185,7 @@ def contact_choice(directory, entries, spoken, requested="", *, viewer, allowed,
     labels = set()
     mobiles = []
     for number, label, explicit in public_number_choices(contact) if contact else ():
-        kind = _KIND.get(label, label)
+        kind = PersonRoute.of(label).value
         labels.add(kind)
         if kind == "mobile":
             # A change in the caller's permissions must not renumber the contact.

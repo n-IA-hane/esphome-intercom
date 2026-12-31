@@ -794,6 +794,7 @@ number. The words may be in any order. Use a response variable to read the resul
 | --- | --- |
 | `name` | The name to call |
 | `default` | The type that [the name alone calls](DIALING_CONTACTS.md#what-a-name-calls), empty when several numbers have no preferred one |
+| `default_number` | The exact number or extension behind `default`. It tells two accounts or two mobiles apart |
 | `numbers` | A list with `type` and `number`. Types are `extension`, `mobile`, `home`, `work`, `fax` and `other` |
 | `address` | The SIP address of a contact without a number |
 | `organization`, `email` | Present only when saved |

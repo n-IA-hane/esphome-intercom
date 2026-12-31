@@ -224,6 +224,7 @@ Call and Forward resolve their destination through the central phonebook.
 | `'1000'` | The entry assigned extension 1000 |
 | `Evening group` | A configured group with that name |
 | `Welcome` | An Automation contact with that name |
+| `mobile+Alex` | [That number of a person](DIALING_CONTACTS.md#what-a-name-calls) in the phonebook. Also `home`, `work`, `fax`, `other` and `extension` |
 | A public number or SIP address | A route to that number or SIP address, when configured |
 
 Use the name displayed in your phonebook. The name and numeric extension are

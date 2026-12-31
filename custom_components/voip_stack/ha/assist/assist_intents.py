@@ -20,7 +20,7 @@ from homeassistant.helpers.intent import Intent, IntentHandler, IntentResponse
 
 from ..configuration.const import DOMAIN
 from ..runtime.entry import registration_data
-from .contact_choices import MOBILE_PROMPT, contact_fields
+from .contact_choices import FIND_CONTACT_DESCRIPTION, MOBILE_PROMPT, contact_fields
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,8 +34,10 @@ INTENT_AVAILABILITY = "VoipAvailability"
 INTENT_QUEUE = "VoipQueue"
 INTENT_MOBILE = "VoipMobileFallback"
 INTENT_MESSAGE = "VoipLeaveMessage"
+INTENT_FIND_CONTACT = "VoipFindContact"
 INTENT_TYPES = (INTENT_CALL, INTENT_HANGUP, INTENT_ANSWER, INTENT_DECLINE,
-                INTENT_DND_ON, INTENT_DND_OFF, INTENT_AVAILABILITY, INTENT_QUEUE, INTENT_MOBILE, INTENT_MESSAGE)
+                INTENT_DND_ON, INTENT_DND_OFF, INTENT_AVAILABILITY, INTENT_QUEUE, INTENT_MOBILE, INTENT_MESSAGE,
+                INTENT_FIND_CONTACT)
 
 
 @dataclass(frozen=True)
@@ -614,6 +616,59 @@ class VoipAvailabilityIntentHandler(_VoipIntentHandler):
                          target=result["target"], phone_status=state)
 
 
+class VoipFindContactIntentHandler(_VoipIntentHandler):
+    """Search the phonebook. The model and the sentence templates read the same result."""
+
+    intent_type = INTENT_FIND_CONTACT
+    description = FIND_CONTACT_DESCRIPTION
+
+    @property
+    def slot_schema(self) -> dict:
+        return {"target": cv.string}
+
+    async def async_handle(self, intent_obj: Intent) -> IntentResponse:
+        from .account_commands import find_contact
+        from .assist_call_tools import call_for_context
+
+        hass, target = intent_obj.hass, _slot_value(intent_obj, "target")
+        if not intent_obj.device_id and call_for_context(hass, intent_obj.context) is not None:
+            result = await _telephone_command(intent_obj, "find_contact", target=target)
+        else:
+            result = await find_contact(hass, intent_obj, target, await _satellite_viewer(intent_obj))
+        if error := result.get("error"):
+            speech = f"I could not find {target} in the phonebook." if error == "not_found" else "I could not search the phonebook."
+            return _response(intent_obj, speech, error=error)
+        response = _response(intent_obj, ". ".join(
+            f"{contact['name']}: " + (", ".join(f"{n['type']} {n['number']}" for n in contact["numbers"])
+                                      or contact.get("address") or "no number")
+            for contact in result["contacts"]) + ".")
+        response.response_type = intent.IntentResponseType.QUERY_ANSWER
+        response.async_set_speech_slots({"target": target, "error": "", "action": self.intent_type, **result})
+        return response
+
+
+async def _satellite_viewer(intent_obj: Intent) -> str:
+    """Only the exact phone that listened, and that its user controls, adds its own contacts."""
+    from homeassistant.exceptions import HomeAssistantError
+    from ..configuration.destination_visibility import viewer_id
+    from ..configuration.entry import config_entry
+    from ..runtime.entry import runtime_data
+    from ..web.authorization import async_require_service_endpoint_control
+
+    origin = await _origin_device(intent_obj) if intent_obj.device_id else None
+    runtime = runtime_data(intent_obj.hass)
+    if runtime is None or not origin or origin.get("device_id") != intent_obj.device_id:
+        return ""
+    endpoint = runtime.endpoints.get(origin.get("endpoint_id") or "")
+    if endpoint is None:
+        return ""
+    try:
+        await async_require_service_endpoint_control(intent_obj.hass, intent_obj, endpoint)
+    except HomeAssistantError:
+        return ""
+    return viewer_id(config_entry(intent_obj.hass), endpoint.endpoint_id)
+
+
 async def _call_contact_number(intent_obj, origin, resolved):
     """Keep the phonebook selection through the same authorized phone dispatcher as call."""
     from homeassistant.core import ServiceCall
@@ -658,7 +713,7 @@ class VoipCallIntentHandler(_VoipIntentHandler):
         "or calling an ESPHome VoIP endpoint, SIP account, registered "
         "softphone, contact name or area name. Use number_type only if specified. "
         "If asked to choose, offer only the listed types and wait for an answer. "
-        "Never invent or read out a phone number." + MOBILE_PROMPT
+        "Never invent a phone number." + MOBILE_PROMPT
     )
 
     @property
@@ -880,6 +935,7 @@ def async_register_assist_intents(hass: HomeAssistant) -> None:
         VoipQueueIntentHandler(),
         VoipMobileFallbackIntentHandler(),
         VoipLeaveMessageIntentHandler(),
+        VoipFindContactIntentHandler(),
     ):
         intent.async_register(hass, handler)
     registration_data(hass).assist_intents = True

@@ -84,6 +84,15 @@ intents:
       slots:
         voip_response: template
       response: default
+  VoipFindContact:
+    data:
+    - sentences:
+      - "(what is|what's|tell me|give me) {target}'s [phone|mobile] number"
+      - "(what is|what's|tell me|give me) the [phone|mobile] number (of|for) {target}"
+      - "(look up|find) {target} in the phonebook"
+      slots:
+        voip_response: template
+      response: default
   VoipQueue:
     data:
     - sentences:
@@ -200,6 +209,10 @@ lists:
         out: work
       - in: "on [the] extension"
         out: extension
+      - in: "on [the] fax"
+        out: fax
+      - in: "on [the] other number"
+        out: other
   queue:
     wildcard: true
   target:
@@ -210,7 +223,7 @@ responses:
     VoipCall:
       default: &voip_response >-
         {% set condition = {"unavailable": "when unavailable", "no_answer": "when unanswered", "busy": "when busy", "always": "for all calls"}.get(slots.target, "") %}
-        {% set labels = {"mobile": "mobile", "home": "home", "work": "work", "extension": "extension"} %}
+        {% set labels = {"mobile": "mobile", "home": "home", "work": "work", "extension": "extension", "fax": "fax", "other": "other number"} %}
         {% set options = slots.choices | default([], true) %}
         {% set choices = labels.items() | selectattr("0", "in", options) | map(attribute=1) | join(", ") %}
         {% set mobile_count = slots.mobile_count | default(0, true) | int if slots.result | default("") == "ambiguous_number" and slots.number_type | default("") == "mobile" else 0 %}
@@ -281,3 +294,15 @@ responses:
       default: *voip_response
     VoipLeaveMessage:
       default: *voip_response
+    VoipFindContact:
+      default: >-
+        {% set labels = {"mobile": "mobile", "home": "home", "work": "work", "extension": "extension", "fax": "fax", "other": "other number"} %}
+        {%- if slots.contacts | default([], true) -%}
+          {%- for contact in slots.contacts -%}
+            {{ contact.name }}: {% for item in contact.numbers -%}
+              {{ labels[item.type] }} {{ item.number }}{{ ", " if not loop.last else "" }}
+            {%- else -%} {{ contact.address | default("") }} {%- endfor %}.{{ " " if not loop.last else "" }}
+          {%- endfor -%}
+          {%- if slots.total > slots.contacts | length %} There are more. Tell me the full name.{% endif -%}
+        {%- elif slots.error == "not_found" -%} I could not find {{ slots.target }} in the phonebook.
+        {%- else -%} I could not search the phonebook. {%- endif -%}

@@ -38,7 +38,8 @@ Targets are classified before routing:
 - `sip:user@host[:port]`: direct SIP URI.
 - `user@host[:port]`: direct SIP URI after adding the `sip:` prefix.
 - Numeric target such as `101`, `666`, `418`, `+390...`: extension or number.
-- Any other text: roster name or ID.
+- `mobile+Alex`, `home+Alex` and the other [readable addresses](FEATURE_ADDRESSES.md).
+- Any other text: roster name or ID, then the name of a person in the phonebook.
 
 Matching is case-insensitive for names and IDs. Numeric matching first checks
 roster `extension`, then falls back to `number` or trunk rules where allowed.
@@ -95,7 +96,8 @@ When Home Assistant or the card calls:
 - A group name runs the group controller.
 - A public number uses the selected available trunk. Registered and static
   trunks have different readiness rules.
-- A missing non-numeric name is rejected.
+- A name found only in the phonebook calls that person by [the name rule](DIALING_CONTACTS.md#what-a-name-calls).
+- A name found nowhere is rejected.
 
 `voip_stack.forward` uses the same central dial plan. If the destination is a
 registered SIP endpoint, HA keeps the endpoint's registration Contact as the

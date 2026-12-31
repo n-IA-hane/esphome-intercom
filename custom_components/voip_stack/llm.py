@@ -8,12 +8,15 @@
 from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import intent
-from homeassistant.helpers.llm import LLM_API_ASSIST, IntentTool, LLMContext
+from homeassistant.helpers.llm import LLM_API_ASSIST, IntentTool, LLMContext, ToolAnnotations
 
 from .ha import DOMAIN
-from .ha.assist.assist_intents import INTENT_AVAILABILITY, INTENT_CALL, INTENT_MESSAGE, INTENT_QUEUE, INTENT_TYPES
+from .ha.assist.assist_intents import (
+    INTENT_AVAILABILITY, INTENT_CALL, INTENT_FIND_CONTACT, INTENT_MESSAGE, INTENT_QUEUE, INTENT_TYPES,
+)
 
 _PREFIX = f"{DOMAIN}__"
+_LOOKUP = ToolAnnotations(read_only=True, destructive=False, idempotent=True, open_world=False)
 
 
 @callback
@@ -35,14 +38,17 @@ def async_get_tools(
             "without calling for a status question, or connect to voicemail to leave a message. "
             "A queue or mobile forwarding change applies only to the caller. "
             "Use the caller's language. Never ask for a Call-ID. Report only confirmed results."))
-    if not llm_context.device_id or call_for_context(hass, llm_context.context) is not None:
+    if call_for_context(hass, llm_context.context) is not None:
         return None
 
+    # A text chat has no phone of its own. It can only search the phonebook.
+    offered = INTENT_TYPES if llm_context.device_id else (INTENT_FIND_CONTACT,)
     tools = []
     for handler in intent.async_get(hass):
-        if handler.intent_type not in INTENT_TYPES:
+        if handler.intent_type not in offered:
             continue
-        tool = IntentTool(_PREFIX + handler.intent_type, handler, integration=DOMAIN)
+        lookup = {"annotations": _LOOKUP} if handler.intent_type == INTENT_FIND_CONTACT else {}
+        tool = IntentTool(_PREFIX + handler.intent_type, handler, integration=DOMAIN, **lookup)
         if handler.intent_type == INTENT_QUEUE:
             import probatio
             from .ha.assist.account_commands import QUEUE_TOOL_PARAMETERS
@@ -50,6 +56,8 @@ def async_get_tools(
         tools.append(tool)
     if not tools:
         return None
+    if not llm_context.device_id:
+        return LLMTools(tools=tools)
 
     return LLMTools(
         tools=tools,

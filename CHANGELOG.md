@@ -23,6 +23,27 @@
 - When a destination matches several numbers, the error now says so and suggests
   `mobile+Name`.
 
+### People as Home Assistant devices
+
+- The device of a SIP account now shows its linked person: photo, mobile, work,
+  home, fax and other numbers, email address and default number.
+- Add VoIP Stack a second time, or accept the proposed entry, to get a device
+  for every other shared contact. Renaming or deleting that device renames or
+  deletes the contact. Linking the contact to an account moves the same entities
+  to the account.
+- **Default number** changes what the name alone calls, from a dashboard or an
+  automation run by an administrator.
+- Private numbers and contacts limited to selected accounts are never shown.
+- [Guide](docs/CONTACT_SOURCES.md#show-people-as-home-assistant-devices)
+
+### Ask Assist for a number
+
+- **What is Alex's number?** now works on satellites, in internal phone calls
+  and in the Home Assistant chat. The sentences are available in six languages;
+  [update your sentence file](docs/ASSIST_INTENTS.md#install-or-update-your-sentences)
+  to use them without a language model.
+- Assist can also call or offer a fax or another number of the same person.
+
 ### Choose where a call goes from one searchable list
 
 - Each forwarding rule in the phone card now opens Home Assistant's own

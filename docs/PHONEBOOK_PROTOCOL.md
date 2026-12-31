@@ -25,8 +25,8 @@ address books, import and sharing.
 Use matching firmware for managed ESP directory provisioning. SIP BLF,
 presence and voicemail MWI work independently of LDAP.
 
-Home Assistant owns one persistent directory. The phonebook sensor, JSON
-export and LDAP service are projections of the same contacts,
+Home Assistant owns one persistent directory. The phonebook sensor, contact
+devices, JSON export and LDAP service are projections of the same contacts,
 not separate contact databases. Managed phone identities remain listed while
 offline; availability describes current reachability without deleting identity.
 Native HA device and entity IDs survive explicit account edits. An automatically
@@ -370,12 +370,13 @@ Each kind of entry has a different role:
 | --- | --- | --- | --- |
 | Accounts, ESP phones, groups, services, SIP device and Automation contacts | Yes | Yes | Always |
 | Manual contacts with routes | Yes, by name, extension and number | Yes | By default (`all`) |
-| Contacts imported without an extension from the panel | No | Yes | As chosen during import |
-| Synced contacts | No | Yes | Only when shared (`caller_id_only` by default) |
+| Contacts imported without an extension from the panel | By name, after every other destination | Yes | As chosen during import |
+| Synced contacts | By name, after every other destination | Yes | Only when shared (`caller_id_only` by default) |
 
-A synced contact is a lookup and callable record only. `resolve()` and the
-other routing lookups never return it, ring groups, forwarding, phone keys and
-automations cannot select it, and it raises no name conflicts. A client that
+A synced contact is not a directory row. A name that matches no row is looked
+up in the contacts and becomes an ordinary call to that person's number, so it
+raises no name conflicts. Ring groups, forwarding and phone key editors do not
+offer it. A client that
 shows one dials its **preferred number**, or its SIP URI when it has no number.
 Its roster entry has `number` (or `sip_uri`) but no `extension` or `address`, and
 `metadata.endpoint_kind` is `contact` with `metadata.contact_source` naming its

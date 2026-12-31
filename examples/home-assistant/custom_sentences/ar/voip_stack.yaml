@@ -98,6 +98,14 @@ intents:
       slots:
         voip_response: template
       response: default
+  VoipFindContact:
+    data:
+    - sentences:
+      - "(ما هو|ما|أعطني) رقم [هاتف|جوال] {target}"
+      - "ابحث عن {target} في دليل الهاتف"
+      slots:
+        voip_response: template
+      response: default
   VoipQueue:
     data:
     - sentences:
@@ -212,6 +220,10 @@ lists:
         out: work
       - in: "على التحويلة"
         out: extension
+      - in: "على الفاكس"
+        out: fax
+      - in: "على الرقم الآخر"
+        out: other
   queue:
     wildcard: true
   target:
@@ -222,7 +234,7 @@ responses:
     VoipCall:
       default: &voip_response >-
         {% set condition = {"unavailable": "عند تعذر الوصول إليك", "no_answer": "عند عدم الرد", "busy": "عند انشغال الخط", "always": "لجميع المكالمات"}.get(slots.target, "") %}
-        {% set labels = {"mobile": "الجوال", "home": "المنزل", "work": "المكتب", "extension": "التحويلة"} %}
+        {% set labels = {"mobile": "الجوال", "home": "المنزل", "work": "المكتب", "extension": "التحويلة", "fax": "الفاكس", "other": "رقم آخر"} %}
         {% set options = slots.choices | default([], true) %}
         {% set choices = labels.items() | selectattr("0", "in", options) | map(attribute=1) | join(", ") %}
         {% set mobile_count = slots.mobile_count | default(0, true) | int if slots.result | default("") == "ambiguous_number" and slots.number_type | default("") == "mobile" else 0 %}
@@ -293,3 +305,15 @@ responses:
       default: *voip_response
     VoipLeaveMessage:
       default: *voip_response
+    VoipFindContact:
+      default: >-
+        {% set labels = {"mobile": "الجوال", "home": "المنزل", "work": "المكتب", "extension": "التحويلة", "fax": "الفاكس", "other": "رقم آخر"} %}
+        {%- if slots.contacts | default([], true) -%}
+          {%- for contact in slots.contacts -%}
+            {{ contact.name }}: {% for item in contact.numbers -%}
+              {{ labels[item.type] }} {{ item.number }}{{ ", " if not loop.last else "" }}
+            {%- else -%} {{ contact.address | default("") }} {%- endfor %}.{{ " " if not loop.last else "" }}
+          {%- endfor -%}
+          {%- if slots.total > slots.contacts | length %} هناك نتائج أخرى. قل الاسم الكامل.{% endif -%}
+        {%- elif slots.error == "not_found" -%} لم أجد {{ slots.target }} في دليل الهاتف.
+        {%- else -%} تعذر البحث في دليل الهاتف. {%- endif -%}

@@ -632,3 +632,41 @@ async def test_satellite_account_callback_carries_only_the_selected_number(
         if caller.invites:
             caller.remote_hangup()
         await idle(state)
+
+
+async def test_fax_and_other_numbers_can_be_chosen_by_type(office):
+    publish(office, [ContactNumber(HOME, label="fax"), ContactNumber(WORK, label="pager")])
+    assert await invoke(office, "Alex") == {"error": "contact_number", "target": "Alex", "number_type": "",
+                                            "choices": ["fax", "other"]}
+    assert not any(phone.invites for phone in office.phones)
+    assert await invoke(office, "Alex", number_type="other") == {"status": "connected"}
+    invite, = office.phones[0].invites
+    assert sip.parse_sip_uri(invite.uri).user == WORK
+
+
+async def test_a_saved_name_that_ends_like_a_number_type_is_that_person(office):
+    publish(office, [ContactNumber(HOME, label="work")], name="Studio Fax", identity="studio")
+    assert await invoke(office, "Studio Fax") == {"status": "connected"}
+    invite, = office.phones[0].invites
+    assert sip.parse_sip_uri(invite.uri).user == HOME
+
+
+async def test_a_caller_searches_the_phonebook_with_its_own_contacts(office):
+    from custom_components.voip_stack.ha.configuration.destination_visibility import viewer_id
+
+    caller = office.session.participants.source_endpoint_id
+    publish(office, [ContactNumber(CELL, label="cell")], visible_to=(viewer_id(office.entry, caller),),
+            share_override="share")
+    tool = next(t for t in current_call_tools(office.hass, office.context) if t.action == "find_contact")
+
+    async def search():
+        return (await tool.async_call(office.hass, ToolInput(tool.name, {"target": "Alex"}),
+                                      call_context(office.context))).data
+
+    found = {"name": "Alex", "default": "mobile", "default_number": CELL,
+             "numbers": [{"type": "mobile", "number": CELL}]}
+    assert await search() == {"contacts": [found], "total": 1}
+    result = await async_converse(office.hass, "che numero ha Alex", None, office.context, language="it")
+    assert result.response.speech["plain"]["speech"] == f"Alex: cellulare {CELL}."
+    publish(office, [ContactNumber(CELL, label="cell")], visible_to=("someone-else",), share_override="share")
+    assert await search() == {"error": "not_found"}

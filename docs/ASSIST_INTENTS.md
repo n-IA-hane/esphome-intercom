@@ -293,8 +293,30 @@ their mobile never changes your own forwarding settings.
 
 The calling account supplies the outgoing line and permission to use it.
 The contact supplies the number. An outside caller cannot use the receptionist
-to reach a personal mobile this way. The conversation agent gets the contact
-name and available choices without the phone numbers.
+to reach a personal mobile this way. When Assist asks which number to call, the
+conversation agent gets the contact name and the choices without the digits.
+
+### Ask for a number
+
+Say **What is Alex's number?** or **Look up Example Ltd in the phonebook**.
+Assist answers with the numbers by type. This works on a voice satellite, in an
+internal phone call and in Home Assistant's own Assist chat, where it is the
+only phone command offered.
+
+The assistant searches the phonebook with one tool, `VoipFindContact`. It finds
+part of a name, a company, an email address, an extension or a number, and
+returns up to five people. Do not expose the
+[contact entities](CONTACT_SOURCES.md#show-people-as-home-assistant-devices) to
+Assist: with hundreds of contacts every request would carry the whole list.
+
+| Who asks | What the search covers |
+| --- | --- |
+| A phone call from a SIP account, or a satellite linked to one | The shared phonebook and the contacts limited to that account |
+| The Assist chat or any other satellite | The shared phonebook |
+| A caller speaking to a receptionist | Nothing. The tool is not offered |
+
+Private numbers are never returned. A cloud conversation agent receives the
+results of the search, as it does for any other tool.
 
 ### Choose between a contact and an area
 
@@ -357,8 +379,8 @@ Presenting its number as caller ID grants no account access.
 
 Italian examples include **Mi passi a Marco?**, **Mi guardi se Marco è
 disponibile per essere chiamato?**, **Mi slogghi dalla coda contabilità?**,
-**Mi abiliti il fallback sul mio numero di cellulare?** and **Mi passi la
-segreteria di Marco?** You can also say **Attiva non disturbare** or
+**Mi abiliti il fallback sul mio numero di cellulare?**, **Qual è il numero di
+Marco?** and **Mi passi la segreteria di Marco?** You can also say **Attiva non disturbare** or
 **Disattiva non disturbare**.
 
 ## Voice commands from a satellite
@@ -450,11 +472,13 @@ You can instead give each intent its own `default` template.
 | Variable | Meaning |
 | --- | --- |
 | `slots.target` | Resolved contact name on success, or the requested contact/area when it could not be resolved. |
-| `slots.number_type` | Requested type, such as `mobile`, `home`, `work` or `extension`. |
+| `slots.number_type` | Requested type: `mobile`, `home`, `work`, `extension`, `fax` or `other`. |
 | `slots.choices` | Available types for a clarification. Localize these labels before reading them aloud. |
 | `slots.mobile_count` | Number of visible mobiles when the caller must choose one. The call tools accept `mobile_position` starting at one with `number_type: mobile`. |
 | `slots.spoken_target` | Destination as recognized from the user's words, before contact/area resolution. |
-| `slots.action` | `VoipCall`, `VoipAnswer`, `VoipHangup`, `VoipDecline`, `VoipDndOn`, `VoipDndOff`, `VoipAvailability`, `VoipQueue`, `VoipMobileFallback` or `VoipLeaveMessage`. |
+| `slots.action` | `VoipCall`, `VoipAnswer`, `VoipHangup`, `VoipDecline`, `VoipDndOn`, `VoipDndOff`, `VoipAvailability`, `VoipQueue`, `VoipMobileFallback`, `VoipLeaveMessage` or `VoipFindContact`. |
+| `slots.contacts` | People found by `VoipFindContact`, with the same fields as [Find contacts](SERVICES.md#voip_stackfind_contacts). |
+| `slots.total` | How many people matched, including those beyond the first five. |
 | `slots.result` | `queue_available`, `queue_paused`, `queue_logged_out`, `mobile_on` or `mobile_off`. For forwarding, `slots.target` holds the condition. |
 | `slots.phone_status` | `registered`, `receiver`, `busy`, `dnd` or `offline` for availability responses. |
 | `slots.error` | Empty on success; otherwise one of the error keys below. |

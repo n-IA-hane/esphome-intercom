@@ -152,8 +152,7 @@ A shared synced contact is a record under `ou=contact`:
 - `businessCategory` holds the contact's categories, if it has any. A search
   can filter on it, for example `(businessCategory=Family)`.
 
-A client dials the number or URI, never the name. Home Assistant does not
-route a synced contact's name.
+A client dials the number or URI from the row, never the name.
 
 Standard LDAP searches keep SIP accounts and linked contacts on separate
 rows. This keeps both numbers reachable on desk phones that display only the

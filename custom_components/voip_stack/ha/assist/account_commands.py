@@ -30,6 +30,7 @@ QUEUE_DESCRIPTION = (
     "membership is supported. Never retry for the caller. queue_not_found means no matching "
     "queue is assigned to the caller. The queue may still exist."
 )
+FOUND_CONTACTS = 5
 MOBILE_DESCRIPTION = (
     "Enable or disable forwarding to the calling account's own linked mobile. "
     "Never use this to call a contact's mobile. For that, use the call or transfer tool with number_type=mobile. "
@@ -98,6 +99,23 @@ async def account_command(hass, context, device_id, action, arguments):
         from .mobile_commands import self_mobile
         return await self_mobile(hass, context, device_id, arguments.get("condition"), arguments.get("enabled"))
     return {"error": "unknown_origin"}
+
+
+async def find_contact(hass, request, target, viewer=""):
+    """Read the phonebook as everyone sees it, or as the exact phone that asked."""
+    from ..web.phonebook_search import find_contacts
+
+    target = str(target or "").strip()
+    if not target:
+        return {"error": "missing_target"}
+    try:
+        await async_require_service_read(hass, request)
+    except HomeAssistantError:
+        return {"error": "find_failed"}
+    found = find_contacts(hass, target, viewer=viewer, limit=FOUND_CONTACTS)
+    if found is None:
+        return {"error": "find_failed"}
+    return found if found["total"] else {"error": "not_found"}
 
 
 async def shared_phone(hass, request, target):

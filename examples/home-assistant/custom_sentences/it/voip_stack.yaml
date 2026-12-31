@@ -91,6 +91,15 @@ intents:
       slots:
         voip_response: template
       response: default
+  VoipFindContact:
+    data:
+    - sentences:
+      - "(qual è|dimmi|dammi) il (numero|cellulare|recapito) di {target}"
+      - "che numero ha {target}"
+      - "cerca {target} (in|nella) rubrica"
+      slots:
+        voip_response: template
+      response: default
   VoipQueue:
     data:
     - sentences:
@@ -209,6 +218,10 @@ lists:
         out: work
       - in: "(all'interno|sull'interno)"
         out: extension
+      - in: "(al|sul) fax"
+        out: fax
+      - in: "all'altro numero"
+        out: other
   queue:
     wildcard: true
   target:
@@ -219,7 +232,7 @@ responses:
     VoipCall:
       default: &voip_response >-
         {% set condition = {"unavailable": "quando non sei raggiungibile", "no_answer": "quando non rispondi", "busy": "quando il tuo interno è occupato", "always": "per tutte le chiamate"}.get(slots.target, "") %}
-        {% set labels = {"mobile": "cellulare", "home": "casa", "work": "ufficio", "extension": "interno"} %}
+        {% set labels = {"mobile": "cellulare", "home": "casa", "work": "ufficio", "extension": "interno", "fax": "fax", "other": "altro numero"} %}
         {% set options = slots.choices | default([], true) %}
         {% set choices = labels.items() | selectattr("0", "in", options) | map(attribute=1) | join(", ") %}
         {% set mobile_count = slots.mobile_count | default(0, true) | int if slots.result | default("") == "ambiguous_number" and slots.number_type | default("") == "mobile" else 0 %}
@@ -290,3 +303,15 @@ responses:
       default: *voip_response
     VoipLeaveMessage:
       default: *voip_response
+    VoipFindContact:
+      default: >-
+        {% set labels = {"mobile": "cellulare", "home": "casa", "work": "ufficio", "extension": "interno", "fax": "fax", "other": "altro numero"} %}
+        {%- if slots.contacts | default([], true) -%}
+          {%- for contact in slots.contacts -%}
+            {{ contact.name }}: {% for item in contact.numbers -%}
+              {{ labels[item.type] }} {{ item.number }}{{ ", " if not loop.last else "" }}
+            {%- else -%} {{ contact.address | default("") }} {%- endfor %}.{{ " " if not loop.last else "" }}
+          {%- endfor -%}
+          {%- if slots.total > slots.contacts | length %} Ce ne sono altri. Dimmi il nome completo.{% endif -%}
+        {%- elif slots.error == "not_found" -%} Non trovo {{ slots.target }} in rubrica.
+        {%- else -%} Non riesco a consultare la rubrica. {%- endif -%}

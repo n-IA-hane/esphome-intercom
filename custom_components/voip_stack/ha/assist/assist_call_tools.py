@@ -13,10 +13,14 @@ from homeassistant.helpers.llm import Tool, ToolResult
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.route_selection import DestinationSelection
 from ..configuration.assist_profiles import ACCOUNT_TOOLS, CALL_TOOLS, INTERNAL_TOOLS, RECEPTION_TOOLS
-from .contact_choices import MOBILE_PROMPT, NUMBER_TYPES, NumberQuestion, contact_choice, contact_fields
+from ..configuration.destination_visibility import viewer_id
+from ..configuration.entry import config_entry
+from .contact_choices import (
+    FIND_CONTACT_DESCRIPTION, MOBILE_PROMPT, NUMBER_TYPES, NumberQuestion, contact_choice, contact_fields,
+)
 from .account_commands import (
     MOBILE_DESCRIPTION, MOBILE_PARAMETERS, QUEUE_DESCRIPTION, QUEUE_TOOL_PARAMETERS,
-    account_command, internal_caller, phone_availability, receptionist_availability, receptionist_presence, shared_phone,
+    account_command, find_contact, internal_caller, phone_availability, receptionist_availability, receptionist_presence, shared_phone,
 )
 
 
@@ -62,11 +66,13 @@ class CurrentCallTool(Tool):
                      "presence": "VoipPersonPresence", "voicemail": "VoipLeaveMessage",
                      "self_dnd": "VoipSetCallerDnd", "availability": "VoipPhoneAvailability",
                      "self_queue": "VoipQueue", "self_mobile": "VoipMobileFallback",
+                     "find_contact": "VoipFindContact",
                      "hangup": "VoipHangupCurrentCall", "resume": "VoipResumeCurrentCall"}[action]
         self.description = {
             "self_dnd": "Enable or disable Do Not Disturb only for the calling account, on explicit request.",
             "self_queue": QUEUE_DESCRIPTION,
             "self_mobile": MOBILE_DESCRIPTION,
+            "find_contact": FIND_CONTACT_DESCRIPTION,
             "availability": "Check phone availability by name or extension. Phone status never proves physical presence.",
             "presence": "Check the assigned person's Home zone presence for one approved extension. Unknown means no reliable information. Being away does not mean the phone cannot ring.",
             "voicemail": "Connect the caller directly to a person's voicemail by name or extension without ringing. Only for leaving a message on request or after agreement. Never take the message yourself.",
@@ -86,12 +92,12 @@ class CurrentCallTool(Tool):
             self.description += (
                 " For a named contact, set number_type only if the caller specified it. "
                 "On contact_number or contact_number_missing ask which of the returned choices to try. "
-                "Never supply or read out phone numbers. Ask for the full name on ambiguous_contact."
+                "Never supply phone numbers. Ask for the full name on ambiguous_contact."
                 + MOBILE_PROMPT
             )
         self.parameters = probatio.Schema({
             "transfer": transfer,
-            **{name: {probatio.Required("target"): str} for name in ACCOUNT_TOOLS},
+            **{name: {probatio.Required("target"): str} for name in (*ACCOUNT_TOOLS, "find_contact")},
             "self_dnd": {probatio.Required("enabled"): bool},
             "self_queue": QUEUE_TOOL_PARAMETERS,
             "self_mobile": MOBILE_PARAMETERS,
@@ -140,6 +146,9 @@ class CurrentCallTool(Tool):
             caller = internal_caller(hass, session, application)
             if caller is None or caller.endpoint_id != self.source_id or self.action in RECEPTION_TOOLS:
                 return {"error": "call_context_expired"}
+            if self.action == "find_contact":
+                viewer = viewer_id(config_entry(hass), caller.endpoint_id)
+                return await find_contact(hass, request, arguments.get("target"), viewer)
             if self.action in INTERNAL_TOOLS:
                 return await account_command(hass, request.context, caller.ha_device_id, self.action, arguments)
             target = str(arguments.get("target") or "").strip()
@@ -216,8 +225,6 @@ class CurrentCallTool(Tool):
             caller = internal_caller(hass, session, application) if self.contact_numbers and internal else None
             if (caller and caller.endpoint_id == self.source_id and choice != "area"
                     and permissions.allowed_routes is None):
-                from ..configuration.destination_visibility import viewer_id
-                from ..configuration.entry import config_entry
                 from ..sip.trunk_access import call_external_call_denied
                 from ..sip.trunk_selection import select_call_trunk
 

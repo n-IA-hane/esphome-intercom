@@ -524,6 +524,9 @@ internal destinations and 8 reserved slots, you can still add 44 shared
 address book contacts. A shared row is eligible for the directory. Individual
 phones may have different limits.
 
+[People can also appear as Home Assistant devices](CONTACT_SOURCES.md#show-people-as-home-assistant-devices)
+with their photo, numbers and email address, ready for dashboards and automations.
+
 ### Add a contact
 
 To keep several SIP accounts and a private mobile number on one person's

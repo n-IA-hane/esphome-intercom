@@ -40,7 +40,8 @@ gear beside the matching row to edit it. Assist uses the integration settings.
 <img src="images/contacts-search.png" width="360" alt="Searching for 613 finds the kitchen speaker and its Media player label">
 
 Contacts from an address book name callers and can be dialed. They never become
-phones, devices, entities or saved destinations. This page explains how they
+phones or saved destinations. You can [show them as Home Assistant
+devices](#show-people-as-home-assistant-devices). This page explains how they
 are added, shared and limited. For the wire formats, see the
 [phonebook contract](PHONEBOOK_PROTOCOL.md) and [LDAP phone directory](LDAP_PHONES.md).
 
@@ -64,10 +65,10 @@ destinations as read-only and links back to their editor.
 
 A contact added by hand keeps its name, extension and number as routes. You can use it
 in ring groups, forwarding and phone keys, and it follows the usual name rules.
-A synced contact does not. It is never a routing alias, so its name and number
-cannot shadow a phone, an extension or a short number, and it is not offered in
-the destination pickers. A rename or delete on the server therefore cannot break
-saved routing.
+You can also [call a synced contact by name](DIALING_CONTACTS.md#what-a-name-calls),
+but a phone, an extension, a group or a saved destination with the same name or
+number always comes first. Group and forwarding editors do not offer the name of
+a synced contact, because a rename on the server would break the saved choice.
 
 One person can have several contact records. A vCard carries the details
 selected for transfer. CardDAV keeps each server's records separate and LDAP
@@ -224,6 +225,7 @@ extra dialable name or extension.
 
 You can add an **Email address** to a contact and search for it in Contacts.
 This address stays out of the phonebook on desk phones and ESP devices.
+**Find contacts** and the email sensor show it inside Home Assistant.
 An administrator can import or export email addresses with contact files.
 
 To email messages from **SalesMail (3000)**, open **Contact details** for
@@ -239,8 +241,8 @@ recordings. [Set up SMTP and manage delivery](VOICEMAIL.md#receive-voicemail-by-
 1. Choose **Add number**, enter the number and select **Mobile**. Mark
    **Preferred** only if you want it to be the contact's usual number.
 2. Leave **Hide this number from Phonebook and exports** checked. The
-   number stays out of the phonebook sensor, desk phone and ESP directories,
-   and exported files. Administrators can still see it in Contacts. If Alex
+   number stays out of the phonebook sensor, contact devices, desk phone and
+   ESP directories, and exported files. Administrators can still see it in Contacts. If Alex
    calls from this number, the phone can still show Alex's name. This setting
    does not hide caller ID. New mobile numbers on linked contacts start hidden.
    Linking an existing contact keeps the visibility of its saved numbers.
@@ -263,6 +265,49 @@ the number, disabling the contact or unlinking the account can leave a rule
 without its destination. Choose a replacement in that account's settings.
 Adding a number with the same digits does not repair the previous rule.
 Deleting a contact keeps the SIP accounts.
+
+## Show people as Home Assistant devices
+
+Suppose Alex has extension 205, a mobile and a work number. Alex's account
+device shows them next to the call state, with the photo and email address. An
+automation can read `sensor.alex_mobile`, a dashboard can show
+`image.alex_photo`, and **Default number** changes what calling Alex by name
+does.
+
+People with a linked SIP account need no setup. When several accounts are
+linked, everything stays on the first one, even while that account is disabled.
+
+To add everyone else, open **Settings > Devices & services**, select **Add
+integration** and choose **VoIP Stack** again, or accept the entry Home Assistant
+proposes. It creates one device per shared contact below the PBX in the same
+page. It has no phones, lines or settings of its own.
+
+| Entity | Shown when |
+| --- | --- |
+| **Photo** | The contact has a picture |
+| **Mobile**, **Work**, **Home**, **Fax**, **Other** | The contact has a visible number of that type. A second one adds **Mobile 2** |
+| **Email** | An address is saved |
+| **Default number** | [The name alone calls](DIALING_CONTACTS.md#what-a-name-calls) one of these. Only an administrator can change it. With several numbers and no choice it is absent: mark one as **Preferred** in Contacts or use **Update contact** |
+
+What you do on a contact device changes the contact:
+
+- **Rename the device** to rename the contact.
+- **Delete the device** to delete the contact. A synced contact must be deleted
+  on its server.
+- **Link the contact to a SIP account** and its device disappears. The same
+  entities, with the same entity IDs, move to the account device. Unlinking
+  brings the device back.
+- **Remove the second entry** to remove the devices. The contacts stay.
+
+Private numbers, contacts hidden from the phonebook and contacts limited to
+selected accounts never become entities. Everything shown can be read by any
+Home Assistant user who can open these entities, so keep a sensitive number
+private.
+
+You do not need to expose these entities to Assist. Your assistant
+[searches the phonebook with one tool](ASSIST_INTENTS.md#ask-for-a-number).
+For automations, prefer [**Find contacts**](SERVICES.md#voip_stackfind_contacts)
+when you do not know in advance who you are looking for.
 
 ## Add an address book
 
@@ -332,8 +377,8 @@ address books.
 - Disabling or removing an address book drops its synced contacts. Manual
   contacts, accounts, groups, services, SIP device contacts and Automation
   contacts are never touched by a sync.
-- Synced contacts do not create devices, entities or Repairs issues, even when a
-  name matches a phone or another contact. The panel marks duplicates for
+- Synced contacts never create phones or Repairs issues, even when a name
+  matches a phone or another contact. The panel marks duplicates for
   information only.
 
 VoIP Stack reads vCard 3.0 and 4.0: the name, organization, telephone numbers
@@ -646,3 +691,5 @@ The services `add_contact`, `remove_contact`, `set_contacts`, `clear_contacts`,
 `export_phonebook` and `push_phonebook` retain their existing inputs. To include private address books in an administrator export, set `include_contacts: true`. See
 [services](SERVICES.md#phonebook-services). Address books are managed in the
 panel, not through a service, and these services never touch a synced contact.
+`find_contacts` also finds synced contacts. `update_contact` changes only
+contacts saved here.

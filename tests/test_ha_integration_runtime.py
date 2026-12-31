@@ -1156,8 +1156,9 @@ async def test_assist_llm_discovers_and_executes_existing_voip_intents(
     received_intent = origin.await_args.args[0]
     assert received_intent.device_id == device_id
 
+    # A text chat has no phone. It may only search the phonebook.
     context.device_id = None
-    assert async_get_tools(hass, context, "assist") is None
+    assert [tool.name for tool in async_get_tools(hass, context, "assist").tools] == ["voip_stack__VoipFindContact"]
     context.device_id = device_id
     assist_intents.async_unregister_assist_intents(hass)
     # The platform is cached by HA, but disabled intents must disappear immediately.

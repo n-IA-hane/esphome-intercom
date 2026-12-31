@@ -241,6 +241,7 @@ destinations rather than alternative card identifiers.
 | --- | --- | --- |
 | SIP account | Integration-owned `DeviceEntryType.SERVICE` Device with call state, connectivity, DND and call events. | Registered SIP clients and authenticated HA cards share the account. Cards use WebSockets; they do not need a SIP REGISTER. |
 | Managed physical phone | Separate inventory Device with model, line bindings, provisioning state and administrative controls. | Each managed line binds an existing SIP account. Registration and call state belong to that account. |
+| Phonebook contact | Photo, numbers, email address and default number on the linked account's Device, or an optional [Device for each other shared contact](CONTACT_SOURCES.md#show-people-as-home-assistant-devices) under a second config entry. | A view of the phonebook. It has no line, call state or control over a phone. |
 | ESPHome phone | The existing ESPHome physical Device and its native VoIP entities. | VoIP Stack discovers and routes it without creating a duplicate physical Device. |
 
 There is no custom `phone` entity platform. Home Assistant's Device Registry is
