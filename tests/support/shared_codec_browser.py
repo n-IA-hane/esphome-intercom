@@ -151,6 +151,12 @@ class Card:
             stderr=(directory / "driver.log").open("wb"),
         )
         await self.reply()
+        # A phone whose page is still connecting is offline, and its account then
+        # follows the unavailable rule. Tests call the phone, not that rule.
+        async with asyncio.timeout(8):
+            while (phone := lab.runtime.endpoints.by_device_id(device_id)) is None or \
+                    phone.availability.value != "available":
+                await asyncio.sleep(.02)
         return self
 
     async def reply(self):
