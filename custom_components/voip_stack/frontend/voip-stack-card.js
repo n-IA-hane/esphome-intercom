@@ -647,7 +647,8 @@ class VoipStackCard extends HTMLElement {
         : "";
       if (terminalKey && terminalKey !== this._lastAccountTerminalKey) {
         this._lastAccountTerminalKey = terminalKey;
-        this._captureEndReason(
+        // A page just opened learns about the last call too, however old it is.
+        if (current?.endpoint_id === snapshot.endpoint_id) this._captureEndReason(
           snapshot.state,
           terminalReason,
           String(snapshot.origin || "").toLowerCase(),

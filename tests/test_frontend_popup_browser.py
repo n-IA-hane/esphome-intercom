@@ -552,6 +552,22 @@ def test_dashboard_says_why_a_call_failed_after_its_tiles_return(popup_page, lan
         page.wait_for_function("dashboard._els.notice.hidden", timeout=6500)
 
 
+def test_opening_the_dashboard_does_not_report_an_old_failure(popup_page):
+    page = popup_page
+    page.set_default_timeout(4000)
+    failed = """{state:'idle',call_id:'%s',generation:1,direction:'outgoing',role:'caller',callee:'Front desk',
+        peer_name:'Front desk',terminal_reason:'no_answer',origin:'remote'}"""
+    page.evaluate("()=>{current={...current,...%s}}" % (failed % "earlier"))
+    mount_dashboard(page)
+    page.wait_for_function("dashboard._phoneView._accountSnapshot.terminal_reason==='no_answer'")
+    notice = page.locator("voip-stack-dashboard-card .notice")
+    assert notice.is_hidden() and not page.evaluate("dashboard._phoneView._els.statusReason.textContent")
+    # A call refused at once may never show an active state here, yet it is new.
+    page.evaluate("()=>push(%s)" % (failed % "now"))
+    notice.wait_for()
+    assert notice.inner_text() == "Front desk · Reason: No answer"
+
+
 def test_dashboard_real_embedded_phone_keeps_application_caller_outgoing(popup_page):
     from playwright.sync_api import expect
 

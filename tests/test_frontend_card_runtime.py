@@ -2112,6 +2112,10 @@ assert.match(incoming._els.statusReason.textContent, /Local hangup/);
 const outgoingEnded = makeCard();
 acceptPhoneSnapshot(outgoingEnded, {{
   endpoint_id: "browser:office", device_id: "device-office",
+  state: "in_call", direction: "outgoing", call_id: "outgoing-ended", sequence: 0,
+}});
+acceptPhoneSnapshot(outgoingEnded, {{
+  endpoint_id: "browser:office", device_id: "device-office",
   state: "idle", direction: "outgoing", call_id: "outgoing-ended",
   caller: "Casa", callee: "Waveshare S3 Audio",
   peer_name: "Waveshare S3 Audio", dialed_target: "1000",
@@ -2124,6 +2128,10 @@ assert.equal(
 );
 
 const incomingEnded = makeCard();
+acceptPhoneSnapshot(incomingEnded, {{
+  endpoint_id: "browser:office", device_id: "device-office",
+  state: "in_call", direction: "incoming", call_id: "incoming-ended", sequence: 0,
+}});
 acceptPhoneSnapshot(incomingEnded, {{
   endpoint_id: "browser:office", device_id: "device-office",
   state: "idle", direction: "incoming", call_id: "incoming-ended",
