@@ -449,6 +449,11 @@ export function favoriteOptions(rows, id, deposit) {
   return destinations(group).length + (group.metadata?.linked_accounts?.length || 0) > 1 ? group : null;
 }
 
+// A phone is dialed by its SIP username. People know it by its extension.
+function shownAddress(row, address) {
+  return publicDisplayAddress(isPhone(row) && row.extension ? String(row.extension) : address);
+}
+
 export function accountLabel(row) {
   const name = publicDisplayAddress(publicDisplayName(row));
   return row.extension ? name + " (" + row.extension + ")" : name;
@@ -603,7 +608,7 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
     if (!active() || generation !== request) return;
     const target = {id: row.id, kind: "contact", name: publicDisplayAddress(publicDisplayName(row)),
       internal: isInternal(row), ...(message && {deposit:true}),
-      label: publicDisplayAddress(address),
+      label: shownAddress(row, address),
       ...(/^sips?:/i.test(address) ? {sip_uri:address} : {number:address})};
     if (!stillListed(rows(), target, deposit)) {
       if (favorite) return dialog.close();
@@ -626,7 +631,7 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
     for (const address of destinations(row)) {
       if (excluded?.has(address.toLowerCase())) continue;
       const kind = numberLabel(row, address, t);
-      const text = (kind ? kind + " · " : "") + publicDisplayAddress(address);
+      const text = (kind ? kind + " · " : "") + shownAddress(row, address);
       if (isPhone(row) && options.length) options.unshift({source:row, address, choices, text:accountLabel(row)});
       else options.push({source:row, address, choices, text});
     }

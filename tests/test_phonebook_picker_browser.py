@@ -1493,6 +1493,37 @@ def test_linked_sip_lines_without_public_numbers_use_distinct_logins(request, da
     assert page.evaluate("calls") == ([["studio", "lab"]] if dashboard else ["lab"])
 
 
+@pytest.mark.parametrize("dashboard", [False, True])
+def test_phone_shows_its_extension_and_dials_its_username(request, dashboard):
+    page = request.getfixturevalue("dashboard_page" if dashboard else "card_page")
+    install_quick_contacts(page, dashboard=dashboard)
+    page.evaluate("""dashboard => {
+      const phone=(id,name,extension)=>({id, name, extension,
+        metadata:{endpoint_kind:"sip_account", username:id, endpoint_id:id}});
+      const rows=[phone("emma","Emma","103"), phone("attic","Attic","")];
+      const client=dashboard?hass:card._hass;
+      const send=client.callWS;
+      client.callWS=async request=>{
+        if (!request.type.endsWith("/search")) return send(request);
+        return {total:2,items:rows.map(row=>({...row,metadata:{contact_source:"internal"}}))};
+      };
+      installBook("A",rows);
+    }""", dashboard)
+    if dashboard:
+        page.locator(".directory-tile button").click()
+    else:
+        page.locator(".destination-select").select_option(label="Phonebook…")
+    rows = page.locator(".directory-person small")
+    rows.first.wait_for()
+    assert rows.all_text_contents() == ["103", "attic"]
+    page.locator(".directory-person").filter(has_text="Emma").click()
+    if not dashboard:
+        assert page.locator(".destination-select option:checked").text_content() == "Emma · 103"
+        page.evaluate("card._els.callBtn.click()")
+    page.wait_for_function("calls.length===1")
+    assert page.evaluate("calls") == ([["studio", "emma"]] if dashboard else ["emma"])
+
+
 @pytest.mark.parametrize("touch", [False, True])
 def test_dashboard_linked_favorite_tap_or_hold(dashboard_page, touch):
     from playwright.sync_api import expect

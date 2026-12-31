@@ -71,6 +71,8 @@
   first. [Choose an icon](docs/DIALING_CONTACTS.md#choose-an-icon)
 - The [README](README.md#cards-dashboard-and-call-popups) now explains the phone
   card, the Dashboard and the call popup with a picture of every state.
+- The **Phonebook** window shows the extension of each phone, for example 103.
+  It used to show the SIP username.
 
 ### Ask Assist for a number
 
