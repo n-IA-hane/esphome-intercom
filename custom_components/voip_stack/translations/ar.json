@@ -1014,6 +1014,7 @@
         "phone_transcription_requires_voicemail": "فعّل البريد الصوتي قبل تشغيل النسخ النصي.",
         "phone_transcription_unavailable": "اختر مزوّدًا ولغة يعملان في إعادة التكوين > النسخ النصي للبريد الصوتي، أو تحقق من إعدادات صندوق البريد الصوتي هذا.",
         "esphome_binding_invalid": "هاتف ESPHome غير متاح أو تغيّر ارتباطه بالحساب. افتح الحساب من جديد وتحقق من الهاتف المحدد.",
+        "esphome_binding_full": "جميع خطوط هاتف ESPHome هذا مستخدمة. حرّر خطًا بإزالته من حساب آخر، أو اختر هاتفًا آخر.",
         "esphome_binding_rename": "احفظ تغيير اسم مستخدم SIP في خطوة منفصلة عن ربط هاتف ESPHome بالحساب.",
         "esphome_binding_multiple": "اختر هاتف ESPHome واحدًا فقط لكل حساب SIP. يمكنك أيضًا إضافة هواتف مكتبية.",
         "invalid_account_person": "اختر شخصًا في Home Assistant أو أفرغ الحقل.",
@@ -2087,7 +2088,8 @@
     "physical_phone_accounts": {
       "options": {
         "__create_account__": "إنشاء حساب SIP",
-        "unavailable": "غير متاح"
+        "unavailable": "غير متاح",
+        "handset_full": "{name}، الخطوط المستخدمة: {used} من {total}"
       }
     },
     "physical_phone_key_function": {
@@ -3064,6 +3066,8 @@
           "pending": "قيد المعالجة",
           "waiting_idle": "في انتظار انتهاء المكالمة",
           "ready": "الملف جاهز، في انتظار الهاتف",
+          "requested": "تم طلب التحديث من الهاتف",
+          "unconfirmed": "لم يتم تأكيد التحديث، تحقق من الهاتف",
           "downloaded": "تم تنزيل الملف",
           "error": "خطأ",
           "disabled": "معطّل",

@@ -586,9 +586,17 @@ effective language, provisioning origin, SIP/LDAP settings and resolved keys.
 Changing a shared setting schedules only affected configurations and prevents
 delivery of the old bytes; it does not reload the SIP transport. A render that
 finishes after its dependencies change cannot replace the current files.
-`ready` means generated files are available. `downloaded` means a file was served.
-`waiting_idle` means an associated line is in use. A successful download does not
-prove every setting was applied.
+The phone's **Provisioning** sensor follows the current file:
+
+| State | Meaning |
+| --- | --- |
+| `ready` | The file is available and the phone has not been asked to fetch it. Phones that check on their own schedule stay here until they do. |
+| `requested` | The phone was asked to fetch it. |
+| `waiting_idle` | An associated line is in use. The request follows when the call ends. |
+| `unconfirmed` | The request may have reached the phone, but nothing confirmed it. It is not repeated automatically: check the phone, then press **Configure phone** to ask again. |
+| `downloaded` | The file was served. This does not prove every setting was applied. |
+| `registered` | The file was served and every line is registered on this phone. |
+| `error` | The file could not be prepared or the phone refused the request. The `error` and `apply_error` attributes say which. |
 
 For standby-capable profiles, `waiting_registration` means the phone has
 downloaded the file and the PBX is waiting for a matching SIP registration.

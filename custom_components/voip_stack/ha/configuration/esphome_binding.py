@@ -49,8 +49,11 @@ def verified_handset(hass, device_id, receipt, *, required=_REASSIGN_ACTIONS):
     return device, origin, info, mac
 
 
-def _available_line(entry, device_id, owner, receipt):
-    """Count manual accounts and saved assignments, including disabled ones."""
+def _line_use(entry, device_id, owner, receipt):
+    """Return the next free line, or how many are taken when the handset reported them all in use.
+
+    Manual accounts and saved assignments count, including disabled ones.
+    """
     coordinator = entry.runtime_data.phone_provisioning
     capacity = getattr(coordinator, "line_capacity", {}).get(device_id, 0)
     used = set(additional_accounts(entry, device_id))
@@ -58,19 +61,24 @@ def _available_line(entry, device_id, owner, receipt):
         used.update(row["id"] for row in coordinator.line_inventory[device_id])
     if owner is None:
         # Legacy devices reserve the original line even without an inventory.
-        if "endpoint_id" in receipt or (capacity and MANAGED_ACCOUNT_ID not in used and len(used) >= capacity):
-            return None
-        return MANAGED_ACCOUNT_ID
-    if receipt.get("endpoint_id") != phone_endpoint_id(owner):
-        return None
-    used.add(MANAGED_ACCOUNT_ID)
-    if len(used) >= capacity:
-        return None
-    return next((line for line in EXTRA_LINE_IDS[:capacity - 1] if line not in used), None)
+        if "endpoint_id" in receipt:
+            return None, None
+        if not capacity or MANAGED_ACCOUNT_ID in used or len(used) < capacity:
+            return MANAGED_ACCOUNT_ID, None
+    else:
+        if receipt.get("endpoint_id") != phone_endpoint_id(owner):
+            return None, None
+        used.add(MANAGED_ACCOUNT_ID)
+    if capacity and len(used) >= capacity:
+        return None, (len(used), capacity)
+    return next((line for line in EXTRA_LINE_IDS[:max(0, capacity - 1)] if line not in used), None), None
 
 
-def esp_binding_options(hass, entry, subentry) -> list[tuple[str, str, bool, tuple[str, str]]]:
-    """Keep offline assignments editable. Only offer extra lines on verified firmware."""
+def esp_binding_options(hass, entry, subentry, full_label) -> list[tuple[str, str, bool, tuple[str, str]]]:
+    """Keep offline assignments editable. Only offer extra lines on verified firmware.
+
+    A handset without a free line stays in the list and says so.
+    """
     owners = managed_account_subentries(entry)
     options = []
     for device_id, receipt in entry.data.get(CONF_ESPHOME_ENROLLMENTS, {}).items():
@@ -82,15 +90,18 @@ def esp_binding_options(hass, entry, subentry) -> list[tuple[str, str, bool, tup
                             (link.get("origin_entry_id", ""), link.get("mac", ""))))
             continue
         owner = owners.get(device_id)
-        if not _available_line(entry, device_id, owner, receipt):
+        line, full = _line_use(entry, device_id, owner, receipt)
+        if not line and not full:
             continue
         candidate = verified_handset(hass, device_id, receipt, required=MULTILINE_ACTIONS if owner else _REASSIGN_ACTIONS)
         if candidate is not None:
             device, origin, info, mac = candidate
             if owner and (owner.data.get("mac"), owner.data.get("origin_entry_id")) != (mac, origin.entry_id):
                 continue
-            options.append((device_id, device.name_by_user or device.name or info.friendly_name or info.name,
-                            False, (origin.entry_id, mac)))
+            name = device.name_by_user or device.name or info.friendly_name or info.name
+            if full:
+                name = full_label.format(name=name, used=full[0], total=full[1])
+            options.append((device_id, name, False, (origin.entry_id, mac)))
     return options
 
 
@@ -154,7 +165,9 @@ def prepare_esp_binding(
     if selected_id:
         receipt = receipts.get(selected_id)
         owner = managed_account_subentries(entry).get(selected_id)
-        line = _available_line(entry, selected_id, owner, receipt) if receipt else None
+        line, full = _line_use(entry, selected_id, owner, receipt) if receipt else (None, None)
+        if full:
+            raise ValueError("esphome_binding_full")
         if not line or (not owner and runtime.endpoints.by_device_id(selected_id)):
             raise ValueError("esphome_binding_invalid")
         candidate = verified_handset(hass, selected_id, receipt, required=MULTILINE_ACTIONS if owner else _REASSIGN_ACTIONS)

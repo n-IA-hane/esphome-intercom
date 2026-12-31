@@ -14,6 +14,7 @@ from .test_esphome_binding_form_ha import (
 from .test_account_settings_transactions_ha import account
 
 pytestmark = pytest.mark.ha
+FULL = "Ingresso, lines in use: 2 of 2 (ESPHome)"
 
 
 @pytest.fixture
@@ -65,7 +66,7 @@ async def test_second_managed_line_does_not_move_the_first(two_lines):
     assert [(item["account_id"], item["transport"], item["persist"]) for action, item in lab.sent
             if action == "set_account"] == [("ha:2", "auto", True)]
     assert not {action for action, _ in lab.sent} & {"reset_account", "select_line", "register_ha_account"}
-    assert not options(await editor(lab))
+    assert options(await editor(lab)) == [FULL]
     for row in (lab.automatic, second):
         assert (await editor(lab, row))["data_schema"]({})["physical_bindings"][0]["binding"] == lab.esp["binding"]
     lab.sent.clear()
@@ -82,8 +83,11 @@ async def test_no_assignment_over_a_manual_line_or_stale_form(two_lines):
     assert options(stale)
     lab.slots["lines"].append(line("work", "Remote"))
     result = await submit(lab, stale, physical_bindings=[lab.esp])
-    assert result["errors"]["base"] == "esphome_binding_invalid"
-    assert not options(await editor(lab, lab.target))
+    assert result["errors"]["base"] == "esphome_binding_full"
+    full = await editor(lab, lab.target)
+    assert options(full) == [FULL]
+    result = await submit(lab, full, physical_bindings=[lab.esp])
+    assert result["errors"] == {"base": "esphome_binding_full"}
     assert not lab.sent
 
 
@@ -120,7 +124,7 @@ async def test_configured_capacity_and_independent_removal(two_lines):
     second = await assign(lab, lab.target)
     third = await account(lab, "Third", "Third", "203", username_source="user")
     await assign(lab, third)
-    assert not options(await editor(lab))
+    assert options(await editor(lab)) == ["Ingresso, lines in use: 4 of 4 (ESPHome)"]
     await submit(lab, await editor(lab, second), physical_bindings=[])
     assert {s["id"]: s["username"] for s in lab.slots["lines"]} == {
         "ha": "Ingresso", "ha:3": "Third", "office": "External"}
@@ -139,7 +143,7 @@ async def test_new_account_and_disabling_it_preserve_the_other_line(two_lines):
     lab.sent.clear()
     await submit(lab, await editor(lab, second), enabled=False)
     assert lab.sent == [("unregister_account", {"account_id": "ha:2"})]
-    assert not options(await editor(lab))
+    assert options(await editor(lab)) == [FULL]
     lab.sent.clear()
     await submit(lab, await editor(lab, lab.entry.subentries[second.subentry_id]), enabled=True)
     assert ("register_account", {"account_id": "ha:2"}) in lab.sent
@@ -153,18 +157,26 @@ async def test_concurrent_forms_cannot_take_the_last_line_twice(two_lines):
     lab.sent.clear()
     result = await submit(lab, stale, name="Kitchen", username="kitchen", extension="204",
                           physical_bindings=[lab.esp], allow_external_calls=False)
-    assert result.get("errors") == {"base": "esphome_binding_invalid"}
+    assert result.get("errors") == {"base": "esphome_binding_full"}
     assert not any(row.unique_id == "phone:kitchen" for row in lab.entry.subentries.values())
     assert not lab.sent
 
 
+async def test_handset_with_one_line_in_use_is_shown_as_full(two_lines):
+    lab = two_lines
+    lab.slots = {"capacity": 1, "lines": [line("ha", "Ingresso")]}
+    lab.hass.config.language = "it"
+    assert options(await editor(lab, lab.target)) == ["Ingresso, linee occupate: 1 su 1 (ESPHome)"]
+    assert options(await editor(lab, lab.automatic)) == ["Ingresso (ESPHome)"]
+    assert lab.sent == []
+
+
 @pytest.mark.parametrize("broken", [
-    {"capacity": 1, "lines": [line("ha", "Ingresso")]},
     {"capacity": 5, "lines": []},
     {"capacity": 3, "lines": [line("ha", "Ingresso")] * 2},
     {"capacity": 2, "lines": [{"id": "ha"}]},
 ])
-async def test_unknown_or_full_capacity_does_not_offer_extra_phones(two_lines, broken):
+async def test_unknown_capacity_does_not_offer_extra_phones(two_lines, broken):
     lab = two_lines
     lab.slots = broken
     assert not options(await editor(lab, lab.target))
@@ -281,7 +293,11 @@ async def test_first_slot_does_not_displace_a_manual_registration(two_lines):
     await assign(lab, lab.target)
     await submit(lab, await editor(lab, lab.automatic), physical_bindings=[])
     lab.slots["lines"].append(line("work", "Remote"))
-    assert not options(await editor(lab, lab.automatic))
+    lab.sent.clear()
+    full = await editor(lab, lab.automatic)
+    assert options(full) == [FULL]
+    result = await submit(lab, full, physical_bindings=[lab.esp])
+    assert result["errors"] == {"base": "esphome_binding_full"} and not lab.sent
 
 
 async def test_disabled_line_reserves_a_slot_without_repeated_commands(two_lines):
@@ -292,7 +308,7 @@ async def test_disabled_line_reserves_a_slot_without_repeated_commands(two_lines
     await lab.controller.async_sync()
     await lab.controller.async_sync()
     assert not lab.sent
-    assert not options(await editor(lab))
+    assert options(await editor(lab)) == [FULL]
 
 
 @pytest.mark.parametrize("missing", ["register_account", "unregister_account"])
@@ -326,7 +342,7 @@ async def test_an_unknown_extra_slot_never_authorizes_reset(two_lines):
     lab.slots["lines"].append(line("ha:2", "Another"))
     await lab.controller.async_sync()
     assert not lab.sent
-    assert not options(await editor(lab, lab.target))
+    assert options(await editor(lab, lab.target)) == [FULL]
 
 
 async def test_replacement_hardware_does_not_inherit_pending_line_reset(two_lines):

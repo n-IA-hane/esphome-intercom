@@ -1014,6 +1014,7 @@
         "phone_transcription_requires_voicemail": "Ative o correio de voz antes de ativar a transcrição.",
         "phone_transcription_unavailable": "Escolha um serviço e idioma compatíveis em Reconfigurar > Transcrição do correio de voz ou verifique as configurações desta caixa.",
         "esphome_binding_invalid": "Este telefone ESPHome está indisponível ou o vínculo mudou. Reabra a conta e verifique o telefone selecionado.",
+        "esphome_binding_full": "Todas as linhas deste telefone ESPHome estão em uso. Libere uma removendo-o de outra conta ou escolha outro telefone.",
         "esphome_binding_rename": "Salve a alteração do nome de usuário SIP separadamente da vinculação do telefone ESPHome.",
         "esphome_binding_multiple": "Selecione apenas um telefone ESPHome por conta SIP. Você também pode adicionar telefones de mesa.",
         "invalid_account_person": "Escolha uma pessoa do Home Assistant ou limpe o campo.",
@@ -2087,7 +2088,8 @@
     "physical_phone_accounts": {
       "options": {
         "__create_account__": "Criar uma conta SIP",
-        "unavailable": "Indisponível"
+        "unavailable": "Indisponível",
+        "handset_full": "{name}, linhas em uso: {used} de {total}"
       }
     },
     "physical_phone_key_function": {
@@ -3061,12 +3063,14 @@
       "physical_phone_provisioning": {
         "name": "Provisioning",
         "state": {
-          "pending": "Pending",
-          "waiting_idle": "Waiting for the call to end",
+          "pending": "Pendente",
+          "waiting_idle": "Aguardando o fim da chamada",
           "ready": "Arquivo pronto, aguardando o telefone",
+          "requested": "Atualização solicitada ao telefone",
+          "unconfirmed": "Atualização não confirmada, verifique o telefone",
           "downloaded": "Arquivo baixado",
-          "error": "Error",
-          "disabled": "Disabled",
+          "error": "Erro",
+          "disabled": "Desativado",
           "unassigned": "Não associado",
           "registered": "Linhas registradas neste telefone"
         },

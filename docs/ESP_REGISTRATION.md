@@ -204,7 +204,9 @@ source or use a login with spaces or special characters.
 For a conventional PBX, configure a manual account as below. It does not require
 HA provisioning. With automatic HA enrollment enabled, leave one capacity slot
 for `ha` and use a different account ID for each manual line. The default capacity
-is two accounts, with a supported range of one through four. See
+is two accounts, with a supported range of one through four. A phone whose lines
+are all taken stays in the SIP account's phone list and shows how many are in
+use. Free a line before assigning another account to it. See
 [stable firmware source selection](DEPLOYMENT_GUIDE.md#esphome-external-components).
 
 ```yaml

@@ -388,7 +388,9 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             coordinator = getattr(runtime, "phone_provisioning", None)
             if coordinator is not None:
                 await coordinator.async_read_lines()
-            phones = esp_binding_options(self.hass, entry, current_account)
+            phones = esp_binding_options(self.hass, entry, current_account, translated.get(
+                f"component.{DOMAIN}.selector.physical_phone_accounts.options.handset_full",
+                "{name}, lines in use: {used} of {total}"))
             options = list(options)
             for device_id, label, selected, owner in phones:
                 if self._esp_binding_choices.setdefault(device_id, owner) != owner and not selected:
@@ -1010,9 +1012,10 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             try:
                 esp_change = prepare_esp_binding(self.hass, self._get_entry(), current, selected_esp, data,
                     hardware_identity=self._esp_binding_choices[selected_esp] if selected_esp else None)
-            except ValueError:
+            except ValueError as error:
+                reason = "esphome_binding_full" if str(error) == "esphome_binding_full" else "esphome_binding_invalid"
                 return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
-                                            errors={"base": "esphome_binding_invalid"})
+                                            errors={"base": reason})
         elif current is not None and current.data.get("managed_esphome") and current.data.get("username_source"):
             # An unrelated edit must not pin a login that follows the ESPHome name.
             data["username_source"] = current.data["username_source"]

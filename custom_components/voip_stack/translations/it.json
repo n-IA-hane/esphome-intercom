@@ -1014,6 +1014,7 @@
         "phone_transcription_requires_voicemail": "Attiva la segreteria prima di abilitare la trascrizione.",
         "phone_transcription_unavailable": "Scegli un motore e una lingua compatibili in Riconfigura > Trascrizione della segreteria oppure controlla le impostazioni della casella.",
         "esphome_binding_invalid": "Il telefono ESPHome non è disponibile o la sua associazione è cambiata. Riapri l'account e verifica il telefono selezionato.",
+        "esphome_binding_full": "Tutte le linee di questo telefono ESPHome sono occupate. Liberane una togliendolo da un altro account, oppure scegli un altro telefono.",
         "esphome_binding_rename": "Salva la modifica del nome utente SIP separatamente dall'associazione del telefono ESPHome.",
         "esphome_binding_multiple": "Seleziona un solo telefono ESPHome per account SIP. Puoi aggiungere anche telefoni da scrivania.",
         "invalid_account_person": "Scegli una persona di Home Assistant o svuota il campo.",
@@ -2087,7 +2088,8 @@
     "physical_phone_accounts": {
       "options": {
         "__create_account__": "Crea un account SIP",
-        "unavailable": "Non disponibile"
+        "unavailable": "Non disponibile",
+        "handset_full": "{name}, linee occupate: {used} su {total}"
       }
     },
     "physical_phone_key_function": {
@@ -3064,6 +3066,8 @@
           "pending": "In attesa",
           "waiting_idle": "In attesa della fine della chiamata",
           "ready": "File pronto, in attesa del telefono",
+          "requested": "Aggiornamento richiesto al telefono",
+          "unconfirmed": "Aggiornamento senza conferma, controlla il telefono",
           "downloaded": "File scaricato",
           "error": "Errore",
           "disabled": "Disabilitato",

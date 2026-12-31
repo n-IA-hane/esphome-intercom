@@ -257,22 +257,30 @@ async def test_physical_entities_follow_subentry_owner_state_and_never_publish_p
         assert entity.available
 
 
-@pytest.mark.parametrize(("status", "error"), [
-    ("pending", ""), ("waiting_idle", ""), ("not_qualified", ""), ("manual", ""),
-    ("requesting", ""), ("requested", ""), ("error", "phone_apply_authentication_failed"),
+@pytest.mark.parametrize(("status", "error", "shown"), [
+    ("pending", "", "ready"), ("not_qualified", "", "ready"), ("manual", "", "ready"), ("offline", "", "ready"),
+    ("waiting_idle", "", "waiting_idle"), ("requesting", "", "requested"), ("requested", "", "requested"),
+    ("uncertain", "phone_apply_result_uncertain", "unconfirmed"), ("error", "phone_apply_authentication_failed", "error"),
 ])
-async def test_physical_apply_attributes_observe_owner_without_claiming_adoption(physical_entities, status, error):
+async def test_sensor_says_what_happened_to_the_update_request(physical_entities, status, error, shown):
     from custom_components.voip_stack.ha.entities.physical_phone_entity import PhysicalPhoneProvisioningSensor
 
     lab = physical_entities
-    state = {"state": "ready", "apply_status": status, "apply_error": error}
+    state = {"state": "ready", "apply_status": status, "apply_error": error,
+             "desired_revision": "a" * 64, "apply_attempted_revision": "a" * 64}
     lab.manager.states[lab.inventory["phone_id"]] = dict(state)
     sensor = PhysicalPhoneProvisioningSensor(lab.hass, lab.entry, lab.inventory["phone_id"])
     attributes = sensor.extra_state_attributes
     assert attributes["apply_status"] == status and attributes["apply_error"] == error
-    assert sensor.native_value == "ready"
+    assert sensor.native_value == shown and shown in sensor.options
     assert "applied" not in attributes and "device_applied" not in attributes
     assert lab.manager.states[lab.inventory["phone_id"]] == state
+    # A newer file has not been requested yet, whatever happened to the previous one.
+    lab.manager.states[lab.inventory["phone_id"]]["desired_revision"] = "b" * 64
+    assert sensor.native_value == ("waiting_idle" if status == "waiting_idle" else "ready")
+    # The phone fetched the file. That is what matters now.
+    lab.manager.states[lab.inventory["phone_id"]]["state"] = "downloaded"
+    assert sensor.native_value == "downloaded"
 
 
 @pytest.mark.parametrize(("status", "error"), [

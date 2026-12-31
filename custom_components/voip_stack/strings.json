@@ -1014,6 +1014,7 @@
         "phone_transcription_requires_voicemail": "Enable voicemail before turning on transcription.",
         "phone_transcription_unavailable": "Choose a working provider and language in Reconfigure > Voicemail transcription or check this mailbox's settings.",
         "esphome_binding_invalid": "This ESPHome phone is unavailable or its assignment has changed. Reopen the account and check the selected phone.",
+        "esphome_binding_full": "All the lines of this ESPHome phone are in use. Free one by removing it from another account, or choose another phone.",
         "esphome_binding_rename": "Save the SIP username change separately from the ESPHome phone assignment.",
         "esphome_binding_multiple": "Select only one ESPHome phone per SIP account. You can also add desk phones.",
         "invalid_account_person": "Choose a Home Assistant person or clear the field.",
@@ -2087,7 +2088,8 @@
     "physical_phone_accounts": {
       "options": {
         "__create_account__": "Create a SIP account",
-        "unavailable": "Unavailable"
+        "unavailable": "Unavailable",
+        "handset_full": "{name}, lines in use: {used} of {total}"
       }
     },
     "physical_phone_key_function": {
@@ -3064,6 +3066,8 @@
           "pending": "Pending",
           "waiting_idle": "Waiting for the call to end",
           "ready": "File ready, waiting for the phone",
+          "requested": "Update requested from the phone",
+          "unconfirmed": "Update not confirmed, check the phone",
           "downloaded": "File downloaded",
           "error": "Error",
           "disabled": "Disabled",

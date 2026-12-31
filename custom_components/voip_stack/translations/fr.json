@@ -1014,6 +1014,7 @@
         "phone_transcription_requires_voicemail": "Activez d'abord la messagerie vocale.",
         "phone_transcription_unavailable": "Choisissez un moteur et une langue compatibles dans Reconfigurer > Transcription des messages vocaux ou vérifiez les paramètres de cette boîte.",
         "esphome_binding_invalid": "Ce téléphone ESPHome est indisponible ou son affectation a changé. Rouvrez le compte et vérifiez le téléphone sélectionné.",
+        "esphome_binding_full": "Toutes les lignes de ce téléphone ESPHome sont occupées. Libérez-en une en le retirant d'un autre compte, ou choisissez un autre téléphone.",
         "esphome_binding_rename": "Enregistrez le changement d'identifiant SIP séparément de l'affectation du téléphone ESPHome.",
         "esphome_binding_multiple": "Sélectionnez un seul téléphone ESPHome par compte SIP. Vous pouvez aussi ajouter des téléphones de bureau.",
         "invalid_account_person": "Choisissez une personne de Home Assistant ou effacez le champ.",
@@ -2087,7 +2088,8 @@
     "physical_phone_accounts": {
       "options": {
         "__create_account__": "Create a SIP account",
-        "unavailable": "Unavailable"
+        "unavailable": "Unavailable",
+        "handset_full": "{name}, lignes occupées : {used} sur {total}"
       }
     },
     "physical_phone_key_function": {
@@ -3061,14 +3063,16 @@
       "physical_phone_provisioning": {
         "name": "Provisioning",
         "state": {
-          "pending": "Pending",
-          "waiting_idle": "Waiting for the call to end",
-          "ready": "File ready, waiting for the phone",
-          "downloaded": "File downloaded",
-          "error": "Error",
-          "disabled": "Disabled",
-          "unassigned": "Unassigned",
-          "registered": "Lines registered on this phone"
+          "pending": "En attente",
+          "waiting_idle": "En attente de la fin de l'appel",
+          "ready": "Fichier prêt, en attente du téléphone",
+          "requested": "Mise à jour demandée au téléphone",
+          "unconfirmed": "Mise à jour non confirmée, vérifiez le téléphone",
+          "downloaded": "Fichier téléchargé",
+          "error": "Erreur",
+          "disabled": "Désactivé",
+          "unassigned": "Non associé",
+          "registered": "Lignes enregistrées sur ce téléphone"
         },
         "state_attributes": {
           "error": {

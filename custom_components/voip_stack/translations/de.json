@@ -1014,6 +1014,7 @@
         "phone_transcription_requires_voicemail": "Aktiviere zuerst den Anrufbeantworter.",
         "phone_transcription_unavailable": "Wähle unter Neu konfigurieren > Transkription von Sprachnachrichten einen passenden Dienst und eine Sprache oder prüfe die Mailbox-Einstellungen.",
         "esphome_binding_invalid": "Dieses ESPHome-Telefon ist nicht verfügbar oder seine Zuordnung hat sich geändert. Öffnen Sie das Konto erneut und prüfen Sie das ausgewählte Telefon.",
+        "esphome_binding_full": "Alle Leitungen dieses ESPHome-Telefons sind belegt. Geben Sie eine frei, indem Sie es aus einem anderen Konto entfernen, oder wählen Sie ein anderes Telefon.",
         "esphome_binding_rename": "Speichern Sie die Änderung des SIP-Benutzernamens getrennt von der Zuordnung des ESPHome-Telefons.",
         "esphome_binding_multiple": "Wählen Sie nur ein ESPHome-Telefon pro SIP-Konto aus. Sie können zusätzlich Tischtelefone hinzufügen.",
         "invalid_account_person": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld.",
@@ -2087,7 +2088,8 @@
     "physical_phone_accounts": {
       "options": {
         "__create_account__": "SIP-Konto erstellen",
-        "unavailable": "Nicht verfügbar"
+        "unavailable": "Nicht verfügbar",
+        "handset_full": "{name}, belegte Leitungen: {used} von {total}"
       }
     },
     "physical_phone_key_function": {
@@ -3061,12 +3063,14 @@
       "physical_phone_provisioning": {
         "name": "Provisioning",
         "state": {
-          "pending": "Pending",
-          "waiting_idle": "Waiting for the call to end",
+          "pending": "Ausstehend",
+          "waiting_idle": "Wartet auf das Ende des Anrufs",
           "ready": "Datei bereit, warte auf das Telefon",
+          "requested": "Aktualisierung vom Telefon angefordert",
+          "unconfirmed": "Aktualisierung nicht bestätigt, Telefon prüfen",
           "downloaded": "Datei heruntergeladen",
-          "error": "Error",
-          "disabled": "Disabled",
+          "error": "Fehler",
+          "disabled": "Deaktiviert",
           "unassigned": "Nicht zugeordnet",
           "registered": "Leitungen auf diesem Telefon registriert"
         },

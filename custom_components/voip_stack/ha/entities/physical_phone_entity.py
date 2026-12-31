@@ -122,7 +122,10 @@ class PhysicalPhoneProvisioningSensor(PhysicalPhoneEntity, SensorEntity):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_translation_key = "physical_phone_provisioning"
     _attr_icon = "mdi:phone-settings"
-    _attr_options = ["pending", "unassigned", "waiting_idle", "ready", "downloaded", "registered", "error", "disabled"]
+    _attr_options = ["pending", "unassigned", "waiting_idle", "ready", "requested", "unconfirmed",
+                     "downloaded", "registered", "error", "disabled"]
+    # What asking the phone to fetch a ready file led to. Only the first two still wait for something.
+    _REQUEST_STATES = {"requesting": "requested", "requested": "requested", "uncertain": "unconfirmed", "error": "error"}
 
     def __init__(self, hass, entry, phone_id):
         super().__init__(hass, entry, phone_id, "provisioning")
@@ -156,6 +159,13 @@ class PhysicalPhoneProvisioningSensor(PhysicalPhoneEntity, SensorEntity):
         lines = details.get("lines", ())
         if state == "downloaded" and lines and all(line.get("device_registration_verified") for line in lines):
             return "registered"
+        if state == "ready":
+            request = details.get("apply_status")
+            if request == "waiting_idle":
+                return request
+            # An older file's request says nothing about this one.
+            if details.get("apply_attempted_revision") == details.get("desired_revision") and isinstance(request, str):
+                return self._REQUEST_STATES.get(request, state)
         return state if state in self._attr_options else None
 
     @property

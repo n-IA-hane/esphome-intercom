@@ -1014,6 +1014,7 @@
         "phone_transcription_requires_voicemail": "Nejdříve zapněte hlasovou schránku.",
         "phone_transcription_unavailable": "Vyberte podporovanou službu a jazyk v nabídce Překonfigurovat > Přepis hlasových zpráv nebo zkontrolujte nastavení schránky.",
         "esphome_binding_invalid": "Telefon ESPHome není dostupný nebo se změnilo jeho přiřazení. Znovu otevřete účet a zkontrolujte vybraný telefon.",
+        "esphome_binding_full": "Všechny linky tohoto telefonu ESPHome jsou obsazené. Uvolněte jednu odebráním telefonu z jiného účtu, nebo vyberte jiný telefon.",
         "esphome_binding_rename": "Změnu uživatelského jména SIP uložte samostatně, odděleně od přiřazení telefonu ESPHome.",
         "esphome_binding_multiple": "Pro každý účet SIP vyberte pouze jeden telefon ESPHome. Můžete přidat i stolní telefony.",
         "invalid_account_person": "Vyberte osobu v Home Assistant nebo pole vymažte.",
@@ -2087,7 +2088,8 @@
     "physical_phone_accounts": {
       "options": {
         "__create_account__": "Vytvořit účet SIP",
-        "unavailable": "Nedostupné"
+        "unavailable": "Nedostupné",
+        "handset_full": "{name}, obsazené linky: {used} z {total}"
       }
     },
     "physical_phone_key_function": {
@@ -3061,12 +3063,14 @@
       "physical_phone_provisioning": {
         "name": "Provisioning",
         "state": {
-          "pending": "Pending",
-          "waiting_idle": "Waiting for the call to end",
+          "pending": "Čeká se",
+          "waiting_idle": "Čeká se na konec hovoru",
           "ready": "Soubor je připraven, čeká se na telefon",
+          "requested": "Telefon byl požádán o aktualizaci",
+          "unconfirmed": "Aktualizace nepotvrzena, zkontrolujte telefon",
           "downloaded": "Soubor stažen",
-          "error": "Error",
-          "disabled": "Disabled",
+          "error": "Chyba",
+          "disabled": "Zakázáno",
           "unassigned": "Nepřiřazeno",
           "registered": "Linky zaregistrované na tomto telefonu"
         },
