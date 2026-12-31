@@ -36,9 +36,9 @@ show a previous update. Check the version and requirements on the release you ch
    **Latest version** is the preview you want, then select **Update** in
    the dialog. For a first installation, choose **Install** instead.
 
-   ![VoIP Stack with v2026.11.0 installed and v2026.12.0-dev available](images/marketplace/update.png)
+   ![VoIP Stack with v2026.12.2 installed and v2027.1.0-dev available](images/marketplace/update.png)
 
-   ![Update dialog showing the installed stable version and the development version](images/marketplace/update-confirm.png)
+   ![Update dialog with the installed stable version, the development version and its release notes](images/marketplace/update-confirm.png)
 
 6. After an update, select **Restart Home Assistant** on the repository page.
    Choose **Restart Home Assistant** in the restart menu, then **Restart** to
@@ -58,13 +58,13 @@ show a previous update. Check the version and requirements on the release you ch
 
 On the **VoIP Stack** page, open the three-dot menu and select **Install
 another version**. Open **Version**, choose the entry marked **Pre-release**,
-then select **Install**. Restart Home Assistant if prompted.
+then select **Install** or **Update**. Restart Home Assistant if prompted.
 
 ![Repository menu with Install another version](images/marketplace/version-menu.png)
 
 ![Version list showing the development release marked Pre-release](images/marketplace/version-list.png)
 
-![Install dialog with the chosen VoIP Stack prerelease](images/marketplace/install.png)
+![Dialog that updates VoIP Stack to the chosen prerelease](images/marketplace/install.png)
 
 </details>
 
