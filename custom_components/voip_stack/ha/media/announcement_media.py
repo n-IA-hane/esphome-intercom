@@ -12,11 +12,14 @@ from contextlib import asynccontextmanager, suppress
 from collections.abc import AsyncGenerator, Mapping
 from urllib.parse import urlsplit
 
+from aiohttp import ClientTimeout
 from homeassistant.core import HomeAssistant
 
 from ...core.audio_format import LOCAL_PCM_FORMAT
 from ...core.task_cleanup import async_wait_for_cleanup, async_wait_for_owned_task
 from ..runtime.media_references import audio_reference
+
+_STREAM_TIMEOUT = ClientTimeout(total=None, sock_connect=30, sock_read=60)
 
 
 def tts_audio_output() -> dict[str, str | int]:
@@ -80,7 +83,9 @@ async def _media_input(hass: HomeAssistant, media_id: str):
     url = async_process_play_media_url(hass, url)
     if urlsplit(url).scheme not in {"http", "https"}:
         raise HomeAssistantError("Use an HA media source or an HTTP(S) audio URL")
-    async with async_get_clientsession(hass).get(url) as response:
+    # A radio station can play for as long as the caller waits. The client's
+    # own five minute total would cut it, so only a stalled server ends it.
+    async with async_get_clientsession(hass).get(url, timeout=_STREAM_TIMEOUT) as response:
         response.raise_for_status()
         yield None, response.content
 

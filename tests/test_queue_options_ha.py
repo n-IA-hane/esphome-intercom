@@ -347,6 +347,49 @@ async def test_queue_waiting_tone_yields_to_music_and_due_prompts(monkeypatch):
         await stream.aclose()
 
 
+async def test_hold_music_continues_for_a_caller_who_hears_no_announcement(monkeypatch):
+    """An announcement for the first caller never restarts the recording, for them or for the others."""
+    from custom_components.voip_stack.apps.queue.policy import QueuePolicy, QueuePrompt
+    from custom_components.voip_stack.ha.composition.queue import prompts
+    from tests.support.virtual_clock import VirtualClock
+
+    clock, opened = VirtualClock(), []
+    policy = QueuePolicy(max_wait=60, no_agent_wait=10, retry_delay=1, wrap_up=0,
+                         hold_media="music.wav", announcement_interval=5,
+                         announcements=(QueuePrompt("position", media="position.wav", position=1),))
+
+    async def recording(_self, name, *, repeat=False):
+        opened.append(name)
+        if name == "position.wav":
+            yield b"first"
+            return
+        for block in range(1, 1000):
+            yield block
+
+    monkeypatch.setattr(prompts.AutomationServices, "audio", recording)
+    position = 2
+    stream = prompts.waiting_audio(None, policy, "Sales", lambda: position, clock, 0)
+
+    async def seconds(count):
+        heard = []
+        for _ in range(count):
+            clock.advance(1)
+            heard.append(await anext(stream))
+        return heard
+
+    try:
+        assert await seconds(12) == list(range(1, 13))
+        position = 1
+        # Due every five seconds: the prompt plays at 15, then block 15 follows.
+        assert await seconds(8) == [13, 14, b"first", 15, 16, 17, 18, 19]
+        assert opened == ["music.wav", "position.wav"]
+        position = 0
+        with pytest.raises(StopAsyncIteration):
+            await seconds(9)
+    finally:
+        await stream.aclose()
+
+
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_queue_welcome_position_and_periodic_prompt_share_the_rtp_attachment(queue_lab, monkeypatch, media_file):
     from homeassistant.components import tts

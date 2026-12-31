@@ -73,40 +73,25 @@ async def waiting_audio(hass: HomeAssistant, policy: QueuePolicy, name: str, pos
 
     The caller's playback lease owns this generator, including while agents
     ring. Closing the lease closes the current recording and speech stream.
+    The recording stays open during a prompt and continues where it paused.
     """
     next_update = enqueued + policy.announcement_interval if policy.has_waiting_prompts else math.inf
     next_tone = clock.time() if policy.use_waiting_tone else math.inf
+
+    async def updates(current: int) -> AsyncGenerator[bytes]:
+        for event in ("position", "periodic"):
+            item = policy.prompt(event, current)
+            if item is None:
+                continue
+            try:
+                async with aclosing(prompt_audio(hass, policy, item, name, current)) as prompt:
+                    async for chunk in prompt:
+                        yield chunk
+            except Exception as error:
+                _LOGGER.warning("Queue %s announcement failed (%s)", event, type(error).__name__)
+
     music = policy.hold_media
-    while True:
-        if clock.time() >= next_update:
-            current = position()
-            if not current:
-                return
-            played = False
-            for event in ("position", "periodic"):
-                item = policy.prompt(event, current)
-                if item is None:
-                    continue
-                try:
-                    async with aclosing(prompt_audio(hass, policy, item, name, current)) as prompt:
-                        async for chunk in prompt:
-                            played |= bool(chunk)
-                            yield chunk
-                except Exception as error:
-                    _LOGGER.warning("Queue %s announcement failed (%s)", event, type(error).__name__)
-            next_update = clock.time() + policy.announcement_interval
-            if played and policy.use_waiting_tone:
-                next_tone = clock.time() + _TONE_INTERVAL
-        if not music:
-            now = clock.time()
-            if now >= next_tone:
-                if not position():
-                    return
-                if now + WAITING_TONE_MS / 1000 < next_update:
-                    yield waiting_tone()
-                next_tone = now + _TONE_INTERVAL
-            await sleep_until(min(next_update, next_tone), clock=clock)
-            continue
+    while music:
         try:
             async with aclosing(AutomationServices(hass).audio(music, repeat=True)) as source:
                 produced = False
@@ -115,9 +100,34 @@ async def waiting_audio(hass: HomeAssistant, policy: QueuePolicy, name: str, pos
                         produced = True
                         yield chunk
                     if clock.time() >= next_update:
-                        break
+                        if not (current := position()):
+                            return
+                        async with aclosing(updates(current)) as prompts:
+                            async for chunk in prompts:
+                                yield chunk
+                        next_update = clock.time() + policy.announcement_interval
                 if not produced:
                     raise ValueError("Empty queue recording")
         except Exception as error:
             _LOGGER.warning("Queue hold recording is unavailable (%s)", type(error).__name__)
             music = ""
+    while True:
+        if clock.time() >= next_update:
+            if not (current := position()):
+                return
+            played = False
+            async with aclosing(updates(current)) as prompts:
+                async for chunk in prompts:
+                    played |= bool(chunk)
+                    yield chunk
+            next_update = clock.time() + policy.announcement_interval
+            if played and policy.use_waiting_tone:
+                next_tone = clock.time() + _TONE_INTERVAL
+        now = clock.time()
+        if now >= next_tone:
+            if not position():
+                return
+            if now + WAITING_TONE_MS / 1000 < next_update:
+                yield waiting_tone()
+            next_tone = now + _TONE_INTERVAL
+        await sleep_until(min(next_update, next_tone), clock=clock)
