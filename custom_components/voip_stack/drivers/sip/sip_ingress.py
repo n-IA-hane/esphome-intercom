@@ -159,14 +159,13 @@ def authorize_initial_invite(
             (invite.caller_uri.user if invite.caller_uri else "")).casefold())
         if not registrar.enabled or claimed is None or not claimed.enabled:
             return SipRequestResult(403, "Ambiguous trunk source", to_tag=make_tag())
-    remaining = registrar.source_block_remaining(addr[0])
-    if remaining:
-        return SipRequestResult(403, "Forbidden", headers=(("Retry-After", str(remaining)),), to_tag=make_tag())
+    if (refused := registrar.refusal(
+            auth.get("username", "") if request.header("Authorization") else None, addr, transport)) is not None:
+        return SipRequestResult(refused.status, refused.reason, headers=refused.headers, to_tag=make_tag())
     account, challenge, tag = registrar.authorize_invite(request, addr, transport)
     if account is None:
-        remaining = registrar.source_block_remaining(addr[0])
-        if remaining:
-            return SipRequestResult(403, "Forbidden", headers=(("Retry-After", str(remaining)),), to_tag=tag)
+        if not challenge and (refused := registrar.refusal("", addr, transport)) is not None:
+            return SipRequestResult(refused.status, refused.reason, headers=refused.headers, to_tag=tag)
         return SipRequestResult(401, "Unauthorized", headers=(("WWW-Authenticate", challenge),), to_tag=tag)
     try:
         peer_trunk = authenticated_inbound_trunk(configs, account.username)

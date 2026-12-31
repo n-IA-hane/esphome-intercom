@@ -67,6 +67,10 @@ class RegistrarLeaseStore:
         if blocks := self.registrar.active_source_blocks():
             epoch = time.time() - time.monotonic()
             data["source_blocks"] = {block.address: epoch + block.deadline for block in blocks}
+        if repeated := self.registrar.repeated_sources():
+            epoch = time.time() - time.monotonic()
+            data["repeated_sources"] = {address: [repeats, epoch + until]
+                                        for address, (repeats, until) in repeated.items()}
         if dialogs:
             data["dialog_restart"] = {"version": 1, "port": self.registrar.local_sip_port}
         return data
@@ -79,8 +83,9 @@ class RegistrarLeaseStore:
     async def async_restore(self):
         data = await self.store.async_load()
         if isinstance(data, dict):
-            if isinstance(blocks := data.get("source_blocks"), dict):
-                self.registrar.restore_source_blocks(blocks)
+            blocks, repeated = data.get("source_blocks"), data.get("repeated_sources")
+            self.registrar.restore_source_blocks(blocks if isinstance(blocks, dict) else {},
+                                                 repeated if isinstance(repeated, dict) else {})
             key = data.get("gruu_key", "")
             if key:
                 try:

@@ -75,10 +75,12 @@ async def blocked(phone_lab, monkeypatch):
 
 
 def block(lab, ip):
+    nonce = lab.registrar._challenge(f"UDP:{ip}")[0]
     request = sip.parse_message(sip.build_request("REGISTER", "sip:example.invalid", [
-        ("Authorization", "invalid fixture"), ("Call-ID", "test"), ("CSeq", "1 REGISTER")]))
-    assert lab.registrar._failed_authentication(request, (ip, 5060), "UDP",
-        sip_registrar._AuthorizationStatus.INVALID) == 300
+        ("Authorization", f'Digest nonce="{nonce}"'), ("Call-ID", "test"), ("CSeq", "1 REGISTER")]))
+    refused = lab.registrar._failed_authentication(request, (ip, 5060), "UDP",
+        sip_registrar._AuthorizationStatus.INVALID, "")
+    assert (refused.status, refused.headers) == (403, (("Retry-After", "300"),))
 
 
 def rows(lab):

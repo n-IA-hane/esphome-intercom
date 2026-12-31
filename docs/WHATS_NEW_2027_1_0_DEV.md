@@ -68,7 +68,7 @@ For private connections between sites, use a VPN. To register SIP phones directl
 
 <img src="images/sip-authentication-source-blocked.png" width="430" alt="The Home Assistant Notifications panel shows an example six-hour block for 203.0.113.42">
 
-This example uses a six-hour block. The default is five minutes and you can change it with **Authentication block duration (seconds)**. A normal login never counts as an error. Every new attempt with a wrong password does. A block applies to all the phones sharing the same public IP.
+This example uses a six-hour block. The default is five minutes and you can change it with **Authentication block duration (seconds)**. A normal login never counts as an error. Every new attempt with a wrong password does. A block stops new sign-ins from that public IP, while the phones already registered from it keep working. If the same address goes back to guessing passwords, the next block lasts twice as long, up to 24 hours.
 
 Check the source first. If it is your phone, correct its password. Under **VoIP Stack > Banned IPs**, an administrator can check the expiry time or choose **Unban**. Dismissing the notification leaves the block in place. Restarting Home Assistant preserves the deadline.
 

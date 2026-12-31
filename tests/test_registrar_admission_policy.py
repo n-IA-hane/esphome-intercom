@@ -22,9 +22,10 @@ def owner(policy=None, **kwargs):
         policy=policy if policy is not None else configured_registrar_policy(), **kwargs)
 
 
-def request(registrar, sequence=1, password="test-password", contacts=None, expires=120, challenge=None):
+def request(registrar, sequence=1, password="test-password", contacts=None, expires=120, challenge=None,
+            source="192.0.2.10"):
     if challenge is None:
-        challenge = registrar._challenge("UDP:192.0.2.10")[1]
+        challenge = registrar._challenge(f"UDP:{source}")[1]
     uri = "sip:127.0.0.1"
     headers = [("Via", f"SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK-test-{sequence}"),
         ("From", "<sip:phone@127.0.0.1>;tag=a"), ("To", "<sip:phone@127.0.0.1>"),
@@ -103,7 +104,7 @@ async def test_failure_window_stale_nonce_block_expiry_source_isolation_and_noti
         result = await registrar.handle_register(request(registrar, 4), address, "UDP")
         assert result.status == 403 and int(dict(result.headers)["Retry-After"]) == 300
     assert len(registrar.nonces) == nonce_count
-    assert (await registrar.handle_register(request(registrar, 5), ("192.0.2.11", 5060), "UDP")).status == 200
+    assert (await registrar.handle_register(request(registrar, 5, source="192.0.2.11"), ("192.0.2.11", 5060), "UDP")).status == 200
     clock[0] += 301
     assert (await registrar.handle_register(request(registrar, 6), address, "UDP")).status == 200
     assert not registrar.authentication_failures
@@ -134,14 +135,14 @@ async def test_remote_phone_reconnects_and_slow_bad_credentials_are_counted_sepa
             assert response.status == (403 if seq == 18 else 401)
     assert blocks == [(address[0], 21600)]
     assert (await registrar.handle_register(request(registrar, 19), (address[0], 5070), "TCP")).status == 403
-    assert (await registrar.handle_register(request(registrar, 20), ("192.0.2.11", 5060), "UDP")).status == 200
+    assert (await registrar.handle_register(request(registrar, 20, source="192.0.2.11"), ("192.0.2.11", 5060), "UDP")).status == 200
 
 
 async def test_failed_authentication_memory_and_nonce_budgets_remain_bounded():
     registrar = owner(configured_registrar_policy(auth_failure_threshold=2))
     for index in range(sip_registrar.MAX_AUTH_FAILURE_SOURCES + 20):
         source = f"192.0.{index // 254}.{index % 254 + 1}"
-        assert (await registrar.handle_register(request(registrar, index + 1, "incorrect"), (source, 5060), "UDP")).status == 401
+        assert (await registrar.handle_register(request(registrar, index + 1, "incorrect", source=source), (source, 5060), "UDP")).status == 401
     assert len(registrar.authentication_failures) == sip_registrar.MAX_AUTH_FAILURE_SOURCES
     assert all(len(state.failures) < registrar.policy.auth_failure_threshold for state in registrar.authentication_failures.values())
     assert len(registrar.nonces) <= sip_registrar.MAX_ACTIVE_NONCES

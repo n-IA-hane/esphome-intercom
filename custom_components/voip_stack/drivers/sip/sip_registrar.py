@@ -26,6 +26,7 @@ from ...core import sip
 from ...core.codec_capabilities import supports_dahua_pcm
 from ...core.sip_auth import parse_digest_challenge, verify_digest_authorization
 from ...pbx.plan.roster import RosterEntry
+from .sip_listener_request import NO_RESPONSE
 from .sip_registration_policy import RegistrarPolicy
 
 
@@ -59,6 +60,9 @@ MAX_AUTH_FAILURE_SOURCES = 256
 # A suspended phone can renew late on the connection it still owns. FreeSWITCH
 # keeps the same margin by default (sip-expires-late-margin).
 TCP_LATE_RENEWAL_MARGIN = 60.0
+# A source that resumes guessing after a block waits twice as long each time.
+REPEATED_BLOCK_LIMIT = 86400
+REPEATED_BLOCK_MEMORY = 7 * 86400.0
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -67,6 +71,7 @@ class SourceBlock:
 
     address: str
     deadline: float
+    duration: int
 
 
 @dataclass(slots=True)
@@ -461,11 +466,13 @@ class SipRegistrar:
         policy: RegistrarPolicy,
         on_registration_change: Callable[[str, bool], None] | None = None,
         on_source_block: Callable[[str, int], None] | None = None,
+        is_remote: Callable[[str], bool] | None = None,
     ) -> None:
         if policy is None:
             raise ValueError("Registrar policy must be explicitly configured")
         self.policy = policy
         self.on_source_block = on_source_block
+        self.is_remote = is_remote or (lambda _host: False)
         self._block_observers: set[Callable[[], None]] = set()
         self.authentication_failures: OrderedDict[str, _SourceAuthenticationFailures] = OrderedDict()
         self.enabled = bool(enabled)
@@ -480,6 +487,11 @@ class SipRegistrar:
         # Private registrations never enter account lookup, routing or persisted leases.
         self._desks: dict[str, _Desk] = {}
         self.nonces: dict[str, float] = {}
+        # How often each Internet address was blocked, and until when that counts.
+        self._repeated_sources: OrderedDict[str, tuple[int, float]] = OrderedDict()
+        # A datagram can carry a forged address. Only the host that received a
+        # nonce can answer it, so nobody can get another host blocked.
+        self._nonce_hosts: dict[str, str] = {}
         self.nonce_uses: dict[
             tuple[str, str, str],
             tuple[int, tuple[Any, ...]],
@@ -517,22 +529,39 @@ class SipRegistrar:
         return tuple(state.block for state in self.authentication_failures.values()
                      if state.block is not None and state.block.deadline > now)
 
-    def restore_source_blocks(self, expirations: dict[str, float]) -> None:
+    def repeated_sources(self) -> dict[str, tuple[int, float]]:
+        """Previous blocks and how long each address is remembered."""
+        now = time.monotonic()
+        return {source: record for source, record in self._repeated_sources.items() if record[1] > now}
+
+    def restore_source_blocks(self, expirations: dict[str, float], repeated: dict | None = None) -> None:
         """Resume remaining lifetimes before admission starts, without new block events."""
         if not self.policy.auth_block_enabled:
             return
         now, clock = time.time(), time.monotonic()
+        limit = max(self.policy.auth_block_duration, REPEATED_BLOCK_LIMIT)
         for address, expires in expirations.items():
             if len(self.authentication_failures) >= MAX_AUTH_FAILURE_SOURCES:
                 break
-            if not isinstance(expires, (int, float)) or not now < expires <= now + self.policy.auth_block_duration:
+            if not isinstance(expires, (int, float)) or not now < expires <= now + limit:
                 continue
             try:
                 ip_address(address)
             except ValueError:
                 continue
-            block = SourceBlock(address, clock + (expires - now))
+            block = SourceBlock(address, clock + (expires - now), math.ceil(expires - now))
             self.authentication_failures[address] = _SourceAuthenticationFailures(block=block)
+        for address, record in (repeated or {}).items():
+            try:
+                ip_address(address)
+                repeats, remembered = int(record[0]), float(record[1])
+            except (IndexError, TypeError, ValueError):
+                continue
+            if repeats < 1 or not now < remembered <= now + limit + REPEATED_BLOCK_MEMORY:
+                continue
+            if len(self._repeated_sources) >= MAX_AUTH_FAILURE_SOURCES:
+                break
+            self._repeated_sources[address] = (repeats, clock + (remembered - now))
 
     def revoke_source_block(self, block: SourceBlock) -> bool:
         """A delayed admin action cannot release a replacement block."""
@@ -540,6 +569,7 @@ class SipRegistrar:
         if state is None or state.block is not block or block.deadline <= time.monotonic():
             return False
         del self.authentication_failures[block.address]
+        self._repeated_sources.pop(block.address, None)
         self._blocks_changed()
         return True
 
@@ -562,46 +592,79 @@ class SipRegistrar:
         # Adding an integer duration to a fractional clock can round up
         # by a fraction of a nanosecond. Never advertise an extra second.
         remaining = math.ceil(state.block.deadline - time.monotonic())
-        return min(self.policy.auth_block_duration, max(0, remaining))
+        return min(state.block.duration, max(0, remaining))
 
-    def _failed_authentication(self, request: sip.SipMessage, addr: tuple[str, int],
-                               transport: str, status: _AuthorizationStatus) -> int:
-        # A normal first challenge or an expired/replayed nonce is not a bad
-        # password. Hash the complete transaction and credentials so an exact
-        # retransmission counts once, while changed password guesses still count.
-        if (not self.policy.auth_block_enabled or status is not _AuthorizationStatus.INVALID
-                or not request.header_values("Authorization")):
-            return 0
-        self._prune_authentication_failures()
+    def refusal(self, username: str | None, addr: tuple[str, int], transport: str) -> SipRegisterResult | None:
+        """Answer for a blocked source, or None when the request can proceed.
+
+        An account already registered on this exact connection keeps working
+        when another client behind the same address is blocked. It cannot use
+        that connection to guess another account. A request without credentials
+        names no account yet and can only be challenged there. An Internet
+        source gets no answer, because a refusal only confirms that a PBX is there.
+        """
+        remaining = self.source_block_remaining(addr[0])
+        if not remaining or any(binding.matches_source(addr[0], addr[1], transport) for binding in (
+                self.registrations.values() if username is None else self._registrations(username))):
+            return None
+        if self.is_remote(addr[0]):
+            return self._result(NO_RESPONSE, "Blocked")
+        return self._result(403, "Forbidden", (("Retry-After", str(remaining)),))
+
+    def _failed_authentication(self, request: sip.SipMessage, addr: tuple[str, int], transport: str,
+                               status: _AuthorizationStatus, username: str | None) -> SipRegisterResult | None:
+        """Count a wrong password and return the refusal of a source that is now blocked."""
+        if status is _AuthorizationStatus.INVALID and request.header_values("Authorization"):
+            # A normal first challenge or an expired/replayed nonce is not a bad password.
+            nonce = parse_digest_challenge(request.header("Authorization")).get("nonce", "")
+            if self.policy.auth_block_enabled and self._valid_nonce(nonce, addr[0]):
+                self._count_wrong_password(request, addr, transport)
+            # A wrong password loses the protection of a registered connection.
+            username = ""
+        return self.refusal(username, addr, transport)
+
+    def _count_wrong_password(self, request: sip.SipMessage, addr: tuple[str, int], transport: str) -> None:
         source = str(addr[0])
+        self._prune_authentication_failures()
         state = self.authentication_failures.get(source)
         if state is None:
             while len(self.authentication_failures) >= MAX_AUTH_FAILURE_SOURCES:
-                # Retain active blocks before counters when the fixed budget is full.
-                oldest = next((key for key, value in self.authentication_failures.items()
-                    if value.blocked_until <= time.monotonic()), next(iter(self.authentication_failures)))
+                # Retain active blocks before counters when the fixed budget is
+                # full, but keep enough counters to recognize the next attacker.
+                now = time.monotonic()
+                counters = [key for key, value in self.authentication_failures.items() if value.blocked_until <= now]
+                oldest = (counters if len(counters) > MAX_AUTH_FAILURE_SOURCES // 4
+                          else list(self.authentication_failures))[0]
                 if self.authentication_failures.pop(oldest).block is not None:
                     self._blocks_changed()
             state = _SourceAuthenticationFailures()
             self.authentication_failures[source] = state
+        # Hash the complete transaction and credentials so an exact retransmission
+        # counts once, while changed password guesses still count.
         fingerprint = hashlib.sha256(repr((self._register_fingerprint(request, addr, transport),
             request.header_values("Authorization"))).encode()).digest()
         if fingerprint not in state.failures:
             state.failures[fingerprint] = time.monotonic()
             self.authentication_failures.move_to_end(source)
         if len(state.failures) < self.policy.auth_failure_threshold:
-            return 0
+            return
         state.failures.clear()
-        state.block = SourceBlock(source, time.monotonic() + self.policy.auth_block_duration)
+        duration = self.policy.auth_block_duration
+        if self.is_remote(source):
+            repeats = self.repeated_sources().get(source, (0, 0.0))[0]
+            duration = min(max(duration, REPEATED_BLOCK_LIMIT), duration << min(repeats, 20))
+            self._repeated_sources.pop(source, None)
+            while len(self._repeated_sources) >= MAX_AUTH_FAILURE_SOURCES:
+                self._repeated_sources.popitem(last=False)
+            self._repeated_sources[source] = (repeats + 1, time.monotonic() + duration + REPEATED_BLOCK_MEMORY)
+        state.block = SourceBlock(source, time.monotonic() + duration, duration)
         self._blocks_changed()
-        _LOGGER.warning("SIP authentication temporarily blocked source=%s duration=%ss",
-            source, self.policy.auth_block_duration)
+        _LOGGER.warning("SIP authentication temporarily blocked source=%s duration=%ss", source, duration)
         if self.on_source_block is not None:
             try:
-                self.on_source_block(source, self.policy.auth_block_duration)
+                self.on_source_block(source, duration)
             except Exception:
                 _LOGGER.exception("SIP authentication block observer failed")
-        return self.policy.auth_block_duration
 
     def _notify_registration_change(self, username: str, registered: bool) -> None:
         if self.on_registration_change is None:
@@ -883,6 +946,7 @@ class SipRegistrar:
         now = time.time()
         self.nonces = {key: exp for key, exp in self.nonces.items() if exp > now}
         active = set(self.nonces)
+        self._nonce_hosts = {key: host for key, host in self._nonce_hosts.items() if key in active}
         self.nonce_uses = {
             key: value for key, value in self.nonce_uses.items() if key[0] in active
         }
@@ -924,14 +988,15 @@ class SipRegistrar:
         self.nonces[nonce] = time.time() + NONCE_TTL
         if source:
             self.source_nonces[source] = nonce
+            self._nonce_hosts[nonce] = source.partition(":")[2]
         return nonce, (
             f'Digest realm="{REALM}", nonce="{nonce}", algorithm=MD5, qop="auth"'
             f'{", stale=true" if stale else ""}'
         )
 
-    def _valid_nonce(self, nonce: str) -> bool:
+    def _valid_nonce(self, nonce: str, host: str) -> bool:
         self._prune_nonces()
-        return bool(nonce and nonce in self.nonces)
+        return bool(nonce and nonce in self.nonces and self._nonce_hosts.get(nonce, host) == host)
 
     @staticmethod
     def _register_fingerprint(
@@ -961,7 +1026,7 @@ class SipRegistrar:
     ) -> _AuthorizationStatus:
         params = parse_digest_challenge(request.header("Authorization"))
         nonce = params.get("nonce", "")
-        if not self._valid_nonce(nonce):
+        if not self._valid_nonce(nonce, addr[0]):
             return (
                 _AuthorizationStatus.STALE
                 if nonce
@@ -1016,10 +1081,11 @@ class SipRegistrar:
     def authorize_invite(self, request: sip.SipMessage, addr: tuple[str, int],
                          transport: str) -> tuple[SipAccount | None, str, str]:
         """Authenticate an initial INVITE independently of REGISTER bindings."""
-        if self.source_block_remaining(addr[0]):
-            return None, "", sip.make_tag()
         header = request.header("Authorization")
         params = parse_digest_challenge(header)
+        claimant = params.get("username", "") if header else None
+        if self.refusal(claimant, addr, transport) is not None:
+            return None, "", sip.make_tag()
         account = self.accounts.get(params.get("username", "").casefold())
         status = _AuthorizationStatus.INVALID
         if (self.enabled and account is not None and account.enabled and header.lower().startswith("digest ")
@@ -1027,7 +1093,8 @@ class SipRegistrar:
             status = self._check_authorization(request, account, addr, transport)
             if status is _AuthorizationStatus.VALID:
                 return account, "", ""
-        self._failed_authentication(request, addr, transport, status)
+        if self._failed_authentication(request, addr, transport, status, claimant) is not None:
+            return None, "", sip.make_tag()
         source = f"{transport.upper()}:{addr[0]}"
         stale = status is _AuthorizationStatus.STALE
         _, challenge = self._challenge(
@@ -1079,14 +1146,13 @@ class SipRegistrar:
         self.last_sip_event = "REGISTER"
         if not self.enabled or request.method != "REGISTER":
             return self._result(405, "Method Not Allowed")
-        remaining = self.source_block_remaining(addr[0])
-        if remaining:
-            return self._result(403, "Forbidden", (("Retry-After", str(remaining)),))
         try:
             sip.parse_sip_uri(request.uri)
             username = _extract_register_username(request)
         except Exception:
-            return self._result(400, "Bad Request")
+            return self.refusal("", addr, transport) or self._result(400, "Bad Request")
+        if (refused := self.refusal(username, addr, transport)) is not None:
+            return refused
         account = self.accounts.get(username.casefold())
         desk = self._desks.get(username.casefold()) if account is None else None
         if desk is not None and addr[0] == desk.host:
@@ -1094,7 +1160,7 @@ class SipRegistrar:
         source_key = f"{str(transport or '').upper()}:{addr[0]}"
         authorization_status = (
             (_AuthorizationStatus.STALE if (nonce := parse_digest_challenge(
-                request.header("Authorization")).get("nonce")) and not self._valid_nonce(nonce)
+                request.header("Authorization")).get("nonce")) and not self._valid_nonce(nonce, addr[0])
                 else _AuthorizationStatus.INVALID)
             if account is None or not account.enabled
             else self._check_authorization(request, account, addr, transport)
@@ -1118,9 +1184,9 @@ class SipRegistrar:
                         "Check the SIP login and password on the phone",
                         account.roster_name, addr[0],
                     )
-            remaining = self._failed_authentication(request, addr, transport, authorization_status)
-            if remaining:
-                return self._result(403, "Forbidden", (("Retry-After", str(remaining)),))
+            if (refused := self._failed_authentication(
+                    request, addr, transport, authorization_status, username)) is not None:
+                return refused
             stale = authorization_status is _AuthorizationStatus.STALE
             _nonce, challenge = self._challenge(
                 source_key,
@@ -1355,6 +1421,13 @@ class SipRegistrar:
                         or previous_binding.capability_valid_until != updated_binding.capability_valid_until):
                     directory_changed = True
                 next_registrations[key] = updated_binding
+            # A new or renewed contact replaces the others on this connection.
+            # They keep only the lease they were granted.
+            for key, binding in tuple(next_registrations.items()):
+                if (any(contact.expires > 0 for contact in prepared)
+                        and binding.registered_at != registered_at and binding.username.casefold() == wanted
+                        and binding.matches_source(addr[0], addr[1], transport)):
+                    next_registrations[key] = replace(binding, retained_until=0.0)
 
         if desk:
             # Check the final set so a batch may remove and replace its one flow.

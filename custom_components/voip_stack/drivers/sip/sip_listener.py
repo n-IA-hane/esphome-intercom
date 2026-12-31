@@ -58,6 +58,7 @@ from typing import Any, Awaitable, Callable
 from .sip_capture import capture_io, send_sip_datagram
 from .sip_tcp_server import SipTcpServer as _OwnedSipTcpServer
 from .sip_listener_request import (
+    NO_RESPONSE,
     SipFollowUpRequest,
     SipRequestResult,
     accepts_capability_sdp,
@@ -1047,9 +1048,18 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         self._send_response(request, addr, 200, "OK", body=body,
             extra_headers=capability_headers)
 
+    def _ignore_source(self, addr) -> None:
+        """Give a blocked source neither an answer nor a connection to hold."""
+        flow = self.transaction_flow(addr) if self.transaction_flow is not None else None
+        if flow is not None:
+            flow.close()
+
     async def _handle_register(self, request, addr) -> None:
         if self.on_register is not None:
             result = await self.on_register(request, addr, self.signaling_transport)
+            if result.status == NO_RESPONSE:
+                self._ignore_source(addr)
+                return
             raw = sip.build_uas_response(
                 request,
                 int(result.status),

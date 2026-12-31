@@ -17,6 +17,10 @@ from ...core.sip_dialog import SubscriptionDialog
 from ...core.sip_transaction import same_request_transaction, transaction_key
 
 
+# A blocked Internet source gets no response at all.
+NO_RESPONSE = 0
+
+
 @dataclass(frozen=True, slots=True)
 class SipRequestResult:
     """Response from an ingress policy or non-call SIP application."""

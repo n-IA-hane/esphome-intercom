@@ -55,6 +55,20 @@
 - [Choose who gets a favorite](docs/CONTACT_SOURCES.md#keep-favorites-short)
   or [set the keys of a desk phone](docs/PHONE_PROVISIONING.md#follow-an-accounts-favorites).
 
+### Phones on mobile networks and attacks from the Internet
+
+- A smartphone that renews its TCP registration late is no longer shown as
+  offline while its connection is still open. Calls keep reaching it.
+- A registration processed after its connection closed no longer leaves a phone
+  listed that cannot be called.
+- Sign-ins and calls from a blocked Internet address get no reply. An address
+  that goes back to guessing passwords is blocked for twice as long each time, up
+  to 24 hours.
+- Forged packets can no longer get somebody else's address blocked.
+- One phone with a wrong password no longer cuts off the phones that are already
+  registered from the same address.
+- [Guide](docs/ACCOUNTS_AND_CLIENTS.md#switching-networks)
+
 ### Every call button in reach
 
 - Your card opens on your first favorite. Before, it could open on the first

@@ -17,11 +17,23 @@ sent to that editor when it opens and stays masked until you select the eye.
 Clearing the field during an edit keeps the current password. If you save
 a different password, update every client that uses the account.
 
-Repeated wrong passwords can temporarily block all SIP clients sharing a
-source IP. Under **VoIP Stack > Banned IPs**, an administrator can see when
+Repeated wrong passwords temporarily block new SIP sign-ins from that source
+IP. An account that is already registered keeps working on its current
+connection. Under **VoIP Stack > Banned IPs**, an administrator can see when
 each block expires and choose **Unban** after correcting the password.
 Restarting Home Assistant preserves the original deadline and does not
 repeat the alert. A new block after expiry or manual unblocking alerts again.
+
+For addresses outside your local networks:
+
+- Sign-ins and calls from a blocked source get no reply, so the phone reports
+  a timeout instead of a wrong password. A phone on the local network is still
+  told.
+- Each time the same address goes back to guessing passwords, the next block
+  lasts twice as long, up to 24 hours or your configured duration if that is
+  longer. **Unban** or a quiet week starts from the configured duration again.
+- Only an address that received a challenge from VoIP Stack can be blocked.
+  Forged packets cannot block somebody else.
 
 For a dashboard card, select Kitchen in **SIP account** mode.
 For the Android app, see [Companion Phone](USER_GUIDE.md#android-incoming-calls).
@@ -518,6 +530,11 @@ A new registration can be used immediately. SIP Outbound clients that supply
 both an instance ID and a registration ID can replace the matching flow while
 other phones on the same extension stay registered. Ordinary SIP contacts
 remain independent until removed, disconnected or expired.
+
+A smartphone can wake up too late to renew its registration in time. Over
+TCP the phone stays reachable while its connection is open, for up to the
+time it originally asked for plus one minute. Closing the connection removes
+the phone at once. Use TCP for a softphone on a mobile network.
 
 On Linux, TCP keepalives start after 30 seconds of inactivity. A connection
 that stops acknowledging traffic normally closes in about a minute. UDP has

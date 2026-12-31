@@ -16,7 +16,7 @@ from ...core.rtp_payload_map import PayloadMap
 import asyncio
 from dataclasses import replace
 import secrets
-from .sip_listener_request import SipRequestResult, matches_cancel, matches_retransmission as _same_request_transaction
+from .sip_listener_request import NO_RESPONSE, SipRequestResult, matches_cancel, matches_retransmission as _same_request_transaction
 from ...core.codec_capabilities import supports_dahua_pcm
 from ...core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from ...core import sdp, sip, sip_transfer
@@ -582,6 +582,9 @@ class SipIncomingInvites:
 
         initial_invite = self._parse_initial_invite(request, addr, authorize=True)
         if isinstance(initial_invite, SipRequestResult):
+            if initial_invite.status == NO_RESPONSE:
+                self._ignore_source(addr)
+                return
             self._send_response(request, addr, initial_invite.status, initial_invite.reason,
                                 to_tag=initial_invite.to_tag, extra_headers=initial_invite.headers)
             return

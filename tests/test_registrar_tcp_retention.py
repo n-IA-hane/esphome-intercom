@@ -59,6 +59,19 @@ async def test_open_connection_does_not_keep_a_silent_phone_forever(clock):
     assert registrar.next_expiration_at() is None
 
 
+async def test_a_contact_replaced_on_the_same_connection_ends_with_its_lease(clock):
+    registrar = owner()
+    await register(registrar, 1, connected=True, contacts=["<sip:phone@10.0.0.3:5060>"])
+    clock[0] += 60
+    await register(registrar, 2, connected=True, contacts=["<sip:phone@10.0.0.4:5070>"])
+    assert len(registrar.registered_contacts("phone")) == 2
+    # Removing the old contact separately leaves the new one as it is.
+    await register(registrar, 3, connected=True, expires=0, contacts=["<sip:nobody@10.0.0.9>"])
+    clock[0] += 125
+    binding, = registrar.registered_contacts("phone")
+    assert "10.0.0.4" in binding.advertised_contact_uri
+
+
 async def test_retention_never_exceeds_the_configured_maximum_plus_the_margin(clock):
     registrar = owner(configured_registrar_policy(min_expires=60, max_expires=300))
     await register(registrar, 1, expires=86400, connected=True)

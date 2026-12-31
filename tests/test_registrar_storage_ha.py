@@ -102,6 +102,35 @@ async def test_restart_preserves_block_expiry_without_a_second_alert(hass):
         await store.async_close()
 
 
+async def test_restart_remembers_a_repeated_source_and_rejects_invalid_records(hass):
+    from .test_registrar_source_blocks import INTERNET, guess, owner
+
+    blocks = []
+    first = owner(blocks, auth_failure_threshold=1)
+    store = RegistrarLeaseStore(hass, first, "repeat")
+    await store.async_restore()
+    await guess(first, 1)
+    await store.async_close()
+    saved = await store.store.async_load()
+    repeats, until = saved["repeated_sources"][INTERNET[0]]
+    assert repeats == 1 and until > saved["source_blocks"][INTERNET[0]] + 6 * 86400
+    # The block ended while Home Assistant was off. Its history did not.
+    saved["source_blocks"][INTERNET[0]] = time.time() - 1
+    saved["repeated_sources"].update({"bad ip": [2, until], "198.51.100.40": [2], "198.51.100.41": [2, 1.0],
+                                      "198.51.100.42": [0, until], "198.51.100.43": None})
+    await store.store.async_save(saved)
+    second = owner(blocks, auth_failure_threshold=1)
+    store = RegistrarLeaseStore(hass, second, "repeat")
+    await store.async_restore()
+    try:
+        assert list(second.repeated_sources()) == [INTERNET[0]]
+        assert not second.active_source_blocks()
+        assert await guess(second, 2) == 0
+        assert blocks == [(INTERNET[0], 300), (INTERNET[0], 600)]
+    finally:
+        await store.async_close()
+
+
 @pytest.mark.parametrize("enabled", [True, False])
 async def test_only_live_valid_addresses_return_after_restart(hass, enabled):
     current = registrar()

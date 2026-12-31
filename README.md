@@ -411,7 +411,7 @@ Use a VPN for private connections across networks. Direct internet registration 
 <details>
 <summary>What happens when a phone keeps trying the wrong password?</summary>
 
-Home Assistant alerts you when repeated authentication failures block an IP address. Fix the saved password first. An administrator can check the expiry time and lift the block under **VoIP Stack > Banned IPs**. Phones behind the same public address share the block.
+Home Assistant alerts you when repeated authentication failures block an IP address. Fix the saved password first. An administrator can check the expiry time and lift the block under **VoIP Stack > Banned IPs**. Phones already registered from the same public address keep working. An address that goes back to guessing passwords is blocked for longer each time.
 
 <img src="docs/images/sip-authentication-source-blocked.png" width="420" alt="Home Assistant notification for a temporary SIP authentication block on the example address 203.0.113.42">
 

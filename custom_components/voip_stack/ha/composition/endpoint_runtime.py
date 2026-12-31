@@ -144,6 +144,7 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
 
     accounts = _sip_accounts(hass)
     entry = config_entry(hass)
+    remote_address = None
     registrar = SipRegistrar(
         enabled=bool(cfg.get(CONF_REGISTRAR_ENABLED, False)),
         accounts=accounts,
@@ -152,6 +153,8 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
         on_registration_change=_on_registration_change,
         policy=RegistrarPolicy.from_mapping(cfg),
         on_source_block=_on_source_block,
+        is_remote=lambda host: (bool(cfg.get("sip_remote_phones")) and remote_address is not None
+                                and remote_address.is_remote(host)),
     )
     # Call control and its HA projection share one runtime owner.  It remains
     # dark until every listener component has transferred into it.
@@ -182,8 +185,7 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
         async def _on_register(request, addr, transport):
             if application_methods.stopping:
                 return SipRegisterResult(503, "Service Unavailable")
-            remote = bool(cfg.get("sip_remote_phones")) and remote_address is not None and remote_address.is_remote(addr[0])
-            result = await registrar.handle_register(request, addr, transport, remote=remote,
+            result = await registrar.handle_register(request, addr, transport, remote=registrar.is_remote(addr[0]),
                 connected=transport == "TCP" and endpoint.owns_tcp_flow(addr))
             if runtime_data(hass) is not runtime or runtime.sip is not pbx_runtime:
                 return result
@@ -224,7 +226,6 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
             closer=application_methods.stop,
         )
 
-        remote_address = None
         if cfg.get("sip_remote_phones") or cfg.get("sip_ipv6_address"):
             from ..sip.remote_address import RemoteAddress
 
