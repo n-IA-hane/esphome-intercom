@@ -16,7 +16,7 @@ const CONTACT_PHOTO = /^\/api\/voip_stack\/contact_photo\/[\w-]+\/[\w-]+\.jpg$/;
 export const destinationPortraits = typeof HTMLSelectedContentElement !== "undefined" &&
   CSS.supports("appearance", "base-select");
 const { dashboardIconFor } = destinationPortraits
-  ? await import(`./voip-stack-dashboard-model.js${new URL(import.meta.url).search}`) : {};
+  ? await import(`./voip-stack-dashboard-model.js?v=${encodeURIComponent(new URL(import.meta.url).searchParams.get("v") || "dev")}`) : {};
 export { dashboardIconFor };
 
 export function destinationPhoto(url) {
