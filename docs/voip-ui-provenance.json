@@ -1208,15 +1208,6 @@
     "processing": "Browser screenshots of the rendered controls, panels and dialogs.",
     "files": [
       {
-        "path": "docs/images/quick-contacts-dashboard.png",
-        "dimensions": [
-          1688,
-          1144
-        ],
-        "bytes": 625670,
-        "sha256": "805348ce42e07e7a9463ca4ab91a7444e93a77acd52be9d9ddb120c030b5fbed"
-      },
-      {
         "path": "docs/images/phonebook-numbers.png",
         "dimensions": [
           1020,
@@ -1323,6 +1314,17 @@
         ],
         "bytes": 92423,
         "sha256": "4a57db2364749f0df7483196aa9b8052468d96c25733379808e5322831dbbf90"
+      }
+    ],
+    "historical_superseded_files": [
+      {
+        "path": "docs/images/quick-contacts-dashboard.png",
+        "dimensions": [
+          1688,
+          1144
+        ],
+        "bytes": 625670,
+        "sha256": "805348ce42e07e7a9463ca4ab91a7444e93a77acd52be9d9ddb120c030b5fbed"
       }
     ]
   },
@@ -1449,6 +1451,98 @@
         ],
         "bytes": 278657,
         "sha256": "6959604ae74afebf4f4e997703c0eaf61925d22f318d47e2b50d8f14b8135d4e"
+      }
+    ]
+  },
+  "studio_favorites_and_caller_photo": {
+    "captured_on": "2026-12-31",
+    "source_commit": "d90135199194880763dd45ea04ec3c3b6d6ce269",
+    "theme": "Frosted Glass Dark",
+    "source": "Home Assistant 2026.12.3 with the theme wallpaper and the VoIP Stack cards in Chromium.",
+    "presentation": "Studio uses fictional contacts, call states and the Raven and n-IA-hane portraits. The browser opened the SIP card's native Favorites picker. The incoming call is an example.",
+    "processing": "Original browser captures at double pixel density. The Dashboard was rendered separately at wide and narrow widths.",
+    "files": [
+      {
+        "path": "docs/images/quick-contacts-dashboard.png",
+        "dimensions": [
+          1608,
+          1048
+        ],
+        "bytes": 718348,
+        "sha256": "28aba2b6e1700fc3824addc211726800b5e605735ca58569471fc71a4bbbdc1a"
+      },
+      {
+        "path": "docs/images/quick-contacts-dashboard-mobile.png",
+        "dimensions": [
+          908,
+          1426
+        ],
+        "bytes": 583318,
+        "sha256": "3cbc5f75428f6ea40898fa576d19bc47c8d053c865b5ab655c2ed5c2e079ff51"
+      },
+      {
+        "path": "docs/images/phone-cards/sip-favorites.png",
+        "dimensions": [
+          780,
+          1076
+        ],
+        "bytes": 267363,
+        "sha256": "9ac0f24229d39f94e6bf27f7aaab2e236e524dd7ca2ac5f68d59f27ee6dbcd00"
+      },
+      {
+        "path": "docs/images/phone-cards/raven-calling-studio.png",
+        "dimensions": [
+          780,
+          1076
+        ],
+        "bytes": 364210,
+        "sha256": "24349374ede7408dc9d02e081818bf4bb5a6d3b31f937ec422f36cb4b0ad677c"
+      }
+    ]
+  },
+  "reception_call_pickup": {
+    "captured_on": "2026-12-31",
+    "source_commit": "d90135199194880763dd45ea04ec3c3b6d6ce269",
+    "theme": "Frosted Glass Dark",
+    "source": "Home Assistant 2026.12.3 with the theme wallpaper and the VoIP Stack cards in Chromium.",
+    "presentation": "In an isolated PBX, Front Door called Raven while n-IA-hane was talking to Workshop. Reception took the ringing call with Pick up in the Dashboard. Test tones reached the browser and the Baresip caller. The other call stayed connected. Names and numbers are fictional. Open Door and Courier are configured favorites. No lock or external line was used.",
+    "processing": "Original browser captures at double pixel density. The Dashboard was rendered separately at wide and narrow widths.",
+    "files": [
+      {
+        "path": "docs/images/phone-cards/reception-pickup.png",
+        "dimensions": [
+          2232,
+          1450
+        ],
+        "bytes": 1051925,
+        "sha256": "fa880330a88aad71ab3766537610cce88702eda58f1fd2f79b898dbcafe2ef49"
+      },
+      {
+        "path": "docs/images/phone-cards/reception-pickup-mobile.png",
+        "dimensions": [
+          904,
+          2206
+        ],
+        "bytes": 740924,
+        "sha256": "72612da7ddfd77bc0b01b24fe2bf99488af7eb38fe5dc53cb5f94452d8611ebd"
+      },
+      {
+        "path": "docs/images/phone-cards/reception-connected.png",
+        "dimensions": [
+          2232,
+          1666
+        ],
+        "bytes": 1104793,
+        "sha256": "db151d7395df2e3849c3fb2f12cfdfbcdb9a1952094ef2aebcfdb0560fe956b8"
+      },
+      {
+        "path": "docs/images/phone-cards/reception-connected-mobile.png",
+        "dimensions": [
+          904,
+          2700
+        ],
+        "bytes": 761466,
+        "sha256": "691fea53799cea61821d4583c662947a39cd47db6529e4b0ab03b4ddf763db98"
       }
     ]
   }

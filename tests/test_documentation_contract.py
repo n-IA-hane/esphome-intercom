@@ -48,6 +48,7 @@ CURRENT_SERVICE_DOCS = (
 MARKDOWN_LINK = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
 HTML_IMAGE = re.compile(r"<img\b[^>]*\bsrc=[\"']([^\"']+)", re.IGNORECASE)
+HTML_SOURCE_SET = re.compile(r"<source\b[^>]*\bsrcset=[\"']([^\"']+)", re.IGNORECASE)
 YAML_FENCE = re.compile(r"```ya?ml\s*\n(.*?)```", re.DOTALL)
 MARKDOWN_HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*$", re.MULTILINE)
 YAML_EXAMPLES = tuple(sorted((ROOT / "examples").glob("*.yaml")))
@@ -208,6 +209,13 @@ def test_every_documentation_image_is_embedded() -> None:
         text = document.read_text()
         for target in (*MARKDOWN_IMAGE.findall(text), *HTML_IMAGE.findall(text)):
             embedded.add(Path(urlsplit(target).path).name)
+        for sources in HTML_SOURCE_SET.findall(text):
+            for candidate in sources.split(","):
+                url = urlsplit(candidate.strip().split()[0])
+                if not url.scheme and not url.netloc:
+                    image = document.parent / unquote(url.path)
+                    assert image.is_file(), f"Missing responsive image in {document.name}: {url.path}"
+                    embedded.add(image.name)
         # GitHub displays GIFs inline, but MP4 previews need a video link.
         for match in MARKDOWN_LINK.finditer(text):
             if match[0].startswith("!"):

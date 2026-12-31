@@ -8,9 +8,21 @@ VoIP Stack is an independent, open-source SIP phone system (PBX) that runs insid
 
 **[Install](#install) · [First call](#make-your-first-call) · [Cards](#cards-dashboard-and-call-popups) · [Contacts](#one-phonebook-different-favorites) · [Office calls](#run-it-like-an-office-pbx) · [ESP phones](#build-a-phone-with-esphome) · [ESP mirror](#use-an-esp-touchscreen-from-home-assistant) · [Hardware](#supported-hardware) · [Guides](#find-the-task-you-need)**
 
-![VoIP Dashboard with a ringing kitchen phone, an active call, a caller on hold and contacts](docs/images/voip-dashboard-desktop.png)
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/images/quick-contacts-dashboard-mobile.png">
+  <img src="docs/images/quick-contacts-dashboard.png" width="100%" alt="Studio sees the front door ringing Raven, n-IA-hane talking to Support with a customer on hold, and Kitchen available. Raven's tile offers Pick up.">
+</picture>
 
-*VoIP Dashboard in Home Assistant. The front door is ringing, another call is on hold and you can see who's free to answer. The calls and names are examples.*
+**Raven's phone is ringing upstairs.** Tap **Pick up** on the blue tile to answer the door from Studio.
+
+On a smaller screen, the **SIP account** card keeps your favorites in the same order. Choose a name and press **Call**. When Raven calls back, you'll recognize that face.
+
+<p align="center">
+  <img src="docs/images/phone-cards/sip-favorites.png" width="350" alt="Studio's SIP card with Favorites open. Raven and n-IA-hane have portraits, followed by Kitchen, Open Gate and Announcements.">
+  <img src="docs/images/phone-cards/raven-calling-studio.png" width="350" alt="Incoming call from Raven on extension 102 with the caller photo between Answer and Decline.">
+</p>
+
+*Home Assistant with Frosted Glass Dark and fictional calls. Browsers that support pictures in the Favorites menu show the contact photos there too.*
 
 <a id="one-home-every-phone"></a>
 
@@ -116,7 +128,7 @@ Each phone negotiates its own format. For example, an ESP can play 48 kHz audio 
 
 Choose **Calling phone** first. The tiles tell you who is available, who is ringing and who is already talking. See Kitchen ringing with the front door while you're at your desk? Use **Pick up** on its tile when available. Put the caller on hold, find a colleague and transfer the call from the same view.
 
-The [dashboard at the top](#voip-stack-for-home-assistant-and-esphome) uses a **Panel (single card)** view. Choose a SIP account to talk through the browser or an ESP phone to use its microphone and speaker.
+For a full-screen [Dashboard like the one above](#voip-stack-for-home-assistant-and-esphome), use a **Panel (single card)** view. Choose a SIP account to talk through the browser or an ESP phone to use its microphone and speaker.
 
 <details>
 <summary>See the dashboard in the Companion app</summary>
@@ -200,10 +212,6 @@ In the phone card's **Options > Favorites**, drag the numbers into order and sav
 
 Raven's calling. Mina can take it, Igor is busy, and the gate can wait. Link a Home Assistant person or upload a picture in **Contacts**. A compatible handset can show the [caller's photo](docs/LDAP_PHONES.md#contact-photos) while ringing. Busy Lamp Field (BLF) keys show the status of colleagues you monitor.
 
-<p align="center">
-  <img src="docs/images/quick-contacts-dashboard.png" width="610" alt="Studio sees the front door ringing in Kitchen and can pick it up. Office is on a call and Reception is offline.">
-</p>
-
 ### What stays in the directory when a phone goes offline?
 
 The contact stays put. You can still look up the person's other numbers. Three separate services keep a desk phone up to date.
@@ -219,6 +227,29 @@ The contact stays put. You can still look up the person's other numbers. Three s
 A customer asks for Sales. The person you need is on another call, the courier is at the door and the only free phone is in the next room.
 
 ![An office receptionist answering a desk phone beside a Home Assistant switchboard](docs/images/voip-stack-office.png)
+
+**You're covering Reception.** The courier rings the bell. **Front Door** turns orange and Raven's tile turns blue. You can see who's calling and whose phone is ringing. n-IA-hane is talking to the workshop, Mina is free and Victor is offline.
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/images/phone-cards/reception-pickup-mobile.png">
+  <img src="docs/images/phone-cards/reception-pickup.png" width="100%" alt="Reception dashboard with four live extension states, Pick up on Raven, two queues, a ring group, a conference, the door station, Open Door, an outside number and the phonebook.">
+</picture>
+
+Press **Pick up** on Raven's tile. You're talking to the visitor. Raven's phone stops ringing and the workshop call carries on.
+
+<details>
+<summary>See the same desk after pickup</summary>
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/images/phone-cards/reception-connected-mobile.png">
+  <img src="docs/images/phone-cards/reception-connected.png" width="100%" alt="Reception is now in a call with Front Door. Raven is available again and n-IA-hane is still talking to Workshop.">
+</picture>
+
+*We tried this in an isolated Home Assistant setup with a browser at Reception and SIP software phones. We checked audio both ways. The names and numbers are fictional.*
+
+</details>
+
+**Sales Queue** and **Support Queue** sit alongside your colleagues. Step away for lunch? Pause your queue membership in the phone card's settings. **Courier** dials a saved outside number through a provider line. To make **Open Door** work, connect that [automation contact](docs/AUTOMATION_DIALPLAN.md#automation-contacts) to your lock in Home Assistant.
 
 <a id="put-the-caller-through"></a>
 <a id="park-here-continue-over-there"></a>

@@ -110,7 +110,17 @@ weekends. You can put both numbers on the same screen.
 3. Look at the Dashboard. The first entry is the first tile. Your other cards
    on this account use the same order, subject to their display filters.
 
-<img src="images/quick-contacts-dashboard.png" width="760" alt="The Dashboard shows favorites in the selected order">
+<picture>
+  <source media="(max-width: 700px)" srcset="images/quick-contacts-dashboard-mobile.png">
+  <img src="images/quick-contacts-dashboard.png" width="760" alt="The first two favorites on Studio's Dashboard are Raven and n-IA-hane, followed by Kitchen, Open Gate and Announcements.">
+</picture>
+
+On Studio's SIP card, open **Favorites**. Raven and n-IA-hane appear first
+here too. Choose Raven to see the selected extension, then press **Call**.
+Browsers that support pictures in menus show the same contact photos.
+Other browsers list the names and numbers as text.
+
+<img src="images/phone-cards/sip-favorites.png" width="350" alt="The SIP card with Raven selected and the same five favorites in order.">
 
 **Who sees my changes?** Everyone sharing this SIP account sees your
 stars and their order. Removing Paige's mobile leaves her work number
