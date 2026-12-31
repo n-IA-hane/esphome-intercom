@@ -126,13 +126,13 @@ def test_exact_assist_device_id_selects_the_originating_voip_endpoint(monkeypatc
 def test_call_intent_uses_the_origin_device_and_preserves_ha_context(monkeypatch) -> None:
     module = _load_assist_intents(monkeypatch)
     hass = types.SimpleNamespace(services=_Services())
-    intent_obj = _Intent(hass, target="Daniele")
+    intent_obj = _Intent(hass, target="Elena")
 
     async def origin(_intent):
         return {"device_id": "esp-device", "name": "Kitchen", "route_id": "kitchen"}
 
     async def resolve(_hass, _target):
-        return module.ContactResolution(canonical="Daniele", source="phonebook")
+        return module.ContactResolution(canonical="Elena", source="phonebook")
 
     monkeypatch.setattr(module, "_origin_device", origin)
     monkeypatch.setattr(module, "_resolve_contact_or_area", resolve)
@@ -140,12 +140,12 @@ def test_call_intent_uses_the_origin_device_and_preserves_ha_context(monkeypatch
 
     response = asyncio.run(module.VoipCallIntentHandler().async_handle(intent_obj))
 
-    assert response.speech == "Calling Daniele."
+    assert response.speech == "Calling Elena."
     assert hass.services.calls == [
         (
             "voip_stack",
             "call",
-            {"destination": "Daniele", "device_id": "esp-device"},
+            {"destination": "Elena", "device_id": "esp-device"},
             {"blocking": True, "context": intent_obj.context},
         )
     ]

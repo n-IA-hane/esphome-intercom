@@ -103,7 +103,7 @@ def test_softphone_runner_accepts_an_isolated_inbound_peer() -> None:
             sys.executable,
             "-c",
             "import sys; sys.path.insert(0, 'tools'); import browser_phone_matrix as m; "
-            "print(m.WILDIX_CONFIG); print(m.INBOUND_TARGET)",
+            "print(m.TRUNK_PEER_CONFIG); print(m.INBOUND_TARGET)",
         ],
         cwd=ROOT,
         env=env,

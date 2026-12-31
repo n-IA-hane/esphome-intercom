@@ -27,7 +27,7 @@ def destination_panel(page):
         ]});
         handlers.list = async () => ({total: 2, items: [
             {...fixtures.desk, id: "office", subentry_id: "office-id", kind: "native",
-             display_name: "Annunci ufficio", extension: "7998", directory_visibility: mode,
+             display_name: "Announcements", extension: "7998", directory_visibility: mode,
              shared: mode !== "hidden" && !viewers.length, visible_to: viewers},
             {...fixtures.desk, source_id: "directory", subentry_id: "", kind: "service"}
         ]});

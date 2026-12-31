@@ -407,10 +407,10 @@ def test_application_caller_cannot_answer_or_ring_and_next_incoming_remains_answ
 
     page = popup_page
     page.evaluate("""() => {
-      phone={...phone,kind:'sip_account',endpoint_id:'sip:tecnodata',name:'Tecnodata'};
+      phone={...phone,kind:'sip_account',endpoint_id:'sip:reception',name:'Reception'};
       current={...current,endpoint_id:phone.endpoint_id,kind:phone.kind,can_answer:false};
       hass.states['sensor.voip_phonebook']={state:'ready',attributes:{roster_json:JSON.stringify([
-        {id:'office_announcements',name:'Annunci ufficio',ha_bridge:true,
+        {id:'office_announcements',name:'Announcements',ha_bridge:true,
           metadata:{virtual_endpoint:'automation'}}])}};
       localStorage.setItem('voip_ringtone_'+phone.device_id,'true');
     }""")
@@ -421,12 +421,12 @@ def test_application_caller_cannot_answer_or_ring_and_next_incoming_remains_answ
       card.setConfig({mode:'sip_account',device_id:phone.device_id});
       document.body.append(card);root.provideHass(card);
     }""")
-    page.wait_for_function("card._accountSnapshot?.endpoint_id==='sip:tecnodata'")
+    page.wait_for_function("card._accountSnapshot?.endpoint_id==='sip:reception'")
     page.evaluate("""() => {
       push({state:'ringing',call_id:'application-source',direction:'outgoing',role:'caller',
-        owner:'automation',caller:'Tecnodata',callee:'Annunci ufficio',peer_name:'Annunci ufficio',
+        owner:'automation',caller:'Reception',callee:'Announcements',peer_name:'Announcements',
         can_answer:false,auto_answer:true});
-      history.pushState({},'','/?voip_answer=1&voip_endpoint=sip%3Atecnodata&voip_call_id=application-source');
+      history.pushState({},'','/?voip_answer=1&voip_endpoint=sip%3Areception&voip_call_id=application-source');
       window.dispatchEvent(new CustomEvent('location-changed'));
     }""")
     expect(page.get_by_role("button", name="Hang up call", exact=True)).to_be_visible()
@@ -436,7 +436,7 @@ def test_application_caller_cannot_answer_or_ring_and_next_incoming_remains_answ
     # Options deliberately covers the standalone call plane. Its underlying
     # action remains Hang up when the user returns to the call.
     assert page.evaluate("card._els.hangupBtn.hidden") is False
-    assert page.evaluate("card._els.statusText.textContent") == "Annunci ufficio is ringing..."
+    assert page.evaluate("card._els.statusText.textContent") == "Announcements is ringing..."
     page.evaluate("""async () => {
       await card._answer();await card._decline();await card._tryAutoAnswer();card.consumePhoneAnswerLink();
       for(const action of ['answer','decline']) {
@@ -478,7 +478,7 @@ def test_application_caller_cannot_answer_or_ring_and_next_incoming_remains_answ
       window.prepares=[];
       __voipStackEngine.prepareAudioCall=async options=>{prepares.push(options.needsMicrophone);};
       push({state:'ringing',call_id:'genuine-incoming',direction:'incoming',role:'callee',
-        owner: 'browser_phone',caller:'Front door',callee:'Tecnodata',peer_name:'Front door',
+        owner: 'browser_phone',caller:'Front door',callee:'Reception',peer_name:'Front door',
         can_answer:true,auto_answer:false,audio_direction:direction});
     }""", audio_direction)
     page.wait_for_function("!!__voipStackPopup.dialog?._dialog.open")
@@ -494,7 +494,7 @@ def test_application_caller_cannot_answer_or_ring_and_next_incoming_remains_answ
 def mount_dashboard(page):
     """Use the real Dashboard, embedded card and engine, controlling only HA I/O."""
     page.evaluate("""async () => {
-      phone={...phone,kind:'sip_account',endpoint_id:'sip:tecnodata',name:'Tecnodata'};
+      phone={...phone,kind:'sip_account',endpoint_id:'sip:reception',name:'Reception'};
       current={...current,endpoint_id:phone.endpoint_id,kind:phone.kind,can_answer:false};
       window.phoneRevision=1;
       window.ownerPhone={...phone,state:'idle',availability:'available',calls:[]};
@@ -511,13 +511,13 @@ def mount_dashboard(page):
           item.callback({kind:'delta',revision:phoneRevision,phones:[ownerPhone]});
       };
       hass.states['sensor.voip_phonebook']={state:'ready',attributes:{roster_json:JSON.stringify([
-        {id:'office_announcements',name:'Annunci ufficio',ha_bridge:true,
+        {id:'office_announcements',name:'Announcements',ha_bridge:true,
           metadata:{virtual_endpoint:'automation'}}])}};
       await import('/voip-stack-card.js');await import('/voip-stack-dashboard-card.js');
       window.dashboard=document.createElement('voip-stack-dashboard-card');
       dashboard.setConfig({device_id:phone.device_id});document.body.append(dashboard);root.provideHass(dashboard);
     }""")
-    page.wait_for_function("dashboard._phoneView?._accountSnapshot?.endpoint_id==='sip:tecnodata'&&dashboard._store.ready")
+    page.wait_for_function("dashboard._phoneView?._accountSnapshot?.endpoint_id==='sip:reception'&&dashboard._store.ready")
 
 
 @pytest.mark.parametrize("language,reason,origin,shown", [
@@ -575,9 +575,9 @@ def test_dashboard_real_embedded_phone_keeps_application_caller_outgoing(popup_p
     mount_dashboard(page)
     page.evaluate("""() => {
       push({state:'ringing',call_id:'application-source',generation:1,direction:'outgoing',role:'caller',owner:'automation',
-        caller:'Tecnodata',callee:'Annunci ufficio',peer_name:'Annunci ufficio',can_answer:false,auto_answer:true});
+        caller:'Reception',callee:'Announcements',peer_name:'Announcements',can_answer:false,auto_answer:true});
       pushOwner({state:'calling',calls:[{id:'application-source',state:'early',direction:'outgoing',
-        peer_name:'Annunci ufficio',generation:1}]});
+        peer_name:'Announcements',generation:1}]});
     }""")
     dashboard = page.locator("voip-stack-dashboard-card")
     expect(dashboard.get_by_role("button", name="Answer", exact=True)).to_be_hidden()
@@ -590,13 +590,13 @@ def test_dashboard_real_embedded_phone_keeps_application_caller_outgoing(popup_p
     expect(embedded.get_by_role("button", name="Decline", exact=True)).to_be_hidden()
     assert page.evaluate("dashboard._phoneView._els.hangupBtn.hidden") is False
     expect(dashboard.get_by_role("button", name="Hang up", exact=True)).to_be_visible()
-    assert page.evaluate("dashboard._phoneView._els.statusText.textContent") == "Annunci ufficio is ringing..."
+    assert page.evaluate("dashboard._phoneView._els.statusText.textContent") == "Announcements is ringing..."
     assert page.evaluate("mics") == 0
     assert page.evaluate("services") == []
     assert page.evaluate("__voipStackEngine._ringtoneRequests.size") == 0
     page.evaluate("""() => {
       push({state:'ringing',call_id:'genuine-incoming',generation:2,direction:'incoming',role:'callee',owner: 'browser_phone',
-        caller:'Customer',callee:'Tecnodata',peer_name:'Customer',can_answer:true,auto_answer:false});
+        caller:'Customer',callee:'Reception',peer_name:'Customer',can_answer:true,auto_answer:false});
       pushOwner({state:'ringing',calls:[{id:'genuine-incoming',state:'early',direction:'incoming',
         peer_name:'Customer',generation:2}]});
     }""")

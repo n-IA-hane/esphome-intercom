@@ -1230,7 +1230,7 @@ class GroupCallMatrixTest(unittest.TestCase):
 
         no_trunk = pbx.call_trunk("Casa", "+12025550100")
         self.assertEqual(no_trunk.state, UNAVAILABLE)
-        pbx.add_trunk("Wildix", "+")
+        pbx.add_trunk("Provider", "+")
         via_trunk = pbx.call_trunk("Casa", "+12025550100")
         self.assertEqual(via_trunk.state, IN_CALL)
         self.assertEqual(via_trunk.winner, "trunk")

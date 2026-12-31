@@ -52,7 +52,7 @@ EXECUTOR_JOBS = {
     "p4": "hil-p4",
     "sipp": "peer-live",
     "software-replay": "software-full",
-    "wildix": "peer-live",
+    "external-pbx": "peer-live",
     "fusion": "peer-live",
     "ws3": "hil-s3",
 }

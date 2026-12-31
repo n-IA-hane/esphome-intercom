@@ -21,8 +21,8 @@ def test_lab_paths_require_an_explicit_root_or_override(monkeypatch, tmp_path):
 
 def test_configured_paths_preserve_explicit_profile_priority(monkeypatch, tmp_path):
     monkeypatch.setenv("INBOUND_CALLER_CONFIG", str(tmp_path / "caller"))
-    monkeypatch.setenv("WILDIX_CONFIG", str(tmp_path / "fallback"))
-    assert configured_path("INBOUND_CALLER_CONFIG", "WILDIX_CONFIG") == tmp_path / "caller"
+    monkeypatch.setenv("TRUNK_PEER_CONFIG", str(tmp_path / "fallback"))
+    assert configured_path("INBOUND_CALLER_CONFIG", "TRUNK_PEER_CONFIG") == tmp_path / "caller"
 
 
 def test_explicit_token_file_does_not_require_browser_credentials(tmp_path):

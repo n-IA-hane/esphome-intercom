@@ -74,7 +74,7 @@ while video-capable endpoints retain initial video and audio-first video
 renegotiation.
 
 The final candidate passed 1661 Python tests, 4 deselected tests, 140 subtests
-and 88 Home Assistant runtime tests. A deployed Wildix call completed the
+and 88 Home Assistant runtime tests. A deployed trunk call completed the
 standard challenge flow, ringing, answer, ACK and BYE with the provider identity
 in `From` and a separate local `Contact`. Real WS3 and P4 calls both reached
 `in_call`, returned to `idle`, and restored the original P4 auto-answer setting.

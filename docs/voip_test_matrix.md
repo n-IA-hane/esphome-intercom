@@ -245,7 +245,7 @@ snapshots.
   menu forward and fallback.
 - A caller that dials a numeric extension receives the selected endpoint's
   canonical name through connected identity when RFC 4916 is supported.
-- A Wildix-routed call delivers `0123456789*#` in order through the negotiated
+- A trunk call delivers `0123456789*#` in order through the negotiated
   DTMF transport, with every digit visible in the HA event and automation log.
 - P4 H.264 and JPEG profiles each complete incoming and outgoing audio/video
   calls with bidirectional media, clean BYE/CANCEL handling and no audio gaps.
@@ -276,7 +276,7 @@ snapshots.
   cancellation during the DTMF window.
 
 The real matrix must also include registered SIP client to HA, HA to registered
-client, registered client to registered client, Wildix to HA, Wildix to P4 and
+client, registered client to registered client, trunk to HA, trunk to P4 and
 the reverse directions supported by each endpoint. Video-capable legs verify
 both direct codec relay and the bounded H.264/JPEG fallback. Audio-only legs
 must remain audio-only.

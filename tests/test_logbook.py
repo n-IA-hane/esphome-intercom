@@ -251,8 +251,8 @@ def test_failure_is_readable_and_sip_uri_is_compact() -> None:
 
 def test_sips_party_is_reduced_to_its_human_identity() -> None:
     assert logbook._party(
-        {"caller": "sips:daniele@pbx.example;transport=tls"}, "caller"
-    ) == "daniele"
+        {"caller": "sips:elena@pbx.example;transport=tls"}, "caller"
+    ) == "elena"
 
 
 def test_incoming_call_prefers_local_phone_name_over_dialed_extension() -> None:

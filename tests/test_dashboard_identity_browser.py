@@ -50,7 +50,7 @@ def test_dashboard_updates_photos_and_device_after_forwarding(dashboard_page):
           node.scrollWidth<=node.clientWidth;
       });
     }""")
-    set_party(page, 2, "Daniele", " daniele ", prefix + "new.jpg", endpoint="reception")
+    set_party(page, 2, "Elena", " elena ", prefix + "new.jpg", endpoint="reception")
     page.locator(".owner-call-icon img[src$='new.jpg']").wait_for()
     assert page.locator(".call-device").is_hidden()
     assert page.locator(".call-number").is_hidden()

@@ -38,7 +38,7 @@ except ModuleNotFoundError:
 
 
 HA_BASE = os.environ.get("HA_BASE", "http://127.0.0.1:18123").rstrip("/")
-WILDIX_CONFIG = configured_path("WILDIX_CONFIG")
+TRUNK_PEER_CONFIG = configured_path("TRUNK_PEER_CONFIG")
 OLD_AUTOMATION = "automation.voip_ha_non_risponde_inoltra_ad_assist"
 INBOUND_AUTOMATION = "automation.voip_inbound_trunk_to_rg_casa"
 ROUTE_AUTOMATION_ID = "lab_voip_route_override_matrix"
@@ -147,13 +147,13 @@ class BareSip:
 
     def __init__(
         self,
-        config: Path | None = WILDIX_CONFIG,
+        config: Path | None = TRUNK_PEER_CONFIG,
         *,
         wait_registered: bool = True,
         working_dir: Path | None = None,
     ) -> None:
         if config is None:
-            raise ValueError("set an explicit bareSIP profile or WILDIX_CONFIG")
+            raise ValueError("set an explicit bareSIP profile or TRUNK_PEER_CONFIG")
         capture_dir = working_dir if working_dir is not None else TEST_CAPTURE_DIR
         capture_dir.mkdir(parents=True, exist_ok=True)
         self.master, slave = pty.openpty()

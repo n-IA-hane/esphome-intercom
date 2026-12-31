@@ -208,7 +208,7 @@ def test_peer_live_wrapper_requires_explicit_policy_endpoint(
     assert "fusion_trunk_called_number_routes_to_esp" in wrapper
     assert 'FUSION_DID_PROFILE' in wrapper
     assert '--require-route-kind fusion' in wrapper
-    assert 'WILDIX_CONFIG' not in wrapper
+    assert 'TRUNK_PEER_CONFIG' not in wrapper
     assert 'deploy_ha_voip_stack.sh' not in wrapper
 
 

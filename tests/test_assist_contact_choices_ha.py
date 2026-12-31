@@ -244,9 +244,9 @@ async def test_receptionist_transfer_schema_does_not_offer_or_accept_number_type
 @pytest.mark.parametrize("owner", ["bedroom1", "bedroom0"])
 async def test_visible_first_name_uses_the_callers_own_directory(office, owner):
     viewer = phone_subentry_by_endpoint_id(office.entry, owner)
-    publish(office, [ContactNumber(CELL, label="cell")], name="Chiara Esempio",
+    publish(office, [ContactNumber(CELL, label="cell")], name="Giulia Esempio",
             share_override="share", visible_to=(viewer.subentry_id,))
-    result = await invoke(office, "Chiara", number_type="mobile")
+    result = await invoke(office, "Giulia", number_type="mobile")
     if owner == "bedroom1":
         assert result == {"status": "connected"}
         assert sip.parse_sip_uri(office.phones[0].invites[-1].uri).user == CELL
@@ -256,11 +256,11 @@ async def test_visible_first_name_uses_the_callers_own_directory(office, owner):
 
 
 async def test_same_first_name_requires_surname_even_with_different_number_types(office):
-    publish(office, [ContactNumber(CELL, label="cell")], name="Chiara Esempio")
-    publish(office, [ContactNumber(HOME, label="home")], name="Chiara Rossi", identity="other")
-    assert (await invoke(office, "Chiara", number_type="mobile"))["error"] == "ambiguous_contact"
+    publish(office, [ContactNumber(CELL, label="cell")], name="Giulia Esempio")
+    publish(office, [ContactNumber(HOME, label="home")], name="Giulia Rossi", identity="other")
+    assert (await invoke(office, "Giulia", number_type="mobile"))["error"] == "ambiguous_contact"
     assert not any(phone.invites for phone in office.phones)
-    assert await invoke(office, "Chiara Esempio", number_type="mobile") == {"status": "connected"}
+    assert await invoke(office, "Giulia Esempio", number_type="mobile") == {"status": "connected"}
 
 
 @pytest.mark.parametrize(("kind", "expected"), [("work", WORK), ("extension", "bedroom0")])
@@ -301,10 +301,10 @@ async def test_no_answer_returns_to_the_same_conversation_without_starting_a_dup
         await asyncio.gather(task, return_exceptions=True)
 
 
-@pytest.mark.parametrize("text", ["Chiama Chiara al cellulare", "Mi passi Chiara al cellulare"])
+@pytest.mark.parametrize("text", ["Chiama Giulia al cellulare", "Mi passi Giulia al cellulare"])
 async def test_italian_transfer_chooses_requested_type_over_explicit_preference(office, text):
     publish(office, [ContactNumber(HOME, label="home", preferred=True),
-                     ContactNumber(CELL, label="cell")], name="Chiara Esempio")
+                     ContactNumber(CELL, label="cell")], name="Giulia Esempio")
     result = await async_converse(office.hass, text, None, office.context, language="it")
     assert CELL not in str(result.response.as_dict())
     assert sip.parse_sip_uri(office.phones[0].invites[-1].uri).user == CELL
@@ -447,8 +447,8 @@ async def test_same_kind_prefers_only_an_explicitly_selected_number(office):
 @pytest.mark.parametrize("reply,expected", [("il primo", CELL), ("il secondo", WORK)])
 async def test_two_public_mobiles_ask_once_and_dial_only_the_spoken_choice(office, reply, expected):
     publish(office, [ContactNumber(HOME, label="cell", private=True), ContactNumber(CELL, label="cell"),
-                     ContactNumber(WORK, label="cell")], linked=True, name="Chiara Esempio")
-    response = await async_converse(office.hass, "Chiama Chiara al cellulare", None, office.context, language="it")
+                     ContactNumber(WORK, label="cell")], linked=True, name="Giulia Esempio")
+    response = await async_converse(office.hass, "Chiama Giulia al cellulare", None, office.context, language="it")
     speech = response.response.speech["plain"]["speech"].casefold()
     assert "primo" in speech and "secondo" in speech
     assert not any(c.isdigit() for c in speech)
@@ -513,8 +513,8 @@ async def test_an_edit_revokes_a_pending_number_question(office):
 @pytest.mark.parametrize("linked", [False, True])
 async def test_imported_card_calls_the_extension_or_asks_but_never_assumes_a_mobile(office, linked):
     publish(office, [ContactNumber(CELL, label="cell"), ContactNumber(HOME, label="home")],
-            linked=linked, directory_only=True, name="Chiara Esempio")
-    ask = await async_converse(office.hass, "Chiama Chiara", None, office.context, language="it")
+            linked=linked, directory_only=True, name="Giulia Esempio")
+    ask = await async_converse(office.hass, "Chiama Giulia", None, office.context, language="it")
     text = ask.response.speech["plain"]["speech"]
     if linked:
         assert CELL not in text and sip.parse_sip_uri(office.phones[0].invites[-1].uri).user == "bedroom0"
@@ -522,7 +522,7 @@ async def test_imported_card_calls_the_extension_or_asks_but_never_assumes_a_mob
     assert all(kind in text for kind in ("cellulare", "casa")) and "interno" not in text and "ufficio" not in text
     assert CELL not in text and HOME not in text
     assert not any(phone.invites for phone in office.phones)
-    assert await invoke(office, "Chiara", number_type="mobile") == {"status": "connected"}
+    assert await invoke(office, "Giulia", number_type="mobile") == {"status": "connected"}
     assert sip.parse_sip_uri(office.phones[0].invites[-1].uri).user == CELL
 
 

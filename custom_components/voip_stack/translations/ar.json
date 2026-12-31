@@ -137,7 +137,7 @@
       },
       "assist": {
         "title": "الرقم الداخلي للمساعد الصوتي",
-        "description": "اختر الرقم الداخلي SIP ومسار Assist في Home Assistant المستخدمين للمكالمات الهاتفية. عند تفعيل تفاصيل المكالمة المتقدمة، يبدأ VoIP Stack المحادثة برسالة مستخدم مثل `Incoming SIP call from \"Daniele\".` اضبط سلوك الهاتف في حقل Instructions أو prompt الخاص بوكيل المحادثة المحدد ضمن Settings > Devices & services > تكامل الوكيل > Configure. مثال على التعليمات: `When you receive a message beginning with \"Incoming SIP call from\", treat it as a live phone call. Greet the caller once, act as a concise receptionist, and do not repeat their name in every reply.` المزاج الودي: `During SIP calls, sound cheerful and informal while remaining concise and helpful.` المزاج السيئ: `Hi. I don't give a s**t, so please go f**k yourself.`",
+        "description": "اختر الرقم الداخلي SIP ومسار Assist في Home Assistant المستخدمين للمكالمات الهاتفية. عند تفعيل تفاصيل المكالمة المتقدمة، يبدأ VoIP Stack المحادثة برسالة مستخدم مثل `Incoming SIP call from \"Elena\".` اضبط سلوك الهاتف في حقل Instructions أو prompt الخاص بوكيل المحادثة المحدد ضمن Settings > Devices & services > تكامل الوكيل > Configure. مثال على التعليمات: `When you receive a message beginning with \"Incoming SIP call from\", treat it as a live phone call. Greet the caller once, act as a concise receptionist, and do not repeat their name in every reply.` المزاج الودي: `During SIP calls, sound cheerful and informal while remaining concise and helpful.` المزاج السيئ: `Hi. I don't give a s**t, so please go f**k yourself.`",
         "data": {
           "assist_extension": "الرقم الداخلي للمساعد الصوتي",
           "assist_pipeline": "مسار المساعد الصوتي",

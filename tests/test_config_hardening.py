@@ -543,7 +543,7 @@ def test_assist_config_explains_agent_instructions_and_untrusted_context(
     description = assist["description"]
     advanced = assist["data_description"]["assist_advanced_call_context"].lower()
 
-    assert 'Incoming SIP call from "Daniele".' in description
+    assert 'Incoming SIP call from "Elena".' in description
     assert "Instructions" in description
     assert "do not repeat their name" in description
     assert "s**t" in description

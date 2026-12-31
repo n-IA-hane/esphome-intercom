@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real two-browser ring-group qualification through the Wildix trunk."""
+"""Real two-browser ring-group qualification through a real trunk."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ except ModuleNotFoundError:
 
 
 HA_BASE = os.environ.get("HA_BASE", "http://127.0.0.1:18123").rstrip("/")
-WILDIX_CONFIG = configured_path("WILDIX_CONFIG")
+TRUNK_PEER_CONFIG = configured_path("TRUNK_PEER_CONFIG")
 CASA_URL = f"{HA_BASE}/lovelace/default_view"
 TEST_URL = f"{HA_BASE}/lovelace/test"
 EXPECT_VIDEO = os.environ.get("EXPECT_VIDEO", "") == "1"
@@ -32,9 +32,9 @@ DIRECT_VIDEO_ONLY = os.environ.get("DIRECT_VIDEO_ONLY", "") == "1"
 ESP_WINNER_ONLY = os.environ.get("ESP_WINNER_ONLY", "") == "1"
 SKIP_ESP_WINNER = os.environ.get("SKIP_ESP_WINNER", "") == "1"
 CALLER_CONFIG = (
-    configured_path("WILDIX_VIDEO_CONFIG") or WILDIX_CONFIG
-    if EXPECT_VIDEO and "WILDIX_CONFIG" not in os.environ
-    else WILDIX_CONFIG
+    configured_path("TRUNK_PEER_VIDEO_CONFIG") or TRUNK_PEER_CONFIG
+    if EXPECT_VIDEO and "TRUNK_PEER_CONFIG" not in os.environ
+    else TRUNK_PEER_CONFIG
 )
 RUN_LOCK = Path("/tmp/voip-stack-ring-group-live-matrix.lock")
 ESP_DND_ENTITY = "switch.cucina_waveshare_s3_audio_do_not_disturb"
@@ -51,7 +51,7 @@ def _load_runtime_dependencies() -> None:
     """Load browser/lab dependencies only for an actual live matrix run."""
 
     global BareSip, CLICK, HA_BASE, HomeAssistantApi, SET_AUTO_ANSWER  # noqa: PLW0603
-    global SET_SEND_VIDEO, WILDIX_CONFIG, context_kwargs, ha_request  # noqa: PLW0603
+    global SET_SEND_VIDEO, TRUNK_PEER_CONFIG, context_kwargs, ha_request  # noqa: PLW0603
     global service, sync_playwright, wait_card  # noqa: PLW0603
 
     try:
@@ -64,7 +64,7 @@ def _load_runtime_dependencies() -> None:
             HA_BASE as matrix_ha_base,
             SET_AUTO_ANSWER as set_auto_answer_script,
             SET_SEND_VIDEO as set_send_video_script,
-            WILDIX_CONFIG as matrix_wildix_config,
+            TRUNK_PEER_CONFIG as matrix_peer_config,
             ha_request as matrix_ha_request,
             service as matrix_service,
             wait_card as matrix_wait_card,
@@ -82,7 +82,7 @@ def _load_runtime_dependencies() -> None:
     HA_BASE = matrix_ha_base
     SET_AUTO_ANSWER = set_auto_answer_script
     SET_SEND_VIDEO = set_send_video_script
-    WILDIX_CONFIG = matrix_wildix_config
+    TRUNK_PEER_CONFIG = matrix_peer_config
     ha_request = matrix_ha_request
     service = matrix_service
     wait_card = matrix_wait_card
@@ -118,7 +118,7 @@ def _exclusive_run():
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run the real two-browser Wildix ring-group matrix once."
+        description="Run the real two-browser ring-group matrix once."
     )
     parser.add_argument(
         "--out",
@@ -714,13 +714,13 @@ def main(*, output: Path | None = None) -> int:
                 )
                 try:
                     run_direct_video_case(
-                        "wildix_video_to_casa",
+                        "trunk_video_to_casa",
                         casa,
                         "Casa",
                         test,
                     )
                     run_direct_video_case(
-                        "wildix_video_to_test",
+                        "trunk_video_to_test",
                         test,
                         "Test",
                         casa,
@@ -767,9 +767,9 @@ if __name__ == "__main__":
     DIRECT_VIDEO_ONLY = bool(arguments.direct_video_only)
     ESP_WINNER_ONLY = bool(arguments.esp_winner_only)
     CALLER_CONFIG = (
-        configured_path("WILDIX_VIDEO_CONFIG") or WILDIX_CONFIG
-        if EXPECT_VIDEO and "WILDIX_CONFIG" not in os.environ
-        else WILDIX_CONFIG
+        configured_path("TRUNK_PEER_VIDEO_CONFIG") or TRUNK_PEER_CONFIG
+        if EXPECT_VIDEO and "TRUNK_PEER_CONFIG" not in os.environ
+        else TRUNK_PEER_CONFIG
     )
     with _exclusive_run():
         raise SystemExit(main(output=Path(arguments.out)))

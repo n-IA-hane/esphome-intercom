@@ -105,6 +105,6 @@ selects software, real Home Assistant, browser, SIP peer, firmware-build and
 hardware tests according to the changed risk area. Required skipped jobs,
 foreign artifacts and stale evidence fail closed.
 
-This does not make every environment interchangeable. Real FRITZBox, Wildix,
+This does not make every environment interchangeable. Real FRITZBox, PBX trunk,
 Dahua, browser and ESPHome evidence remains identified separately from model or
 unit tests.

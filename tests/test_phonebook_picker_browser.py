@@ -437,7 +437,7 @@ def test_read_only_phonebook_finds_external_numbers_by_the_saved_extension(phone
 def internal_directory(page):
     page.set_default_timeout(2800)
     page.evaluate("""() => {
-      window.service={id:'announce', name:'Annunci ufficio', extension:'7998', enabled:true,
+      window.service={id:'announce', name:'Announcements', extension:'7998', enabled:true,
         metadata:{virtual_endpoint:'media',quick_dial:false}};
       window.person=contacts[1];
       window.install=rows=>{
@@ -458,7 +458,7 @@ def test_dashboard_internal_destination_can_move_between_quick_dial_phonebook_an
     assert tile.count() == 0 and book.count() == 1
     book.click()
     page.get_by_role("searchbox").fill("7998")
-    page.get_by_text("Annunci ufficio", exact=True).click()
+    page.get_by_text("Announcements", exact=True).click()
     assert page.evaluate("calls") == [["studio", "7998"]]
     page.evaluate("install([{...service,metadata:{virtual_endpoint:'media'}}])")
     assert book.count() == 0
@@ -466,14 +466,14 @@ def test_dashboard_internal_destination_can_move_between_quick_dial_phonebook_an
     assert page.evaluate("calls") == [["studio", "7998"], ["studio", "7998"]]
     page.evaluate("install([service,person])")
     book.click()
-    page.get_by_text("Annunci ufficio", exact=True).wait_for()
+    page.get_by_text("Announcements", exact=True).wait_for()
     page.evaluate("""() => {
       const stale=card.shadowRoot.querySelector('.directory-person');
       publish([person]); // The previous server page still contains the removed service.
       stale.click();
     }""")
     page.get_by_text("Person 0002", exact=True).wait_for()
-    assert not page.get_by_text("Annunci ufficio", exact=True).count()
+    assert not page.get_by_text("Announcements", exact=True).count()
     assert page.evaluate("calls.length") == 2
     page.evaluate("install([{...service,enabled:false}])")
     assert not book.count() and not tile.count()
@@ -493,9 +493,9 @@ def test_internal_phonebook_selection_needs_confirmation_and_is_revoked_on_remov
     ]
     assert picker.get_attribute("aria-label") == ("Destination" if transfer else "Favorites")
     picker.select_option(index=0)
-    icon = page.locator(".directory-person").filter(has_text="Annunci ufficio").locator("ha-icon")
+    icon = page.locator(".directory-person").filter(has_text="Announcements").locator("ha-icon")
     assert icon.get_attribute("icon") == ("mdi:arrow-right-bold" if transfer else "mdi:check")
-    page.get_by_text("Annunci ufficio", exact=True).click()
+    page.get_by_text("Announcements", exact=True).click()
     assert picker.input_value() == "7998"
     assert page.evaluate("calls.length + transfers.length") == 0
     page.evaluate("install([person])")
@@ -503,7 +503,7 @@ def test_internal_phonebook_selection_needs_confirmation_and_is_revoked_on_remov
     assert page.evaluate("card._els.callBtn.disabled")
     page.evaluate("install([service])")
     picker.select_option(index=0)
-    page.get_by_text("Annunci ufficio", exact=True).click()
+    page.get_by_text("Announcements", exact=True).click()
     page.evaluate("card._els.callBtn.click()")
     page.wait_for_function("calls.length + transfers.length === 1")
     assert page.evaluate("transfers[0]?.destination || calls[0]") == "7998"
@@ -563,8 +563,8 @@ def account_directory(page, dashboard):
         metadata:{directory_destination:true, quick_dial:quick}});
       window.common=[row('Welcome','708')];
       window.privateRows={
-        studio:[row('Annunci ufficio','7998')], bedroom:[row('Coda','7999')],
-        desk:[row('Annunci ufficio','7998')], chiara:[row('Coda','7999')],
+        studio:[row('Announcements','7998')], bedroom:[row('Coda','7999')],
+        desk:[row('Announcements','7998')], giulia:[row('Coda','7999')],
       };
       window.books=[];
       window.lookups=[];
@@ -620,7 +620,7 @@ def test_dashboard_switches_account_directories_and_ignores_outdated_responses(d
     assert page.locator("#dashboard-contacts-heading").inner_text().startswith("Favorites")
     assert page.evaluate("books") == ["studio"]
     page.locator(".directory-tile button").click()
-    page.locator(".directory-person").filter(has_text="Annunci ufficio").click()
+    page.locator(".directory-person").filter(has_text="Announcements").click()
     assert page.evaluate("lookups") == ["studio"]
     assert page.evaluate("calls") == [["studio","7998"]]
     page.evaluate("""() => {
@@ -656,17 +656,17 @@ def test_sip_card_private_only_directory_and_transfer_revoke_choices_on_owner_or
     account_directory(page, False)
     page.evaluate("window.common=[]; installBook()")
     menu = page.locator(".destination-select")
-    assert menu.locator("option").all_text_contents() == ["Phonebook…", "Annunci ufficio"]
+    assert menu.locator("option").all_text_contents() == ["Phonebook…", "Announcements"]
     menu.select_option("7998")
     assert page.evaluate("localStorage.getItem('voip_softphone_destination_desk-device')") is None
     menu.select_option(index=0)
     page.locator(".directory-person").click()
     assert page.evaluate("lookups") == ["desk"]
     page.evaluate("""() => {
-      card._accountSnapshot={...card._accountSnapshot,endpoint_id:'chiara'};
+      card._accountSnapshot={...card._accountSnapshot,endpoint_id:'giulia'};
       card._render();
     }""")
-    assert "Annunci ufficio" not in menu.inner_text()
+    assert "Announcements" not in menu.inner_text()
     assert "Coda" in menu.inner_text()
     assert page.evaluate("card._els.callBtn.disabled")
     page.evaluate("startTransfer()")
@@ -681,7 +681,7 @@ def test_sip_card_private_only_directory_and_transfer_revoke_choices_on_owner_or
     page.locator(".directory-person").filter(has_text="Coda").click()
     page.evaluate("card._els.callBtn.click()")
     assert page.evaluate("transfers[0].destination") == "7999"
-    assert page.evaluate("lookups") == ["desk","chiara","chiara"]
+    assert page.evaluate("lookups") == ["desk","giulia","giulia"]
 
 
 def test_sip_card_discards_pending_search_on_connection_change_and_refuses_wrong_versions(card_page):
@@ -728,7 +728,7 @@ def test_dashboard_and_embedded_transfer_share_one_account_directory(popup_page,
         calls:[{id:'desk-call',generation:7,state:'confirmed',direction:'outgoing',peer_name:'Guest'}]};
       current={...current,state:'in_call',call_id:'desk-call',generation:7,
         can_control:true,can_attach_media:false,peer_name:'Guest'};
-      const extra={id:'announce',name:'Annunci ufficio',extension:'7998',metadata:{directory_destination:true}};
+      const extra={id:'announce',name:'Announcements',extension:'7998',metadata:{directory_destination:true}};
       window.quick={custom:true,revision:'initial',items:[{...extra,key:'quick1',kind:'media',label:'7998'}]};
       hass.states['sensor.voip_phonebook']={attributes:{roster_json:JSON.stringify({account_directory:'A',contacts:[]})}};
       const send=hass.connection.sendMessagePromise;
@@ -768,7 +768,7 @@ def test_dashboard_and_embedded_transfer_share_one_account_directory(popup_page,
     card.get_by_role("button", name="Transfer call", exact=True).click()
     menu = card.get_by_role("combobox", name="Destination", exact=True)
     assert menu.locator("option").all_text_contents() == (
-        ["Destination", "Annunci ufficio · 7998", "Phonebook…"] if custom else ["Phonebook…", "Destination", "Annunci ufficio"])
+        ["Destination", "Announcements · 7998", "Phonebook…"] if custom else ["Phonebook…", "Destination", "Announcements"])
     menu.select_option(value="phonebook")
     card.locator(".directory-person").click()
     card.get_by_role("button", name="Transfer", exact=True).click()
@@ -812,7 +812,7 @@ def test_scoped_search_error_removes_account_shortcuts_but_keeps_common_contacts
     menu.select_option(index=0)
     page.wait_for_function("window.failedSearch && !card._picker")
     assert page.evaluate("failedSearch.endpoint_id") == "desk"
-    assert "Annunci ufficio" not in menu.inner_text()
+    assert "Announcements" not in menu.inner_text()
     assert "Welcome" in menu.inner_text()
     assert page.evaluate("card._els.callBtn.disabled")
     assert page.evaluate("books") == ["desk"]
@@ -828,7 +828,7 @@ def test_dashboard_uses_monitored_esp_owner_for_account_directory(dashboard_page
       installBook('office',[]);
     }""")
     page.locator(".directory-tile button").click()
-    page.locator(".directory-person").filter(has_text="Annunci ufficio").click()
+    page.locator(".directory-person").filter(has_text="Announcements").click()
     assert page.evaluate("books") == ["reception"]
     assert page.evaluate("lookups") == ["reception"]
     assert page.evaluate("calls") == [["reception","7998"]]

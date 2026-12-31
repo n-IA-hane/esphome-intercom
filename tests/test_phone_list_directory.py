@@ -68,7 +68,7 @@ class LdapDirectory {
   void set_navigation(std::function<bool(int)> fn) { navigate=fn; }
   struct Choice { std::string_view user, label; bool account; };
   size_t choice_count(size_t row) const { return row==(quick?0:1) ? 2 : 0; }
-  std::string_view number_type="cell", sip_name="Daniele", extension="418";
+  std::string_view number_type="cell", sip_name="Elena", extension="418";
   Choice choice(size_t row,size_t option) const {
     assert(row==(quick?0:1) && option<2);
     return option ? Choice{"+39001",number_type,false} : Choice{sip_name,extension,true};
@@ -157,7 +157,7 @@ directory.multiple_pickup=true;
 hold(2);assert(directory.quick && phone.pickups==0 && directory.calls==0);
 tap(0);assert(!directory.open && label(2)=="Quick 101");
 hold(1);
-assert(directory.quick && label(0)=="Zulu" && label(1)=="Daniele (418)" && label(2)=="+39001");
+assert(directory.quick && label(0)=="Zulu" && label(1)=="Elena (418)" && label(2)=="+39001");
 assert(phone.calls==0 && phone.pickups==0 && directory.calls==0);
 tap(0);assert(!directory.open && label(1)=="Quick 100");
 assert(phone.calls==0 && phone.pickups==0);
@@ -199,7 +199,7 @@ tap(0);directory.complete(2);paint();tap(1);
 assert(directory.calls==1 && directory.selected=="back" && !directory.open);
 assert(!directory.navigate(1));
 tap(0);directory.complete(2);paint();tap(2);
-assert(directory.calls==1 && label(0)=="Ada" && label(1)=="Daniele (418)" && label(2)=="+39001");
+assert(directory.calls==1 && label(0)=="Ada" && label(1)=="Elena (418)" && label(2)=="+39001");
 tap(0);assert(label(2)=="Ada");tap(2);tap(1);
 assert(directory.calls==2 && directory.selected=="next" && directory.dialed==0);
 tap(0);directory.complete(2);paint();
@@ -210,7 +210,7 @@ tap(0);directory.complete(2);paint();
 assert(field(2,2)=="418");
 directory.sip_name="Ada";directory.extension="";paint();
 assert(field(2,2)=="SIP");
-directory.sip_name="Daniele";paint();assert(field(2,2)=="Daniele");
+directory.sip_name="Elena";paint();assert(field(2,2)=="Elena");
 directory.extension="418";directory.preferred=1;paint();
 assert(field(2,0)=="\U000F01C3" && field(2,2)=="+39001" && field(2,3)=="\U000F0142");
 hold(1);assert(directory.calls==3 && label(2)=="Ada");

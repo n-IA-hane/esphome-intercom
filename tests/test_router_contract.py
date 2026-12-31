@@ -125,7 +125,7 @@ class RouterContractTest(unittest.TestCase):
                     "extension": "201",
                     "metadata": {"registered": True, "sip_transport": "tcp"},
                 },
-                {"id": "Daniele", "name": "Daniele", "number": "3510000000"},
+                {"id": "Elena", "name": "Elena", "number": "3510000000"},
             ]
         )
 
@@ -143,10 +143,10 @@ class RouterContractTest(unittest.TestCase):
             ),
             (
                 "ESP calls external contact by name through HA",
-                router.resolve_esp_origin("Daniele", entries, ha_uri),
+                router.resolve_esp_origin("Elena", entries, ha_uri),
                 router.RouteAction.BRIDGE,
-                "sip:Daniele@192.168.1.10;transport=tcp",
-                "Daniele",
+                "sip:Elena@192.168.1.10;transport=tcp",
+                "Elena",
             ),
             (
                 "ESP dials internal extension through HA",
@@ -185,7 +185,7 @@ class RouterContractTest(unittest.TestCase):
             ),
             (
                 "HA calls external contact number via trunk",
-                router.resolve_ha_router("Daniele", entries, trunk_ready=True),
+                router.resolve_ha_router("Elena", entries, trunk_ready=True),
                 router.RouteAction.TRUNK,
                 "",
                 "3510000000",
@@ -240,7 +240,7 @@ class RouterContractTest(unittest.TestCase):
         self.assertEqual(external_number_hint.action, router.RouteAction.REJECT)
         self.assertEqual(external_number_hint.reason, router.RouteReason.ROUTE_NOT_FOUND)
 
-        missing_trunk = router.resolve_ha_router("Daniele", entries, trunk_ready=False)
+        missing_trunk = router.resolve_ha_router("Elena", entries, trunk_ready=False)
         self.assertEqual(missing_trunk.action, router.RouteAction.REJECT)
         self.assertEqual(missing_trunk.reason, router.RouteReason.TRUNK_UNAVAILABLE)
 
@@ -417,7 +417,7 @@ class RouterContractTest(unittest.TestCase):
     def test_roster_contact_fields_are_data_driven(self) -> None:
         entries = roster.parse_roster_json(
             [
-                {"name": "Daniele", "number": "3510000000"},
+                {"name": "Elena", "number": "3510000000"},
                 {"name": "Spotpear", "address": "192.168.1.31", "extension": "101"},
                 {"name": "Desk", "address": "192.168.1.55", "metadata": {"sip_transport": "udp"}},
                 {"name": "Logical HA Target"},
@@ -430,13 +430,13 @@ class RouterContractTest(unittest.TestCase):
 
     def test_ha_router_name_with_number_and_no_endpoint_uses_trunk(self) -> None:
         entries = roster.parse_roster_json(
-            [{"id": "Daniele", "name": "Daniele", "number": "3510000000"}]
+            [{"id": "Elena", "name": "Elena", "number": "3510000000"}]
         )
-        unavailable = router.resolve_ha_router("Daniele", entries, trunk_ready=False)
+        unavailable = router.resolve_ha_router("Elena", entries, trunk_ready=False)
         self.assertEqual(unavailable.action, router.RouteAction.REJECT)
         self.assertEqual(unavailable.target, "3510000000")
         self.assertEqual(unavailable.reason, router.RouteReason.TRUNK_UNAVAILABLE)
-        ready = router.resolve_ha_router("Daniele", entries, trunk_ready=True)
+        ready = router.resolve_ha_router("Elena", entries, trunk_ready=True)
         self.assertEqual(ready.action, router.RouteAction.TRUNK)
         self.assertEqual(ready.target, "3510000000")
 
@@ -450,7 +450,7 @@ class RouterContractTest(unittest.TestCase):
                     "extension": "101",
                     "metadata": {"sip_transport": "udp"},
                 },
-                {"id": "Daniele", "name": "Daniele", "number": "101"},
+                {"id": "Elena", "name": "Elena", "number": "101"},
             ]
         )
         internal = router.resolve_ha_router("101", entries, trunk_ready=True)
@@ -458,7 +458,7 @@ class RouterContractTest(unittest.TestCase):
         self.assertEqual(internal.target, "Spotpear")
         self.assertIn("192.168.1.31", internal.sip_uri)
 
-        external = router.resolve_ha_router("Daniele", entries, trunk_ready=True)
+        external = router.resolve_ha_router("Elena", entries, trunk_ready=True)
         self.assertEqual(external.action, router.RouteAction.TRUNK)
         self.assertEqual(external.target, "101")
 

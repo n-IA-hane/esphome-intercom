@@ -216,7 +216,7 @@ async def test_real_73_identity_conflict_blocks_duration_and_trunk_migrations(ha
     pending_trunk = add_row(hass, entry, "trunk", "pending-trunk", {
         "trunk_id": "pending-trunk", "trunk_enabled": True, "trunk_server": "provider.invalid",
         "trunk_inbound_mode": "dtmf", "trunk_dtmf_timeout_ms": 3000,
-        "trunk_inbound_default_target": "Tecnodata",
+        "trunk_inbound_default_target": "Reception",
     })
     devices = dr.async_get(hass)
     devices.async_get_or_create(config_entry_id=entry.entry_id, config_subentry_id=home.subentry_id,
@@ -239,7 +239,7 @@ async def test_real_73_identity_conflict_blocks_duration_and_trunk_migrations(ha
     assert pending_group.data["policy"] == {"overall_timeout": 0, "step_timeout": 15}
     assert pending_queue.data["policy"]["max_wait"] == 60
     assert "trunk_inbound_mode" not in pending_trunk.data
-    assert pending_trunk.data["trunk_inbound_default_target"] == "Tecnodata"
+    assert pending_trunk.data["trunk_inbound_default_target"] == "Reception"
     assert ir.async_get(hass).async_get_issue("voip_stack", "trunk_dtmf_retired_" + pending_trunk.subentry_id)
 
 

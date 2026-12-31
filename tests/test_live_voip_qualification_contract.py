@@ -305,14 +305,14 @@ class EspPairQualificationBehaviorTest(unittest.IsolatedAsyncioTestCase):
         esp = SimpleNamespace(
             service=AsyncMock(),
             snapshot=unittest.mock.Mock(
-                return_value={"destination": "**3519968203"}
+                return_value={"destination": "**2025550114"}
             ),
         )
         ctx = SimpleNamespace(
             esp=esp,
             args=SimpleNamespace(
                 allow_trunk=True,
-                trunk_number="3519968203",
+                trunk_number="2025550114",
             ),
             cleanup=AsyncMock(),
             capture=unittest.mock.Mock(),
@@ -325,7 +325,7 @@ class EspPairQualificationBehaviorTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             esp.service.await_args_list,
             [
-                call("start_call", {"dest": "**3519968203"}),
+                call("start_call", {"dest": "**2025550114"}),
                 call("decline_call", {"reason": "qualification_cancel"}),
             ],
         )

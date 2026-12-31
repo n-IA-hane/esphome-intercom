@@ -60,11 +60,11 @@ async def test_assist_switches_only_on_permitted_audible_progress(isolated_room,
             "respond",
             lambda req, addr, status, body=b"": respond(req, addr, status, body) if status != 180 else None,
         )
-    office.runtime.endpoints.update("bedroom0", name="Chiara Example", extension="205")
+    office.runtime.endpoints.update("bedroom0", name="Giulia Example", extension="205")
     publish(
         office,
         [ContactNumber("205", label="work", preferred=True)],
-        name="Chiara Example",
+        name="Giulia Example",
         linked=True,
         directory_only=True,
     )
@@ -76,7 +76,7 @@ async def test_assist_switches_only_on_permitted_audible_progress(isolated_room,
     )
     office.hass.config.country = "IT"
     command = asyncio.create_task(
-        async_converse(office.hass, "Passami Chiara", None, office.context, language="it")
+        async_converse(office.hass, "Passami Giulia", None, office.context, language="it")
     )
     loop = office.hass.loop
     before = office.session.control.application

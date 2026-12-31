@@ -41,7 +41,7 @@ HA_URL = f"{HA_BASE}/lovelace/default_view"
 os.environ["HA_URL"] = HA_BASE
 AUTOMATION = "automation.voip_ha_non_risponde_inoltra_ad_assist"
 INBOUND_AUTOMATION = "automation.voip_inbound_trunk_to_rg_casa"
-WILDIX_CONFIG = configured_path("INBOUND_CALLER_CONFIG", "WILDIX_CONFIG")
+TRUNK_PEER_CONFIG = configured_path("INBOUND_CALLER_CONFIG", "TRUNK_PEER_CONFIG")
 INBOUND_TARGET = os.environ.get("INBOUND_TARGET", "427")
 INBOUND_DTMF_TARGET = os.environ.get("INBOUND_DTMF_TARGET", "")
 BROWSER_INBOUND_MODE = os.environ.get("BROWSER_INBOUND_MODE", "trunk")
@@ -233,7 +233,7 @@ class BareSip:
         wait_for_registration: bool = True,
     ) -> None:
         if config is None:
-            raise ValueError("set an explicit bareSIP profile, WILDIX_CONFIG or LOCAL_BARESIP_CONFIG")
+            raise ValueError("set an explicit bareSIP profile, TRUNK_PEER_CONFIG or LOCAL_BARESIP_CONFIG")
         TEST_CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
         if dtmf_mode and dtmf_mode not in {"auto", "info", "rtpevent"}:
             raise ValueError(f"unsupported bareSIP DTMF mode: {dtmf_mode}")
@@ -535,7 +535,7 @@ def matching(page, state: str) -> dict[str, Any]:
 
 def dial_trunk() -> BareSip:
     caller = BareSip(
-        WILDIX_CONFIG,
+        TRUNK_PEER_CONFIG,
         video_codec="VP8" if os.environ.get("EXPECT_VIDEO", "") == "1" else "",
     )
     try:

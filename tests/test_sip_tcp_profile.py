@@ -573,11 +573,11 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
         ) -> bytes:
             headers = [
                 ("Via", f"SIP/2.0/TCP {local}:43210;branch={branch};rport"),
-                ("From", f"<sip:Wildix@{local}:43210>;tag=remote"),
+                ("From", f"<sip:Office@{local}:43210>;tag=remote"),
                 ("To", f"<sip:HA@{local}:{sip_port}>" + (f";tag={to_tag}" if to_tag else "")),
                 ("Call-ID", "tcp-reconnect-reinvite"),
                 ("CSeq", f"{cseq} INVITE"),
-                ("Contact", f"<sip:Wildix@{local}:43210>"),
+                ("Contact", f"<sip:Office@{local}:43210>"),
                 ("Content-Type", "application/sdp"),
             ]
             body = media_inputs.build_offer_directional(

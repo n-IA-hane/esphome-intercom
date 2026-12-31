@@ -285,7 +285,7 @@
     "tests/test_sip_video_peer.py": 0.3,
     "tests/test_sip_video_probe_late_camera.py": 0.0,
     "tests/test_sip_video_probe_send_only.py": 0.0,
-    "tests/test_sip_wildix_replay.py": 0.1,
+    "tests/test_sip_video_activation_replay.py": 0.1,
     "tests/test_sipp_rfc_lab.py": 0.0,
     "tests/test_browser_answer.py": 0.0,
     "tests/test_browser_commands.py": 0.0,

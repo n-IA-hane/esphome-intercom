@@ -1,4 +1,4 @@
-"""Wire-level regression replay for the Wildix video activation sequence."""
+"""Wire-level regression replay for a video activation sequence."""
 
 from __future__ import annotations
 
@@ -132,8 +132,8 @@ class VideoOfferPolicyTest(unittest.TestCase):
         self.assertFalse(rejected.accepted)
         self.assertTrue(accepted.accepted)
 
-    def test_bridge_projects_p4_h264_level_into_wildix_answer(self) -> None:
-        wildix_offer = sdp.RtpVideoFormat(
+    def test_bridge_projects_p4_h264_level_into_the_trunk_answer(self) -> None:
+        trunk_offer = sdp.RtpVideoFormat(
             payload_type=103,
             encoding="H264",
             profile_level_id="42e01f",
@@ -148,7 +148,7 @@ class VideoOfferPolicyTest(unittest.TestCase):
             level_asymmetry_allowed=True,
         )
 
-        projected = sdp.video_answer_contract(wildix_offer, p4_answer)
+        projected = sdp.video_answer_contract(trunk_offer, p4_answer)
 
         self.assertIsNotNone(projected)
         self.assertEqual(projected.payload_type, 103)
@@ -156,14 +156,14 @@ class VideoOfferPolicyTest(unittest.TestCase):
         self.assertFalse(projected.level_asymmetry_allowed)
 
 
-class WildixVideoReinviteReplayTest(unittest.IsolatedAsyncioTestCase):
+class VideoActivationReplayTest(unittest.IsolatedAsyncioTestCase):
     async def test_recvonly_sendrecv_reinvite_storm_and_bye(self) -> None:
         """A camera activation must not starve or invalidate the later BYE."""
 
         sent: list[bytes] = []
         terminated: list[tuple[str, str]] = []
         committed_directions: list[str] = []
-        call_id = "wildix-video-activation"
+        call_id = "video-activation"
         local_ip = "192.0.2.20"
         remote_ip = "192.0.2.10"
         addr = (remote_ip, 5060)
@@ -238,7 +238,7 @@ class WildixVideoReinviteReplayTest(unittest.IsolatedAsyncioTestCase):
         def request(method: str, cseq: int, body: bytes = b"") -> bytes:
             headers = [
                 ("Via", f"SIP/2.0/UDP {remote_ip};branch=z9hG4bK-{method}-{cseq}"),
-                ("From", "<sip:418@wildix.example>;tag=remote"),
+                ("From", "<sip:218@pbx.example>;tag=remote"),
                 ("To", f"<sip:427@{local_ip}>;tag=local"),
                 ("Contact", f"<sip:418@{remote_ip}:5060>"),
                 ("Call-ID", call_id),
@@ -262,7 +262,7 @@ class WildixVideoReinviteReplayTest(unittest.IsolatedAsyncioTestCase):
             local_sdp_session_id=5151,
         )
 
-        # Wildix first refreshes the existing recvonly session, then enables
+        # The trunk first refreshes the existing recvonly session, then enables
         # its camera with sendrecv. Repeated higher-CSeq offers model the
         # observed B2BUA retry burst rather than UDP retransmissions.
         directions = ["recvonly", "sendrecv", *(["sendrecv"] * 32)]

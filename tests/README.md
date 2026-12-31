@@ -148,7 +148,7 @@ skipped cases. A test deliberately assigned to a different suite is deselected,
 not counted as a pass. An optional local dependency can still cause a direct
 pytest invocation to skip a test; that result is not a completed CI gate.
 
-`peer` runs sanitized Zoiper, Wildix, FRITZ!Box, registrar, DTMF and Assist
+`peer` runs sanitized Zoiper, trunk, FRITZ!Box, registrar, DTMF and Assist
 regressions in separate Python processes. This prevents Home Assistant test
 stubs from making protocol results depend on collection order.
 

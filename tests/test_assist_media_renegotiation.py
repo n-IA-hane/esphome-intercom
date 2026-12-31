@@ -1,4 +1,4 @@
-"""Regression for an in-dialog Wildix offer while Assist owns RTP."""
+"""Regression for an in-dialog trunk offer while Assist owns RTP."""
 
 from __future__ import annotations
 

@@ -1223,8 +1223,10 @@ async def scenario_esp_to_esp_bidirectional(ctx: LiveContext) -> None:
 async def scenario_esp_to_trunk_cancel(ctx: LiveContext) -> None:
     if not ctx.args.allow_trunk:
         raise RuntimeError("trunk scenario requires --allow-trunk")
-    await ctx.cleanup()
     dial_string = str(ctx.args.trunk_number).strip()
+    if not dial_string:
+        raise RuntimeError("trunk scenario requires --trunk-number")
+    await ctx.cleanup()
     if not dial_string.startswith("**"):
         dial_string = f"**{dial_string}"
     await ctx.esp.service("start_call", {"dest": dial_string})
@@ -1649,7 +1651,7 @@ def parse_args() -> argparse.Namespace:
         "--conference-group",
         help="explicit conference group; omitted runs use a unique isolated group",
     )
-    parser.add_argument("--trunk-number", default="3519968203")
+    parser.add_argument("--trunk-number", default="", help="Outside number for the trunk scenario")
     parser.add_argument("--ring-settle-seconds", type=float, default=0.0)
     parser.add_argument("--in-call-seconds", type=float, default=0.0)
     parser.add_argument("--scenario-gap-seconds", type=float, default=0.0)

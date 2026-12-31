@@ -488,7 +488,7 @@ async def test_monitor_separates_managed_handset_and_account_then_follows_transf
     monitor.runtime.contact_photos = SimpleNamespace()
     photos = {}
     accounts = {}
-    for identity, name, digit in (("office", "Test", "1"), ("kitchen", "Casa", "2"), ("desk", "Daniele", "3")):
+    for identity, name, digit in (("office", "Test", "1"), ("kitchen", "Casa", "2"), ("desk", "Elena", "3")):
         if identity == "desk":
             monitor.endpoints.register(PhoneEndpoint(endpoint_id=identity, name=name, kind="sip_account",
                 username=identity, device_id="desk-device", entity_ids={"sensor.desk_monitor"}))
@@ -551,7 +551,7 @@ async def test_monitor_separates_managed_handset_and_account_then_follows_transf
         monitor.calls.claim_endpoint(session.call_id, "desk", role="destination")
     await hass.async_block_till_done()
     call = by_id(full)["office"]["calls"][0]
-    assert (call["peer_name"], call["peer_photo"]) == ("Daniele", picture("desk"))
+    assert (call["peer_name"], call["peer_photo"]) == ("Elena", picture("desk"))
     assert "peer_device_name" not in call
     for connection in (full, limited):
         connection.subscriptions.pop(20)()

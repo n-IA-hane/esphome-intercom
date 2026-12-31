@@ -347,11 +347,11 @@ async def test_extension_is_dialed_and_device_aliases_survive(hass, contact_dire
     devices = contact_directory([
         RosterEntry("kitchen", name="Spotpear", extension="011",
                     metadata={"endpoint_id": "kitchen", "endpoint_kind": "sip_account"}),
-        RosterEntry("Alfonsa", extension="1000"),
+        RosterEntry("Olivia", extension="1000"),
     ])
     devices[0].update(endpoint_id="kitchen", route_id="worktop")
     for target, expected in (("0 1 1", "011"), ("worktop", "011"), ("Spotpear", "011"),
-                             ("1000", "1000"), ("Alfonsa", "1000")):
+                             ("1000", "1000"), ("Olivia", "1000")):
         result = await assist_intents._resolve_contact_or_area(hass, target)
         assert not result.error
         assert result.destination == expected

@@ -267,7 +267,7 @@ async def test_only_tel_is_a_linked_line_and_the_contact_name_keeps_its_own_audi
     link = account(ws, "lab-a", "205", "Desk")
     viewer = account(ws, "source", "206")["subentry_id"]
     sync_registry_from_entry(ws.hass, ws.entry)
-    card = replace(manual("chiara", "Chiara Example"), directory_only=True, share_override="share",
+    card = replace(manual("giulia", "Giulia Example"), directory_only=True, share_override="share",
         visible_to=(viewer,), account_links=(AccountLink(**link),), photo="a" * 40,
         numbers=(ContactNumber("205", label="work", preferred=True), ContactNumber("+9613333333", private=True)))
     ws.store.upsert_manual([card])
@@ -275,7 +275,7 @@ async def test_only_tel_is_a_linked_line_and_the_contact_name_keeps_its_own_audi
     directory = ws.runtime.directory
 
     def lookup(who):
-        return contact_choice(directory, directory.snapshot(), "Chiara", viewer=who, allowed=lambda _: True)
+        return contact_choice(directory, directory.snapshot(), "Giulia", viewer=who, allowed=lambda _: True)
 
     assert lookup(viewer).destination == "lab-a"
     assert lookup("") is None

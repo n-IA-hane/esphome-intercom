@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Qualify P4 audio, delayed video and teardown through a real Wildix peer."""
+"""Qualify P4 audio, delayed video and teardown through a phone on another PBX."""
 
 from __future__ import annotations
 
@@ -119,13 +119,13 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             try:
                 peer = await asyncio.to_thread(
                     BareSip,
-                    args.wildix_config,
+                    args.peer_config,
                     headless_audio=True,
                     video_codec="VP8",
                 )
-                # Preserve the user's dial string exactly. Numeric Wildix
-                # extensions and explicit service codes have different
-                # dial-plan semantics and must not be silently rewritten.
+                # Preserve the user's dial string exactly. Numeric extensions
+                # and explicit service codes have different dial-plan semantics
+                # and must not be silently rewritten.
                 await esp.service("start_call", {"dest": args.destination})
                 await wait_peer(peer, "Incoming call", 18)
                 peer.command("/accept")
@@ -211,9 +211,9 @@ def main() -> int:
     parser.add_argument("--auth-file", type=Path, default=DEFAULT_AUTH_FILE)
     parser.add_argument("--insecure", action="store_true")
     parser.add_argument("--p4-host", default="192.168.1.57")
-    parser.add_argument("--destination", default="426")
+    parser.add_argument("--destination", required=True)
     parser.add_argument(
-        "--wildix-config",
+        "--peer-config",
         type=Path,
         required=True,
         help="private bareSIP video caller profile",

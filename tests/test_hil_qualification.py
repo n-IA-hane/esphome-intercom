@@ -368,7 +368,7 @@ def test_non_hardware_scenario_has_explicit_skip_reason(tmp_path: Path) -> None:
     scenario = tmp_path / "scenario.py"
     scenario.write_text("pass\n", encoding="utf-8")
     plan = _plan("hil-s3")
-    plan["scenarios"].append({"id": "trunk-only", "executors": ["home-ha", "wildix"]})
+    plan["scenarios"].append({"id": "trunk-only", "executors": ["home-ha", "external-pbx"]})
 
     artifact = run_hil(
         plan,

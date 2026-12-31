@@ -463,9 +463,9 @@ assert.equal(cardModel.mirroredEndpointPeerLabel({{
 assert.equal(cardModel.mirroredEndpointPeerLabel({{
   direction: "outgoing",
   caller: "Waveshare P4 Touch",
-  callee: "Daniele",
-  peer_name: "Daniele",
-}}, "Waveshare P4 Touch"), "Daniele");
+  callee: "Elena",
+  peer_name: "Elena",
+}}, "Waveshare P4 Touch"), "Elena");
 
 function elements() {{
   const names = [

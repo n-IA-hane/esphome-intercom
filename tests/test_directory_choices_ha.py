@@ -1076,7 +1076,7 @@ async def test_linked_directory_routes_before_paging_and_after_authorization(has
     phone, _ = add_account(ws, "studio", extension="418")
     other, _ = add_account(ws, "desk")
     ws.runtime.endpoints.update("reception", entity_ids=("event.test_reception",))
-    contact = ok(await ws.call("save", contact={"name": "Daniele", "share_override": "share",
+    contact = ok(await ws.call("save", contact={"name": "Elena", "share_override": "share",
         "account_links": [{"entry_id": ws.entry.entry_id, "subentry_id": p.subentry_id} for p in (phone, other)],
         "numbers": [{"raw": "+12025550101", "label": "cell", "private": False, "preferred": True},
                     {"raw": "+12025550102", "label": "work", "private": True}]}))["contact"]
@@ -1090,11 +1090,11 @@ async def test_linked_directory_routes_before_paging_and_after_authorization(has
             assert row["metadata"].pop("linked_contact_id") == contact["id"]
     assert after == before
 
-    for term in ("Daniele", "studio", "418", "desk", "5550101"):
+    for term in ("Elena", "studio", "418", "desk", "5550101"):
         page = ok(await search(client, endpoint_id="reception", include_quick=True, query=term, limit=1))
         assert page["total"] == 1
         person, = page["items"]
-        assert person["name"] == "Daniele"
+        assert person["name"] == "Elena"
         assert person["metadata"]["number_labels"] == {"+12025550101": "cell"}
         accounts = person["metadata"]["linked_accounts"]
         assert {a["id"] for a in accounts} == {"studio", "desk"}
@@ -1114,19 +1114,19 @@ async def test_linked_directory_routes_before_paging_and_after_authorization(has
             return {row["cn"][0]: row for _, row in rows}
 
         wire = await read("voipSipAccount", "voipNumberLabel")
-        assert "voippreferrednumber" not in wire["Daniele"]
+        assert "voippreferrednumber" not in wire["Elena"]
         preferred = await read("voipSipAccount", "voipNumberLabel", "voipPreferredNumber")
-        assert preferred["Daniele"]["voippreferrednumber"] == ("+12025550101",)
-        assert set(wire["Daniele"]["voipsipaccount"]) == {"studio 418", "desk"}
-        assert wire["Daniele"]["voipnumberlabel"] == ("cell +12025550101",)
+        assert preferred["Elena"]["voippreferrednumber"] == ("+12025550101",)
+        assert set(wire["Elena"]["voipsipaccount"]) == {"studio 418", "desk"}
+        assert wire["Elena"]["voipnumberlabel"] == ("cell +12025550101",)
         assert not {"studio", "desk"}.intersection(wire)
         for desk in (await read("mobile"), await read()):
-            assert desk["Daniele"]["telephonenumber"] == ("+12025550101",)
+            assert desk["Elena"]["telephonenumber"] == ("+12025550101",)
             assert desk["studio"]["telephonenumber"] == ("418",)
             assert "desk" in desk
             assert "voippreferrednumber" not in str(desk) and "+12025550102" not in str(desk)
         quick = await read("voipQuickDialPosition")
-        assert {"Daniele", "studio", "desk"}.issubset(quick)
+        assert {"Elena", "studio", "desk"}.issubset(quick)
         assert "voipsipaccount" not in str(quick)
     finally:
         await server.async_close()
@@ -1134,9 +1134,9 @@ async def test_linked_directory_routes_before_paging_and_after_authorization(has
     def browse(**kwargs):
         return {attrs["cn"][0]: attrs for _, attrs in server.browse_records("", **kwargs) if "cn" in attrs}
     esp = browse(labels=True)
-    assert set(esp[b"Daniele"]["voipsipaccount"]) == {b"studio 418", b"desk"}
-    assert esp[b"Daniele"]["voipnumberlabel"] == (b"cell +12025550101",)
-    assert browse(own="studio")[b"Daniele"]["voipsipaccount"] == (b"desk",)
+    assert set(esp[b"Elena"]["voipsipaccount"]) == {b"studio 418", b"desk"}
+    assert esp[b"Elena"]["voipnumberlabel"] == (b"cell +12025550101",)
+    assert browse(own="studio")[b"Elena"]["voipsipaccount"] == (b"desk",)
     contact["visible_to"] = [viewer.subentry_id]
     contact = ok(await ws.call("save", contact=contact))["contact"]
     snapshot = await async_refresh_directory(hass, peers=[])
@@ -1147,7 +1147,7 @@ async def test_linked_directory_routes_before_paging_and_after_authorization(has
     await client.send_json_auto_id(command)
     assert ok(await client.receive_json())["links"] == {"studio": contact["id"], "desk": contact["id"]}
     assert "linked_contact_id" not in public and "+12025550101" not in public
-    assert b"Daniele" not in browse() and b"studio" in browse()
+    assert b"Elena" not in browse() and b"studio" in browse()
     assert any("voipsipaccount" in attrs for _, attrs in server.browse_records(viewer.subentry_id))
     contact["numbers"][0]["private"] = True
     ok(await ws.call("save", contact=contact))
@@ -1159,7 +1159,7 @@ async def test_linked_directory_routes_before_paging_and_after_authorization(has
     # The viewer can still see both SIP lines. Their grouping must not
     # reveal the contact label or either of its now-private numbers.
     assert {row["id"], *(a["id"] for a in row["metadata"]["linked_accounts"])} == {"studio", "desk"}
-    assert "Daniele" not in str(page) and "1202555010" not in str(page)
+    assert "Elena" not in str(page) and "1202555010" not in str(page)
     assert "linked_account_id" not in dump_roster_json(ws.runtime.phonebook._published_rows(directory.snapshot()))
     assert not any("voipsipaccount" in attrs for _, attrs in server.browse_records(""))
 

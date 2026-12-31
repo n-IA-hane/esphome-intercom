@@ -13,6 +13,7 @@ This is intentionally different from runtime_diag:
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import socket
 import subprocess
@@ -253,8 +254,8 @@ def main() -> int:
     )
     parser.add_argument(
         "--remote",
-        default="daniele@192.168.1.20",
-        help="SSH host connected to the ESP USB-JTAG",
+        default=os.environ.get("ESP_JTAG_REMOTE"),
+        help="SSH host connected to the ESP USB-JTAG. Required unless --local is set",
     )
     parser.add_argument(
         "--elf", help="Matching firmware.elf. Required for useful file/line symbols."
@@ -325,6 +326,8 @@ def main() -> int:
         help="Remote OpenOCD config file; repeatable and order-sensitive",
     )
     args = parser.parse_args()
+    if not args.local and not args.remote:
+        parser.error("set --remote, ESP_JTAG_REMOTE or --local")
 
     current_openocd = _latest_openocd_install()
     if args.openocd_bin is None:

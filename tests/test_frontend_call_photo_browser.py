@@ -98,7 +98,7 @@ def test_sip_photo_follows_forwarding_and_permission_changes(sip_photo):
     page = sip_photo
     page.evaluate("present('calling','outgoing','Casa','home')")
     page.locator(".hangup-pulse img[src$='home.jpg']").wait_for(timeout=3000)
-    page.evaluate("present('in_call','outgoing','Daniele','new')")
+    page.evaluate("present('in_call','outgoing','Elena','new')")
     page.locator(".hangup-pulse img[src$='new.jpg']").wait_for(timeout=3000)
     assert page.locator(".call-photo").count() == 1
     page.evaluate("revoke()")

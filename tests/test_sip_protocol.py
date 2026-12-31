@@ -655,7 +655,7 @@ class SipProtocolBugFixTest(unittest.TestCase):
             allow_video_transcoding=True,
         )
         client.dialog = sip_client.SipDialog(
-            target="Wildix",
+            target="Office",
             remote_host="192.0.2.20",
             remote_sip_port=5060,
             remote_rtp_host="192.0.2.20",
@@ -663,7 +663,7 @@ class SipProtocolBugFixTest(unittest.TestCase):
             local_rtp_port=41000,
             call_id=client.dialog_ids.call_id,
             local_uri="sip:HA@192.0.2.10:5060",
-            remote_uri="sip:Wildix@192.0.2.20:5060",
+            remote_uri="sip:Office@192.0.2.20:5060",
             send_format=negotiated,
             recv_format=negotiated,
             video_format=baseline,
@@ -686,7 +686,7 @@ class SipProtocolBugFixTest(unittest.TestCase):
                 "INVITE",
                 "sip:HA@192.0.2.10:5060",
                 [
-                    ("From", "<sip:Wildix@192.0.2.20>;tag=remote"),
+                    ("From", "<sip:Office@192.0.2.20>;tag=remote"),
                     ("To", f"<sip:HA@192.0.2.10>;tag={client.dialog_ids.local_tag}"),
                     ("Call-ID", client.dialog_ids.call_id),
                     ("CSeq", "2 INVITE"),
@@ -6090,7 +6090,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             headers = [
                 ("Via", f"SIP/2.0/UDP 192.168.1.10:5060;branch={client.dialog_ids.branch}"),
                 ("From", f"<sip:420@192.168.1.10:5060>;tag={client.dialog_ids.local_tag}"),
-                ("To", "<sip:3519968203@sip.example>;tag=provider"),
+                ("To", "<sip:2025550114@sip.example>;tag=provider"),
                 ("Call-ID", client.dialog_ids.call_id),
                 ("CSeq", f"{client._invite_cseq} {method}"),
             ]
@@ -6098,10 +6098,10 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
 
         client._read_response = read_response  # type: ignore[method-assign]
         result = await client.invite(
-            target="3519968203",
+            target="2025550114",
             remote_host="192.0.2.10",
             remote_sip_port=5060,
-            request_uri="sip:3519968203@sip.example:5060;transport=udp",
+            request_uri="sip:2025550114@sip.example:5060;transport=udp",
         )
 
         self.assertEqual(result, "cancelled")
@@ -6179,7 +6179,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 [
                     ("Via", "SIP/2.0/TCP 192.168.1.10:5060;branch=z9hG4bKorig"),
                     ("From", "<sip:420@192.168.1.10>;tag=ltag"),
-                    ("To", "<sip:3519968203@provider.example>;tag=rtag"),
+                    ("To", "<sip:2025550114@provider.example>;tag=rtag"),
                     ("Call-ID", "progress-call"),
                     ("CSeq", "1 INVITE"),
                 ],
@@ -6201,7 +6201,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             close=lambda: None,
         )
         result = await client.invite(
-            target="3519968203",
+            target="2025550114",
             remote_host="provider.example",
             remote_sip_port=5060,
             timeout=0.2,

@@ -664,8 +664,8 @@ def test_peer_evidence_requires_exact_live_matrix_scenario_ids(
         ),
         encoding="utf-8",
     )
-    wildix = tmp_path / "wildix-dtmf.json"
-    wildix.write_text(
+    trunk = tmp_path / "trunk-dtmf.json"
+    trunk.write_text(
         json.dumps(
             {
                 "results": [
@@ -679,7 +679,7 @@ def test_peer_evidence_requires_exact_live_matrix_scenario_ids(
         encoding="utf-8",
     )
 
-    claims = derive_scenario_evidence("peer-live", plan, [matrix, dtmf, wildix])
+    claims = derive_scenario_evidence("peer-live", plan, [matrix, dtmf, trunk])
 
     assert {
         claim["scenario_id"] for claim in claims
@@ -700,7 +700,7 @@ def test_peer_evidence_requires_exact_live_matrix_scenario_ids(
         {"name": "dtmf_secondary_extension_bypasses_automation", "status": "pass"},
     ]}))
     with pytest.raises(EvidenceError, match="did not prove exact scenarios"):
-        derive_scenario_evidence("peer-live", plan, [matrix, dtmf, wildix])
+        derive_scenario_evidence("peer-live", plan, [matrix, dtmf, trunk])
 
     dtmf.write_text(
         json.dumps(
@@ -716,7 +716,7 @@ def test_peer_evidence_requires_exact_live_matrix_scenario_ids(
         encoding="utf-8",
     )
     try:
-        derive_scenario_evidence("peer-live", plan, [matrix, dtmf, wildix])
+        derive_scenario_evidence("peer-live", plan, [matrix, dtmf, trunk])
     except EvidenceError as error:
         assert "did not prove exact scenarios" in str(error)
         assert "trunk_secondary_called_number_routes_directly" in str(error)

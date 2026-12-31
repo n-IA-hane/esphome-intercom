@@ -19,7 +19,7 @@ pytestmark = [pytest.mark.ha, pytest.mark.parametrize("trunks", [True], indirect
 
 
 @pytest.mark.parametrize("name,answer,voice", [
-    ("Chiara", True, "tts"), ("Maurizio", False, "off"), ("Chiara", True, "off"),
+    ("Giulia", True, "tts"), ("Bruno", False, "off"), ("Giulia", True, "off"),
     ("Chris", True, "streaming"),
 ])
 async def test_caller_hears_transfer_before_colleague_answers(isolated_room, office, monkeypatch, name, answer, voice):

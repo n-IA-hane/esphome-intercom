@@ -762,7 +762,7 @@ PY
   peer)
     peer_tests=(
       tests/test_sip_protocol.py
-      tests/test_sip_wildix_replay.py
+      tests/test_sip_video_activation_replay.py
       tests/test_sip_registrar.py
       tests/test_sip_rtp_dtmf.py
       tests/test_sip_uri.py

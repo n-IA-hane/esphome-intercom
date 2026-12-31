@@ -49,13 +49,13 @@ async def ws(book_lab):
 
 def office(ws, size):
     panel = {"device_id": "panel", "origin_entry_id": "native", "mac": "02:00:00:00:00:01"}
-    primary, _ = add_account(ws, "massimo", extension="403", managed_esphome=True, **panel)
-    secondary, _ = add_account(ws, "chiara", extension="400", esphome_line={**panel, "id": "ha:2"})
-    peer, _ = add_account(ws, "daniele", extension="418", name="Daniele Rossi")
+    primary, _ = add_account(ws, "marta", extension="403", managed_esphome=True, **panel)
+    secondary, _ = add_account(ws, "giulia", extension="400", esphome_line={**panel, "id": "ha:2"})
+    peer, _ = add_account(ws, "elena", extension="418", name="Elena Rossi")
     for i in range(17):
         add_account(ws, f"agent{i}", extension=str(600 + i),
                     voicemail={"enabled": i < 2, "max_seconds": 180})
-    for identity in ("massimo", "chiara"):
+    for identity in ("marta", "giulia"):
         ws.runtime.endpoints.update(identity, entity_ids=(f"event.test_{identity}",))
     for i, kind in enumerate(("ring", "ring", "queue", "queue", "automation", "automation")):
         name, extension = f"Office {i}", str(7900 + i)
@@ -72,7 +72,7 @@ def office(ws, size):
     ws.store.update_settings(esp_reserve=56)
     source = ws.entry.subentries[ws.source_id]
     ws.hass.config_entries.async_update_subentry(ws.entry, source, data={**source.data, "share_mode": "all"})
-    person = replace(remote(ws.source_id, "rossi", "Daniele Rossi", CELL), numbers=(
+    person = replace(remote(ws.source_id, "rossi", "Elena Rossi", CELL), numbers=(
         ContactNumber(CELL, label="cell", preferred=True), ContactNumber(WORK, label="work"),
         ContactNumber(PRIVATE, private=True)))
     suppliers = [remote(ws.source_id, str(i), f"Supplier {i:04}", f"+1202555{i:04}") for i in range(size - 1)]
@@ -81,7 +81,7 @@ def office(ws, size):
 
 
 def desks(ws, first, second):
-    lines = [{"slot": "1", "endpoint_id": "massimo"}, {"slot": "2", "endpoint_id": "chiara"}]
+    lines = [{"slot": "1", "endpoint_id": "marta"}, {"slot": "2", "endpoint_id": "giulia"}]
     manual = {"slot": "2", "line": "2", "function": "park", "target": "701", "label": "Park"}
     for index, owner in enumerate((first, second), 1):
         desk = phone(mac=f"00112233445{index}", lines=lines, keys=[manual])
@@ -93,7 +93,7 @@ def desks(ws, first, second):
 def check_routes(hass, directory):
     entries = directory.snapshot()
     targets = [str(7900 + i) for i in range(6)] + ["*60600", "*60601"]
-    assert [ha_router_decision(hass, number, entries, source_endpoint_id="massimo").action
+    assert [ha_router_decision(hass, number, entries, source_endpoint_id="marta").action
             for number in targets] == ["group", "group", "queue", "queue", "automation", "automation",
                                       "voicemail", "voicemail"]
 
@@ -119,7 +119,7 @@ async def check_ldap(ws, save, current, ordered):
         finally:
             client.unbind()
 
-    full = connection("massimo", "accounts")
+    full = connection("marta", "accounts")
 
     def page(cookie=None):
         assert full.search(server.base_dn, "(&(ou=contact)(uid=*))", attributes=["uid"],
@@ -129,14 +129,14 @@ async def check_ldap(ws, save, current, ordered):
                 full.result["controls"]["1.2.840.113556.1.4.319"]["value"]["cookie"])
 
     try:
-        first = await ws.hass.async_add_executor_job(read, "massimo")
-        second = await ws.hass.async_add_executor_job(read, "chiara")
-        legacy = await ws.hass.async_add_executor_job(read, "massimo", False)
+        first = await ws.hass.async_add_executor_job(read, "marta")
+        second = await ws.hass.async_add_executor_job(read, "giulia")
+        legacy = await ws.hass.async_add_executor_job(read, "marta", False)
         positions = [[str(i).encode()] for i in range(1, 9)]
         assert [r["voipquickdialposition"] for r in first] == positions
         assert [r["telephonenumber"] for r in first[:3]] == [[WORK.encode()], [b"418"], [CELL.encode()]]
         assert [r["telephonenumber"] for r in first[3:]] == [[item["number"].encode()] for item in current["items"][3:8]]
-        assert first[1]["uid"] == [b"daniele"]
+        assert first[1]["uid"] == [b"elena"]
         assert first[0]["uid"] != first[2]["uid"]
         assert [r["telephonenumber"] for r in second] == [[CELL.encode()], [b"418"]]
         assert [r["uid"] for r in legacy] == [r["uid"] for r in first]
@@ -148,7 +148,7 @@ async def check_ldap(ws, save, current, ordered):
         changed = await save(current, [*reversed(ordered[:3]), *ordered[3:]])
         two, _ = await ws.hass.async_add_executor_job(page, cookie)
         assert len(two) == 32 and one.isdisjoint(two)
-        changed_rows = await ws.hass.async_add_executor_job(read, "massimo")
+        changed_rows = await ws.hass.async_add_executor_job(read, "marta")
         assert [r["uid"] for r in changed_rows] == [r["uid"] for r in (*reversed(first[:3]), *first[3:])]
         assert [r["voipquickdialposition"] for r in changed_rows] == positions
         await save(changed, ordered)
@@ -167,33 +167,33 @@ async def test_office_account_order_and_visibility(hass, ws, hass_ws_client, mon
         websocket_api.async_register_command(hass, handler)
     client = await hass_ws_client(hass)
 
-    async def command(operation, endpoint="massimo", **payload):
+    async def command(operation, endpoint="marta", **payload):
         await client.send_json_auto_id({"type": "voip_stack/phonebook/" + operation,
                                         "endpoint_id": endpoint, **payload})
         return await client.receive_json()
 
-    async def view(endpoint="massimo"):
+    async def view(endpoint="marta"):
         return ok(await command("for_account", endpoint, include_quick=True))["quick"]
 
-    async def save(previous, keys, endpoint="massimo", action="replace"):
+    async def save(previous, keys, endpoint="marta", action="replace"):
         return ok(await command("set_quick", endpoint, action=action, revision=previous["revision"], keys=keys))["quick"]
 
     page = ok(await command("search", query="Supplier", offset=size - 7, include_quick=True))
     assert page["total"] == size - 1 and len(page["items"]) == 6
     suppliers = [item["quick_choices"][0]["key"] for item in page["items"]]
-    page = ok(await command("search", query="Daniele Rossi", include_quick=True))
+    page = ok(await command("search", query="Elena Rossi", include_quick=True))
     assert PRIVATE not in str(page)
     numbers = {choice["number"]: choice["key"] for item in page["items"]
                for choice in item["quick_choices"] if choice["number"]}
     cell, work = numbers[CELL], numbers[WORK]
-    initial, chiara = await view(), await view("chiara")
-    internal = next(r["key"] for r in initial["items"] if r.get("endpoint_id") == "daniele")
+    initial, giulia = await view(), await view("giulia")
+    internal = next(r["key"] for r in initial["items"] if r.get("endpoint_id") == "elena")
     ordered = [work, internal, cell, *suppliers]
     assert len(set(ordered)) == 9
     quick = ws.store.quick
     esp = EspHomeProvisioner(hass, ws.entry)
     physical = PhysicalPhoneProvisioner(hass, ws.entry)
-    assert esp._directory_accounts("massimo") == (first, second)
+    assert esp._directory_accounts("marta") == (first, second)
     with monkeypatch.context() as patch:
         patch.setattr(ws.runtime, "phone_provisioning", esp)
         patch.setattr(ws.runtime, "physical_phones", physical)
@@ -201,7 +201,7 @@ async def test_office_account_order_and_visibility(hass, ws, hass_ws_client, mon
         patch.setattr(physical, "schedule", Mock())
         current = await save(initial, ordered)
         assert [r["key"] for r in current["items"]] == ordered
-        assert await view("chiara") == chiara
+        assert await view("giulia") == giulia
         assert quick.layout(second) is None
         generation = quick.generation
         assert await save(current, ordered) == current
@@ -211,9 +211,9 @@ async def test_office_account_order_and_visibility(hass, ws, hass_ws_client, mon
         physical.schedule.assert_called_once_with({desk["phone_id"]}, eager_start=False)
         physical.schedule.reset_mock()
         esp.schedule.reset_mock()
-        before = esp._contact_signature(directory, "massimo")
-        await save(chiara, [cell, internal], "chiara")
-        after = esp._contact_signature(directory, "massimo")
+        before = esp._contact_signature(directory, "marta")
+        await save(giulia, [cell, internal], "giulia")
+        after = esp._contact_signature(directory, "marta")
         assert after[0] == before[0] and after[1] != before[1]
         assert await view() == current
         esp.schedule.assert_called_once_with(directory_device="panel")
@@ -225,11 +225,11 @@ async def test_office_account_order_and_visibility(hass, ws, hass_ws_client, mon
         finally:
             await ws.runtime.phone_services.async_close()
         # A shared record selected on just one line must not dirty its sibling.
-        before = esp._contact_signature(directory, "massimo")
+        before = esp._contact_signature(directory, "marta")
         supplier = next(c for c in ws.store.contacts(ws.source_id) if c.remote_uid == str(size - 7))
         ws.store.apply_delta(ws.source_id, [replace(supplier, name="New supplier name")], [])
         await async_refresh_directory(hass, peers=[])
-        after = esp._contact_signature(directory, "massimo")
+        after = esp._contact_signature(directory, "marta")
         assert after[0] != before[0] and after[1] == before[1]
 
     profile, _ = AssetCatalog().profiles[PROFILE]
@@ -247,17 +247,17 @@ async def test_office_account_order_and_visibility(hass, ws, hass_ws_client, mon
     await async_refresh_directory(hass, peers=[])
     assert (quick.snapshot(), quick.generation) == before and quick.layout(garage.subentry_id) is None
     assert not quick_view(hass, garage.subentry_id)["custom"]
-    updated = replace(person, name="Daniele Updated", numbers=tuple(reversed(person.numbers)))
+    updated = replace(person, name="Elena Updated", numbers=tuple(reversed(person.numbers)))
     ws.store.apply_delta(ws.source_id, [updated], [])
     await async_refresh_directory(hass, peers=[])
     renamed = await view()
     garage_key = next(r["key"] for r in renamed["items"] if r.get("endpoint_id") == "garage")
     assert [r["key"] for r in renamed["items"]] == [*ordered, garage_key]
-    assert renamed["items"][0]["name"] == "Daniele Updated"
+    assert renamed["items"][0]["name"] == "Elena Updated"
     for mode in ("hide", "share"):
         ws.store.set_contact_visibility(ws.source_id, person.id, value=mode, visible_to=())
         await async_refresh_directory(hass, peers=[])
-        assert directory.caller_display_name(CELL) == "Daniele Updated"
+        assert directory.caller_display_name(CELL) == "Elena Updated"
         current = await view()
         assert [r["key"] for r in current["items"]] == [*([internal, *suppliers] if mode == "hide" else ordered), garage_key]
         assert quick.layout(first).order == tuple(ordered)

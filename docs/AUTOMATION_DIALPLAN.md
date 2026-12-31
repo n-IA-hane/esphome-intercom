@@ -818,8 +818,8 @@ window expires.
 
 ### Route a known caller according to presence
 
-This example uses only native Home Assistant conditions. Calls from Wildix
-extension `426` ring the kitchen ESP while Alex is home; every other state,
+This example uses only native Home Assistant conditions. Calls from
+extension `426` of another PBX ring the kitchen ESP while Alex is home; every other state,
 including `not_home` or another HA zone, routes the call to extension `667`
 (`Test`). Other callers do not match the automation and continue to the trunk's
 configured fallback destination.

@@ -326,7 +326,7 @@ def test_call_state_attributes_expose_stable_routing_origin() -> None:
             "ingress": "trunk",
             "origin": "trunk",
             "caller": "",
-            "peer_name": "Daniele",
+            "peer_name": "Elena",
             "terminal_reason": "",
             "sdp": "must-not-leak",
         },
@@ -340,7 +340,7 @@ def test_call_state_attributes_expose_stable_routing_origin() -> None:
     assert attributes["ingress"] == "trunk"
     assert attributes["origin"] == "trunk"
     assert attributes["caller"] == ""
-    assert attributes["peer_name"] == "Daniele"
+    assert attributes["peer_name"] == "Elena"
     assert attributes["terminal_reason"] == ""
     assert "sdp" not in attributes
 

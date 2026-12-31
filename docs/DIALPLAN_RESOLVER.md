@@ -176,10 +176,10 @@ Conference group:
 - `210`: HA resolves to `MobileOffice`.
 - If it unregisters: its SIP Contact is no longer callable. Its saved directory identity remains and its unavailable policy can apply.
 
-`Daniele` is a manual contact with `number: 418`:
+`Elena` is a manual contact with `number: 218`:
 
-- `Daniele`: trunk route to `418` when the trunk is ready.
-- `418`: trunk route unless another roster entry owns extension `418`.
+- `Elena`: trunk route to `218` when the trunk is ready.
+- `218`: trunk route unless another roster entry owns extension `218`.
 
 `CG Casa` is a conference group:
 

@@ -93,7 +93,7 @@ class UiPhone {
   size_t line_count_{2};
   voip_stack::SipAccountSummaries lines_{{
       {"ha", "Test", true, voip_stack::RegistrationState::REGISTERED, 200, true},
-      {"office", "Daniele", false, voip_stack::RegistrationState::FAILED, 0},
+      {"office", "Elena", false, voip_stack::RegistrationState::FAILED, 0},
   }};
   CallbackManager<void(const std::string &)> account_changed_;
 #endif
