@@ -2,7 +2,7 @@
 
 ## Call popup
 
-![Call popup](images/voip-popup-frosted-glass.png)
+![Call popup showing the video from the front door over the open page](images/phone-cards/popup-video.jpg)
 
 ## Standard SIP accounts
 
@@ -11,10 +11,6 @@
 ## Remote display diagnostics
 
 ![Remote display diagnostics](images/remote-display-debug.png)
-
-## Integration icon concept
-
-![Integration icon concept](images/ha-integration-icons-concept.png)
 
 ## Android call answer
 

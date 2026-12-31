@@ -65,6 +65,19 @@ const STYLES = `
   ha-card.options-mode .phone-view { flex:0 0 auto; overflow:visible; }
   ha-card.options-mode .phone-view voip-stack-card { height:auto; }
   ha-card.controls-mode .phone-view { flex:0 0 auto; }
+  /* A Panel view grows with its tiles and scrolls the page. Keep Answer in
+   * sight, and Mute, Hold, Park and Transfer above the bottom edge. */
+  :host(:not(.bounded)) ha-card:not(.options-mode) { overflow:clip; }
+  :host(:not(.bounded)) .dashboard-header:has(.owner-call:not([hidden])),
+  :host(:not(.bounded)) ha-card.controls-mode .phone-view { z-index:2;
+    background:color-mix(in srgb,var(--primary-background-color,#111) 94%,transparent);
+    -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px); }
+  :host(:not(.bounded)) ha-card.controls-mode .phone-view { position:sticky;
+    bottom:var(--safe-area-inset-bottom,0px); border-top:1px solid var(--dash-line); }
+  @media (min-height:600px) {
+    :host(:not(.bounded)) .dashboard-header:has(.owner-call:not([hidden])) { position:sticky;
+      top:calc(var(--header-height,0px) + var(--safe-area-inset-top,0px)); }
+  }
   ha-card.controls-mode .phone-view voip-stack-card { height:auto; }
   .parking { display:flex; flex:none; gap:8px; overflow:auto; padding:8px 16px; }
   .parking .action { flex:none; min-height:44px; }
@@ -194,14 +207,14 @@ const STYLES = `
     .identity-icon ha-icon { --mdc-icon-size:24px; }
     .header-tools { gap:4px; }
   }
-  :host(.narrow) ha-card:not(.video-mode):has(.owner-call:not([hidden])) { overflow-y:auto; }
+  :host(.narrow.bounded) ha-card:not(.video-mode):has(.owner-call:not([hidden])) { overflow-y:auto; }
   :host(.narrow) .owner-call { flex-wrap:wrap; }
   :host(.narrow) .call-actions { width:100%; flex-wrap:wrap; }
   :host(.narrow) .call-actions .action { flex:1 1 140px; min-width:0; }
   :host(.narrow) .tile-main { padding:12px; }
   :host(.narrow) .tile-head { display:grid; grid-template-columns:38px minmax(0,1fr); gap:9px; }
   :host(.narrow) .tile-icon { width:38px; height:38px; border-radius:10px; }
-  :host(.narrow) .tile-name { font-size:14px; }
+  :host(.narrow) .tile-name { font-size:13.5px; hyphens:auto; hyphenate-limit-chars:12 4 4; }
   :host(.narrow) .tile-badges { grid-column:1 / -1; justify-content:flex-start; max-width:100%; }
   :host(.narrow) .tile-badges:not(:has(> :not([hidden]))) { display:none; }
   @media (prefers-reduced-motion:reduce) { .tile { transition:none; } }

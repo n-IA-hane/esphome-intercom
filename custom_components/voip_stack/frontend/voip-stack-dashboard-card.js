@@ -159,7 +159,7 @@ class VoipStackDashboardCard extends HTMLElement {
     this._connection?.addEventListener?.("ready", this._connectionReady);
     voipStackEngine.addEventListener("state", this._engineListener);
     if (this._els) {
-      this._resizeObserver.observe(this._els.card);
+      this._observeSize();
       this._measure();
     }
     this._bind(); this._render();
@@ -297,12 +297,20 @@ class VoipStackDashboardCard extends HTMLElement {
     this._ownerEndpointId = undefined;
   }
 
+  _observeSize() {
+    this._resizeObserver.observe(this._els.card);
+    this._resizeObserver.observe(this._els.scroller);
+  }
+
   _measure() {
     if (!this._els) return;
     const width = this._els.card.clientWidth;
     this._els.card.style.setProperty("--dash-columns", dashboardColumnCount(width));
     this.classList.toggle("compact", width < 900);
     this.classList.toggle("narrow", width < 520);
+    // A Sections or Masonry slot limits the height. A Panel view does not.
+    const {card, scroller} = this._els;
+    this.classList.toggle("bounded", [card, scroller].some(box => box.scrollHeight > box.clientHeight + 1));
   }
 
   _render() {
@@ -312,7 +320,7 @@ class VoipStackDashboardCard extends HTMLElement {
       this._els = buildDashboardSkeleton(this.shadowRoot, (text) => this._t(text), {
         command: (action) => this._ownerCommand(action, this._headerCall), options: () => this._openOptions(), keypad: () => this._toggleKeypad(), voicemail: () => this._phoneView?.togglePhoneVoicemail?.(), ownerDetails: () => this._openDetails(this._ownerTileKey()),
       });
-      this._resizeObserver.observe(this._els.card);
+      this._observeSize();
       this._ensurePhoneView();
       this._measure();
     }

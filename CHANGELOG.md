@@ -55,6 +55,23 @@
 - [Choose who gets a favorite](docs/CONTACT_SOURCES.md#keep-favorites-short)
   or [set the keys of a desk phone](docs/PHONE_PROVISIONING.md#follow-an-accounts-favorites).
 
+### Every call button in reach
+
+- Your card opens on your first favorite. Before, it could open on the first
+  service in the list, such as a gate.
+- In a full-page Dashboard, **Answer** and **Decline** stay at the top while you
+  scroll. During the call, Mute, Hold, Park and Transfer stay at the bottom.
+- On a phone, the timer, the voicemail badge and the buttons of a video call no
+  longer cover each other. The keypad stays readable over the picture.
+- The call popup shows the photo of the person who is calling.
+- After you park a call, the card says which slot it waits in.
+- A voicemail message from another extension shows its number beside the name.
+- Choose an icon for the **Call** entity of a phone or an Automation contact.
+  Favorites, Dashboard tiles and the forwarding list show it. A photo comes
+  first. [Choose an icon](docs/DIALING_CONTACTS.md#choose-an-icon)
+- The [README](README.md#cards-dashboard-and-call-popups) now explains the phone
+  card, the Dashboard and the call popup with a picture of every state.
+
 ### Ask Assist for a number
 
 - **What is Alex's number?** now works on satellites, in internal phone calls
@@ -322,6 +339,8 @@ number preview distinguishes offline extensions from unassigned numbers.
 
 Set **Remote SIP port** to **0** to
 [find the provider server through DNS](docs/SIP_TRUNK.md#find-the-provider-server-through-dns).
+If one server does not answer, the line tries the next and stays on the one that
+works.
 Existing lines keep their saved port.
 
 ### Manage Contacts and personalize Favorites
@@ -463,6 +482,7 @@ and [how to configure up to four lines](docs/ESP_REGISTRATION.md#choose-a-sip-ac
   and the [ESPHome LDAP support](https://github.com/n-IA-hane/esphome-voip-stack/pull/7).
 - [@oraad](https://github.com/oraad) contributed [Arabic translations](https://github.com/n-IA-hane/esphome-intercom/pull/199)
   and [the correct default trunk label](https://github.com/n-IA-hane/esphome-intercom/pull/200).
+- [@danieldietzler](https://github.com/danieldietzler) contributed [provider discovery through SRV records](https://github.com/n-IA-hane/esphome-intercom/pull/205).
 - Fixed [@apaneiro's report about accented names on round displays](https://github.com/n-IA-hane/esphome-intercom/issues/201).
 - The headless Waveshare S3 Audio board now uses the ESP-IDF default for TLS
   buffers after [@dverbena's TTS report](https://github.com/n-IA-hane/esphome-intercom/issues/194).

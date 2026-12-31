@@ -36,6 +36,13 @@ def automation_contact_event_unique_id(entry_id: str, contact_id: str) -> str:
     return automation_contact_device_identifier(entry_id, contact_id) + _EVENT_SUFFIX
 
 
+def chosen_icon(hass, unique_id: str) -> str:
+    """The icon a user picked in HA for the Call entity of a phone or automation contact."""
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id("event", DOMAIN, unique_id)
+    return (entity_id and registry.async_get(entity_id).icon) or ""
+
+
 def automation_contact_subentry_id(entry, contact_id: str) -> str | None:
     return next((item.subentry_id for item in entry.subentries.values()
                  if item.subentry_type == "contact" and contact_subentry_identity(item) == contact_id), None)

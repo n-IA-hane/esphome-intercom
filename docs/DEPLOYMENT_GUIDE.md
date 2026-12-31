@@ -288,8 +288,8 @@ policies.
     <td><img src="images/card-configuration.png" alt="Bind the card to a phone Device"/></td>
   </tr>
   <tr>
-    <td><img src="images/phone-cards/softphone-idle.png" alt="SIP account card"/></td>
-    <td><img src="images/phone-cards/softphone-options.png" alt="Browser client options"/></td>
+    <td><img src="images/phone-cards/card-ready.png" alt="SIP account card"/></td>
+    <td><img src="images/phone-cards/card-options.png" alt="Browser client options"/></td>
   </tr>
 </table>
 

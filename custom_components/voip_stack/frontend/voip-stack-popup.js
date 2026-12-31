@@ -60,7 +60,9 @@ class VoipStackPhoneDialog extends HTMLElement {
       dialog:not([data-size="standard"]) p:empty { display:none; }
       dialog::backdrop { background:rgba(0,0,0,.32); }
       header { display:flex; align-items:center; gap:8px; } h2 { flex:1; font-size:1.1rem; }
-      button { min-width:44px; min-height:44px; cursor:pointer; font:inherit; }
+      button { min-width:44px; min-height:44px; cursor:pointer; font:inherit; font-size:1.7rem; line-height:1;
+        border:0; border-radius:50%; color:inherit; background:transparent; }
+      button:hover { background:color-mix(in srgb,currentColor 12%,transparent); }
       voip-stack-card { display:block; }`;
     this._dialog = node("dialog");
     const header = node("header");
@@ -549,7 +551,11 @@ export class VoipStackPopupSettings extends HTMLElement {
       fieldset label { display:flex; align-items:center; min-height:44px; margin:0; gap:6px; cursor:pointer; }
       input { accent-color:var(--primary-color); }
       form { max-width:560px; } label { display:block; margin:16px 0; }
-      select,button { min-height:44px; font:inherit; } select { width:100%; }
+      select,button { min-height:44px; font:inherit; border-radius:8px; }
+      select { width:100%; margin-top:6px; padding:0 10px; border:1px solid var(--divider-color);
+        color:var(--primary-text-color); background-color:var(--card-background-color); }
+      button { padding:0 24px; border:0; cursor:pointer; font-weight:600;
+        color:var(--text-primary-color,#fff); background:var(--primary-color); }
       p { line-height:1.5; } .error { color:var(--error-color); }`;
     this._title = node("h1");
     this._form = node("form");

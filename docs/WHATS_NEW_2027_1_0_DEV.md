@@ -129,6 +129,27 @@ inactivity and when to turn the screen off. Both delays start at zero.
 [Set the two screen timers](../packages/README.md#screen-dimming-and-timeout)
 after updating your ESP firmware.
 
+## Someone is at the door and you are scrolling
+
+The Dashboard lists the whole house, so you are halfway down the page when the
+front door rings. **Answer** and **Decline** follow you. Once you are talking,
+Mute, Hold, Park and Transfer wait at the bottom of the screen.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="images/phone-cards/dashboard-incoming.jpg" width="100%" alt="An incoming call in the Dashboard on a phone, with Answer and Decline at the top"></td>
+    <td width="50%" valign="top"><img src="images/phone-cards/dashboard-in-call.jpg" width="100%" alt="The same Dashboard during the call, with the call buttons at the bottom"></td>
+  </tr>
+</table>
+
+The [call popup](../README.md#the-call-popup) shows the caller's photo over any
+page. A video call fits a phone without covering its own buttons. Park a call
+and the card tells you the slot.
+
+Give Kitchen a stove and Open Gate a gate:
+[choose an icon in Home Assistant](DIALING_CONTACTS.md#choose-an-icon) and every
+card shows it.
+
 ## One list of favorites for every account
 
 Each SIP account has one list. Its cards, ESP phones and desk phone keys show

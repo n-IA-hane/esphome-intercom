@@ -94,26 +94,62 @@ Cards use your Home Assistant login. Keep the generated SIP password for registe
 
 ## Cards, dashboard and call popups
 
-VoIP Stack adds two cards to Home Assistant. The compact **VoIP Stack Card** has three modes. **VoIP Dashboard** gives you a wider view of the phone system. A popup can follow you across Home Assistant views.
+Your browser becomes a phone. Put one on the kitchen tablet, one on your desk and one in the Companion app. The cards come with the integration, so there is nothing else to download or register.
 
-| I want to… | Choose | Where the sound comes from |
+| I want to… | Use | The sound comes from |
 | --- | --- | --- |
-| Use a wall tablet as a phone | **VoIP Stack Card** in **SIP account** mode | The tablet |
-| Control a phone in another room | **VoIP Stack Card** in [**ESP mirror** mode](#use-an-esp-touchscreen-from-home-assistant) | The physical ESP |
-| Keep the directory open beside other cards | **VoIP Stack Card** in **VoIP phonebook** mode | Directory only |
-| Watch several extensions and take calls | **VoIP Dashboard** | The selected **Calling phone** |
+| Make and answer calls as one extension | [**VoIP Stack Card**](#the-phone-card) in **SIP account** mode | This device |
+| Watch every phone and take calls for others | [**VoIP Dashboard**](#the-dashboard) | The **Calling phone** you choose |
+| Answer from any Home Assistant page | [**Call popups**](#the-call-popup) | This device |
+| Use an ESP phone from another room | **VoIP Stack Card** in [**ESP mirror** mode](#use-an-esp-touchscreen-from-home-assistant) | The ESP |
+| Keep the contacts beside other cards | **VoIP Stack Card** in **VoIP phonebook** mode | No calls, contacts only |
 
-### Use a SIP account from Home Assistant
+**To add one,** open a dashboard, select the pencil and **Add card**, then search for **VoIP**. Choose the account in the card's settings and save. You can put the same account on several devices.
 
-Open **Favorites** for a shortcut, **Phonebook…** for another contact or **Keypad** to dial by number. Before a call the keypad dials an extension. During a call it sends tones (DTMF) to the other end, for example to choose a menu item or open the gate.
+<a id="the-phone-card"></a>
 
-If the visitor asks for someone else, put them on hold while you look up the number. Press **Resume** to get back to them.
+### The phone card
 
-<p align="center">
-  <img src="docs/images/softphone-hold.png" width="290" alt="The caller from the front door is on hold. Press Resume to speak again.">
-</p>
+One card is one extension. Here Studio (101) goes through a normal day.
 
-The gear opens **Options**. Choose the microphone, speaker and camera for this browser. Under **Media devices > Audio codec**, keep **PCM 48 kHz** for uncompressed voice or try **Opus 48 kHz** to use less mobile data. Compatible browsers can switch devices during a call. The browser remembers those choices. Changing **Do Not Disturb** on the account affects all phones sharing that line.
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/phone-cards/card-ready.png" width="100%" alt="Phone card ready to call Raven, with keypad, voicemail and options below"><br><b>Ready.</b> The list holds your favorites. <b>Phonebook…</b> at the end opens everyone else. Pick a name and press <b>Call</b>.</td>
+    <td width="50%" valign="top"><img src="docs/images/phone-cards/card-incoming.png" width="100%" alt="Incoming call from Raven with a portrait between Answer and Decline"><br><b>Someone calls.</b> You see the photo, name and number before you answer.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/phone-cards/card-in-call.png" width="100%" alt="Call with Raven with microphone, Hold, keypad, voicemail, park, transfer and options"><br><b>Talking.</b> The microphone button mutes you. <b>P</b> parks the call, the handset with an arrow transfers it. The red button hangs up.</td>
+    <td width="50%" valign="top"><img src="docs/images/phone-cards/card-on-hold.png" width="100%" alt="Raven on hold with a Resume button"><br><b>On hold.</b> Raven hears a short tone every ten seconds and can't hear or see you. <b>Resume</b> brings you back.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/phone-cards/card-transfer.png" width="100%" alt="Transferring Raven to Kitchen"><br><b>Transfer.</b> Choose who should take over and press <b>Transfer</b>. Press the arrow again if you change your mind.</td>
+    <td width="50%" valign="top"><img src="docs/images/phone-cards/card-parked.png" width="100%" alt="Raven parked in slot 701 with a Resume 701 button"><br><b>Park.</b> Need to change rooms? Raven waits on <b>701</b>. Dial 701 from any phone, or tap <b>Resume 701</b> on a card.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/phone-cards/card-missed.png" width="100%" alt="In a call with Raven, with a note that n-IA-hane called meanwhile"><br><b>Already talking?</b> The second caller leaves a note on the card. You can also send busy calls to another phone or voicemail.</td>
+    <td width="50%" valign="top"><img src="docs/images/phone-cards/card-voicemail.png" width="100%" alt="Two voicemail messages with caller, time and transcript"><br><b>Voicemail.</b> Read the message if speech-to-text is set up, or press play. The red badge counts the new ones.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/phone-cards/card-video.jpg" width="100%" alt="Video from the front door with a courier, and all call buttons in the bar below"><br><b>Video.</b> When the door station sends a picture, it starts by itself. Every button stays in the bar.</td>
+    <td width="50%" valign="top"><img src="docs/images/phone-cards/card-keypad.jpg" width="100%" alt="Keypad over the front door video during the call"><br><b>Open the gate.</b> During a call the keypad sends tones (DTMF). Before a call it dials.</td>
+  </tr>
+</table>
+
+The slider icon opens **Options**. The top part belongs to this browser or to the account, and **Call routing** decides where a call goes when you can't take it.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/phone-cards/card-options.png" width="100%" alt="Card options with Do Not Disturb, ringtone, media devices, groups and call routing"></td>
+    <td width="50%" valign="top">
+      <b>This browser remembers</b><br>
+      Ringtone, microphone, speaker, camera and <b>Audio codec</b>. Keep <b>PCM 48 kHz</b> for uncompressed voice or try <b>Opus 48 kHz</b> to use less mobile data. Compatible browsers can switch devices during a call.<br><br>
+      <b>Every phone on the account shares</b><br>
+      <b>Do Not Disturb</b>, <b>Auto Answer</b>, voicemail, the favorites list, groups and queues.<br><br>
+      <b>Call routing</b><br>
+      <img src="docs/images/phone-cards/softphone-routing.png" width="100%" alt="Four forwarding rules: always, busy or Do not disturb, unavailable and unanswered">
+    </td>
+  </tr>
+</table>
 
 <details>
 <summary>How do the cards and SIP phones exchange audio?</summary>
@@ -124,54 +160,70 @@ Each phone negotiates its own format. For example, an ESP can play 48 kHz audio 
 
 </details>
 
-### Use the VoIP dashboard
+<a id="the-dashboard"></a>
 
-Choose **Calling phone** first. The tiles tell you who is available, who is ringing and who is already talking. See Kitchen ringing with the front door while you're at your desk? Use **Pick up** on its tile when available. Put the caller on hold, find a colleague and transfer the call from the same view.
+### The dashboard
 
-For a full-screen [Dashboard like the one above](#voip-stack-for-home-assistant-and-esphome), use a **Panel (single card)** view. Choose a SIP account to talk through the browser or an ESP phone to use its microphone and speaker.
+This is the view for a wall tablet or a reception desk. You see the whole phone system at a glance, and one tap calls.
 
-<details>
-<summary>See the dashboard in the Companion app</summary>
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/images/phone-cards/dashboard-tour-mobile.jpg">
+  <img src="docs/images/phone-cards/dashboard-tour.jpg" width="100%" alt="VoIP Dashboard of Studio with nine numbered areas, explained in the table below">
+</picture>
 
-<img src="docs/images/voip-dashboard-companion-portrait.png" width="360" alt="VoIP Dashboard in portrait with a ringing kitchen phone, an active extension, a call on hold and an offline phone">
+| | What it shows | What you can do |
+| :---: | --- | --- |
+| **1** | **Your phone.** Calls start and arrive here. | Pick it under **Calling phone** in the card settings. A SIP account talks through this browser. An ESP uses its own microphone and speaker. |
+| **2** | Voicemail with its unread count, keypad and options | The same tools as the phone card |
+| **3** | **Blue: ringing,** with the name of who is calling | **Pick up** answers that call from your phone |
+| **4** | **Red: in a call,** with the name of the other person | Tap for the call's details |
+| **5** | **Green dot: available.** A grey tile is offline. | Tap to call |
+| **6** | **Amber: calling** someone who hasn't answered yet | Tap for the call's details |
+| **7** | Services such as **Open Gate** or **Announcements** | Tap to start the [automation](#let-home-assistant-handle-reception) behind it |
+| **8** | People and companies with an outside number | Tap to call through your provider |
+| **9** | **Phonebook** | Search everyone who isn't in your favorites |
 
-*Demo accounts in the Companion app with the Frosted Glass Dark theme.*
-
-</details>
-
-### Receive calls over another HA view
-
-You have the Map open when the doorbell rings. The popup lets you answer there, watch the camera and use the keypad. Press **X**, **Esc** or **Back** to minimize the call. Tap the small bar to return. The red handset hangs up.
-
-<table>
-  <tr>
-    <td width="50%" align="center"><img src="docs/images/voip-popup-ringing.png" width="430" alt="Reception receives an incoming call from the front door"><br><b>Answer from the current view</b></td>
-    <td width="50%" align="center"><img src="docs/images/voip-popup-video-demo.png" width="430" alt="Reception sees an illustrative gate camera feed in the popup"><br><b>See who's at the gate</b></td>
-  </tr>
-</table>
-
-Open **Options > Call popups** on the receiving device. Select the account, enable **Receive call popups on this device**, choose **Popup size** and save. For a wall tablet, try **Full screen**.
-
-<details>
-<summary>What happens if I'm already talking or the dashboard is closed?</summary>
-
-A call that reaches your busy account can leave a **Missed while busy** notice. You can still route busy calls to another phone or to voicemail.
+A call for you appears at the top, even if you had scrolled down. While you talk, the microphone, **Hold**, **P** and transfer stay at the bottom of the screen.
 
 <table>
   <tr>
-    <td width="50%" align="center"><img src="docs/images/voip-popup-keypad.png" width="290" alt="Keypad open during a call from the front door"><br><b>Send a keypad code</b></td>
-    <td width="50%" align="center"><img src="docs/images/softphone-missed-call.png" width="330" alt="The front door rang while Kitchen was talking to Tablet"><br><b>See who tried to reach you</b></td>
+    <td width="50%" align="center" valign="top"><img src="docs/images/phone-cards/dashboard-incoming.jpg" width="300" alt="Dashboard on a phone with an incoming call from Raven at the top"><br><b>Raven is calling you</b></td>
+    <td width="50%" align="center" valign="top"><img src="docs/images/phone-cards/dashboard-in-call.jpg" width="300" alt="Dashboard on a phone during a call, with the call buttons at the bottom"><br><b>You're talking to Raven</b></td>
   </tr>
 </table>
+
+For a full screen like this, use a **Panel (single card)** view. The tiles follow [your own favorites](#one-phonebook-different-favorites) and their order. Want a gate on **Open Gate** and a stove on **Kitchen**? [Choose the icon in Home Assistant](docs/DIALING_CONTACTS.md#choose-an-icon).
+
+<a id="the-call-popup"></a>
+
+### The call popup
+
+You're turning off the lights when the doorbell rings. The call opens on top of the page you're on.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/phone-cards/popup-ringing.jpg" width="100%" alt="Front door ringing in a popup over a Home Assistant dashboard"><br><b>It rings over any page.</b></td>
+    <td width="50%" valign="top"><img src="docs/images/phone-cards/popup-video.jpg" width="100%" alt="Front door video in the popup"><br><b>Answer and look outside.</b></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/phone-cards/popup-minimized.jpg" width="100%" alt="The call reduced to a small bar with timer and red handset, over the dashboard"><br><b>Keep talking while you open the gate.</b> <b>X</b>, <b>Esc</b> or <b>Back</b> shrink the call to a small bar. Tap it to return. The red handset hangs up.</td>
+    <td width="50%" align="center" valign="top"><img src="docs/images/phone-cards/popup-video-mobile.jpg" width="230" alt="The same popup on a phone"><br><b>The same on your phone.</b></td>
+  </tr>
+</table>
+
+Turn it on once on every device that should ring:
+
+1. On that device, open the phone card or Dashboard and choose **Options > Call popups**.
+2. Select the account and tick **Receive call popups on this device**.
+3. Choose **Popup size**. **Standard** suits a phone, **Large** a computer and **Full screen** a wall tablet. Save.
 
 <p align="center">
-  <img src="docs/images/voip-popup-settings.png" width="430" alt="Call popup options for the Reception account">
-  <img src="docs/images/voip-popup-minimized.png" width="115" alt="The minimized Front door call with its timer and hangup control">
+  <img src="docs/images/phone-cards/popup-options.png" width="360" alt="Call popup settings for Studio with the three popup sizes">
 </p>
 
-A mobile browser can go to sleep. Enable popups on the receiving device so Home Assistant remembers which line to ring even after you close the dashboard. A saved card alone only receives calls while connected. Use an [actionable notification](docs/USER_GUIDE.md#notify-a-phone-when-the-dashboard-is-closed) to open the call. The optional [Companion Phone build for Android](docs/USER_GUIDE.md#android-incoming-calls) also supports native incoming audio calls.
+To hold, park or transfer, open a view with the phone card or Dashboard. The call follows you there.
 
-</details>
+**What if Home Assistant is closed?** A phone puts a browser to sleep, so the page can't ring by itself. An [actionable notification](docs/USER_GUIDE.md#notify-a-phone-when-the-dashboard-is-closed) can wake it and open the call. The optional [Companion Phone build for Android](docs/USER_GUIDE.md#android-incoming-calls) rings like a normal incoming call, with audio.
 
 [Card setup](docs/USER_GUIDE.md#choose-a-card-view) · [Call popups](docs/USER_GUIDE.md#receive-calls-over-other-home-assistant-views) · [Camera controls](docs/USER_GUIDE.md#audio-and-video-calls)
 

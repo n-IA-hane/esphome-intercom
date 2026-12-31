@@ -2196,27 +2196,23 @@ control deployment. After its final message, the Automation contact call ends.
 Choice 1 instead transfers ownership to `Home`, so the conversation continues
 on the same call; `on_failure: terminate` ends it if forwarding fails.
 
-These native Home Assistant screens show the destination picker, the Welcome
-trigger and the keypad condition used to choose a menu branch:
+Three screens show the same setup in Home Assistant. First, choose `Welcome`
+where the line asks for the **Incoming call destination**:
 
-![Native Home Assistant Welcome menu setup: trunk destination, trigger and keypad condition](images/ivr-welcome-walkthrough.png)
+<img src="images/welcome-line.png" width="390" alt="The Incoming call destination menu of a phone line, with Welcome at the end of the list">
 
-The action screenshot shows an unsaved editor draft using native keypad
-conditions, without templates, response variables or helper entities. Its
-demonstration cover has no connection to physical access. The file-managed
-recipe above uses `!secret` for the expected PIN; the editor does not resolve
-that tag.
+The automation starts when a call reaches `Welcome`. Select its device in the
+**VoIP call received** trigger:
 
-<details>
-<summary>Full native screenshots</summary>
+![The VoIP call received trigger with Automation contact device set to Welcome](images/welcome-trigger.png)
 
-![Native trunk destination picker showing Welcome](images/ivr-welcome-trunk-full.png)
+Then one condition for each key opens the matching branch. Here, pressing 1
+opens the first one:
 
-![Native call-received trigger filtered to Welcome](images/ivr-welcome-trigger-full.png)
+![The Caller keypad input matches condition with Digits received and 1 as the expected digits](images/welcome-keypad.png)
 
-![Native menu branches and expected keypad digits](images/ivr-welcome-actions-full.png)
-
-</details>
+The recipe above keeps the expected PIN in `!secret`. Use that tag only in
+YAML files: the visual editor does not resolve it.
 
 ## Use the menu for incoming trunk calls
 

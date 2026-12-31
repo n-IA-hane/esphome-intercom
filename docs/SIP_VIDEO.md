@@ -41,9 +41,9 @@ unchanged. See [firmware source selection](DEPLOYMENT_GUIDE.md#esphome-external-
 4. During the call, turn either camera off to stop that direction. Turning your
    camera off does not prohibit receiving the other party's video.
 
-![Doorbell video-call demonstration in the VoIP Dashboard](images/voip-dashboard-gate-demo.png)
+<img src="images/phone-cards/card-video.jpg" width="360" alt="Video call with the front door in the phone card, with the courier in the picture and the call buttons below">
 
-_Dashboard doorbell-call demonstration using a gate-camera feed._
+_A video call with the front door in the phone card. The door sends the picture and this side answers with audio only._
 
 For a door station, the common goal is two-way audio with video only from the
 station. Use the [Dahua guide](DAHUA.md) for its explicit compatibility settings.

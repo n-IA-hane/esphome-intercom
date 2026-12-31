@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
+from ..configuration.const import DOMAIN
 from ..runtime.esphome_inventory import entity_role
 from ..directory.directory_runtime import async_refresh_directory as refresh_directory_entries
 from ..runtime.phonebook import CONTACTS_UPDATED, PHONEBOOK_UPDATED
@@ -96,6 +97,8 @@ class PhonebookCoordinator(PhonebookRuntimePort):
         if (_is_camera_projection_entity(entity) or entity_id in self._tracked_entities
                 or event.data.get("old_entity_id") in self._tracked_entities):
             self._refresh_camera_entities()
+            self._schedule_recompute()
+        elif entity is not None and entity.platform == DOMAIN and "icon" in event.data.get("changes", ()):
             self._schedule_recompute()
 
     @callback

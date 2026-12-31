@@ -360,8 +360,9 @@ def test_unavailable_mirror_settles_with_classic_scrollbar(width, tmp_path):
 @pytest.mark.parametrize("park_enabled", [False, True])
 @pytest.mark.parametrize("keypad_open", [False, True])
 @pytest.mark.parametrize("height", [280, 360])
+@pytest.mark.parametrize("unread", [None, 2, 48])
 def test_video_controls_do_not_overlap_timer_or_each_other(
-    width, park_enabled, keypad_open, height, tmp_path
+    width, park_enabled, keypad_open, height, unread, tmp_path
 ):
     """All actions share the bottom call bar without covering the timer or video."""
     playwright = pytest.importorskip("playwright.sync_api")
@@ -387,7 +388,7 @@ def test_video_controls_do_not_overlap_timer_or_each_other(
             page.route("http://card.test/**", serve)
             page.goto("http://card.test/")
             page.evaluate(
-                """async ({width, park, keypad, height}) => {
+                """async ({width, park, keypad, height, unread}) => {
                 document.body.style.cssText='margin:10px;font-family:Arial';
                 const host=document.createElement('div');
                 host.style.cssText=`width:${width}px;height:${height}px`;
@@ -428,7 +429,8 @@ def test_video_controls_do_not_overlap_timer_or_each_other(
                 e.microphoneIcon.setAttribute('icon','mdi:microphone');
                 e.recordBtn.hidden=true;
                 e.transferBtn.hidden=false;
-                e.voicemailBtn.hidden=true;
+                e.voicemailBtn.hidden=unread===null;
+                e.voicemailCount.hidden=!unread;e.voicemailCount.textContent=unread||'';
                 e.keypadPanel.hidden=true;e.keypadInput.hidden=true;
                 // HA supplies these icon boxes; the fixture preserves their sizes.
                 for(const icon of owner.shadowRoot.querySelectorAll('ha-icon'))
@@ -440,6 +442,7 @@ def test_video_controls_do_not_overlap_timer_or_each_other(
                     "park": park_enabled,
                     "keypad": keypad_open,
                     "height": height,
+                    "unread": unread,
                 },
             )
             page.wait_for_function("elements.card.style.getPropertyValue('--voip-video-actions-space') !== ''")
@@ -447,6 +450,12 @@ def test_video_controls_do_not_overlap_timer_or_each_other(
                 page.get_by_role("button", name="Keypad", exact=True).click()
                 page.wait_for_function("elements.card.style.getPropertyValue('--voip-video-keypad-height') !== ''")
             assert page.evaluate("elements.voicemailBtn.scrollWidth <= elements.voicemailBtn.clientWidth")
+            if unread:
+                badge = page.evaluate("""() => {
+                    const b=elements.voicemailCount.getBoundingClientRect(),o=elements.voicemailBtn.getBoundingClientRect();
+                    return [b.width>0, b.left>=o.left, b.right<=o.right+1, b.top>=o.top, b.bottom<=o.bottom];
+                }""")
+                assert badge == [True] * 5
             boxes = page.evaluate("""() => {
                 const e=elements;
                 const boxes=Object.fromEntries(['card','hangupBtn','hangupDuration','keypadBtn',

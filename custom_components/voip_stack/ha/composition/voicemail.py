@@ -145,9 +145,10 @@ async def start_voicemail_application(hass, session, invite, endpoint, local_ip,
 
         outgoing = previous is not None and previous.outgoing
         source = endpoint_directory(hass).get(session.participants.source_endpoint_id)
-        caller_number = (str(session.metadata.get("called_number") or "") if outgoing else
-                         str(session.metadata.get("caller_number") or
-                             (source.extension if source else "") or ""))
+        caller_number = str(session.metadata.get("called_number" if outgoing else "caller_number") or "")
+        # Colleagues know an extension, not the SIP username their phone signs in with.
+        if source is not None and source.extension and not outgoing and caller_number in {"", source.username}:
+            caller_number = source.extension
         caller_name = recorded_caller if recorded_caller != caller_number else ""
         if caller_number.casefold() in {"anonymous", "restricted", "withheld", "private"}:
             caller_name = caller_number = ""

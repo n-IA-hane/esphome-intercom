@@ -940,11 +940,12 @@ async def test_no_answer_routes_browser_into_mailbox_without_second_sip_call(bro
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize(("address", "direction"), [
-    ("voicemail.kitchen", "sendrecv"), ("voicemail+401", "sendrecv"),
-    ("*73401", "sendrecv"), ("*73401", "sendonly"),
+@pytest.mark.parametrize(("address", "direction", "extension"), [
+    ("voicemail.kitchen", "sendrecv", "402"), ("voicemail+401", "sendrecv", ""),
+    ("*73401", "sendrecv", "402"), ("*73401", "sendonly", ""),
 ])
-async def test_sip_phone_deposits_through_real_listener_without_browser(trunks, tmp_path, address, direction, received_voice):
+async def test_sip_phone_deposits_through_real_listener_without_browser(
+        trunks, tmp_path, address, direction, extension, received_voice):
     import socket
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
@@ -967,6 +968,7 @@ async def test_sip_phone_deposits_through_real_listener_without_browser(trunks, 
     audio.bind(("127.0.0.2", 0))
     audio.setblocking(False)
     account = sip_test_account(lab, "bedroom1")
+    lab.runtime.endpoints.update("bedroom1", extension=extension)
     client = SipCallClient(local_ip="127.0.0.2", local_name="Caller", local_uri_user=account.username,
                            username=account.username, password=account.password,
                            local_sip_port=5060, local_rtp_port=audio.getsockname()[1],
@@ -1011,6 +1013,8 @@ async def test_sip_phone_deposits_through_real_listener_without_browser(trunks, 
         archive = await get_archive(lab.hass)
         message = archive.list("kitchen")[0]
         assert received_voice(archive, message["id"], "kitchen") == struct.pack("<320h", *([2100] * 320))
+        # An account without an extension is still reachable by its username.
+        assert message["caller_number"] == (extension or account.username)
         assert not lab.calls.sessions
     finally:
         unsubscribe()

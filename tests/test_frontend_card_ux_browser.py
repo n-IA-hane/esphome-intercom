@@ -543,6 +543,51 @@ def test_phonebook_only_group_survives_another_membership_change(card_page, fiel
     assert page.evaluate("saves.map(s=>s.data.value||s.data.queues)") == [both, both[:1]]
 
 
+def test_first_target_is_the_first_favorite_not_the_first_service(card_page):
+    """A new browser must not aim its Call button at the gate while favorites load."""
+    chosen = card_page.evaluate("""async () => {
+      const snapshot=card._accountSnapshot, send=card._hass.callWS;
+      const contacts=[{id:'gate',name:'Open Gate',extension:'201',metadata:{virtual_endpoint:'automation'}},
+        {id:'raven',name:'Raven',extension:'102',metadata:{endpoint_id:'raven',endpoint_kind:'sip_account',availability:'available'}}];
+      const quick={custom:true,revision:'1',items:[{key:'d2',id:'raven',kind:'sip_account',label:'102',endpoint_id:'raven'},
+        {key:'d1',id:'gate',kind:'automation',label:'201'}]};
+      card._hass.callWS=async request=>request.type==='voip_stack/phonebook/for_account'
+        ? {account_directory:'A',contacts:[],quick} : send(request);
+      card._accountSnapshot=null;
+      card._sharedEntityIds.phonebook='sensor.contacts';
+      card._hass.states['sensor.contacts']={attributes:{roster_json:JSON.stringify({account_directory:'A',contacts})}};
+      card._loadSharedRoster();
+      const early=card._accountDestination;
+      card._accountSnapshot=snapshot;
+      card._syncDirectory();
+      for(let i=0;i<50&&!card._ordered;i++)await new Promise(resolve=>setTimeout(resolve,10));
+      return [early,card._accountDestination,card._ordered?.map(row=>row.name)];
+    }""")
+    assert chosen == ["", "raven", ["Raven", "Open Gate"]]
+
+
+def test_parked_call_says_where_it_waits_until_it_is_resumed(card_page):
+    """Parking is not the end of the call: another phone still needs the slot."""
+    page = card_page
+    page.evaluate("""async () => {
+      let sequence=10;
+      window.call=async (state,reason='')=>{
+        sequence+=1;
+        await queryCardState({...card._accountSnapshot,state,call_id:'talk',generation:4,sequence,revision:sequence,
+          direction:'incoming',caller:'Cucina',peer_name:'Cucina',terminal_reason:reason});
+        return [card._els.statusText.textContent,card._els.statusReason.hidden?'':card._els.statusReason.textContent];
+      };
+      const send=card._hass.callWS;
+      card._hass.callWS=async request=>request.service==='park'
+        ? {response:{slot:'701',call_id:'talk',generation:4}} : send(request);
+      await call('in_call');
+    }""")
+    page.evaluate("card._parkCall()")
+    assert page.evaluate("call('idle','forwarded')") == ["Parcheggiata nello slot: 701", ""]
+    page.evaluate("call('in_call')")
+    assert page.evaluate("call('idle','forwarded')") == ["Chiamata con Cucina terminata.", "Motivo: Inoltrata"]
+
+
 def test_incomplete_account_directory_cannot_replace_saved_memberships(card_page):
     from playwright.sync_api import expect
 

@@ -46,7 +46,8 @@ async def blocked(phone_lab, monkeypatch):
     monkeypatch.setattr(source_blocks.UnbanButton, "async_added_to_hass", record)
     lab.notifications = []
     lab.registrar.on_source_block = lambda ip, duration: lab.notifications.append((ip, duration))
-    lab.clock = SimpleNamespace(now=time.monotonic())
+    # A whole number of seconds keeps the expected delays exact.
+    lab.clock = SimpleNamespace(now=float(int(time.monotonic())))
     clock = SimpleNamespace(monotonic=lambda: lab.clock.now, time=time.time)
     for module in (source_blocks, sip_registrar):
         monkeypatch.setattr(module, "time", clock)

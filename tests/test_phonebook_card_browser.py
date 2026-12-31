@@ -24,11 +24,12 @@ def phonebook(popup_page):
       window.people = Array.from({length:80}, (_,i) => ({
         id:'id-'+i, name:'Office '+String(i).padStart(2,'0'), number:'+1 555 010'+i,
       }));
-      window.update = async patch => {
+      // Chrome can collect a promise that only an animation frame refers to. The page keeps it.
+      window.update = patch => window.drawn = (async () => {
         hass = {...hass,...patch};
         card.hass = hass;
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      };
+      })();
       hass.states = {
         'sensor.shared':sensor(people),
         'sensor.team':sensor([{id:'a',name:'Desk',extension:'0042'},

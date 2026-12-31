@@ -4,13 +4,14 @@ import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime
 import io
+import json
 from types import SimpleNamespace
 
 from PIL import Image
 import pytest
 from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.components.config import device_registry
-from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_USER, ConfigEntryState
+from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_USER, ConfigEntryState, ConfigSubentry
 from homeassistant.core import Context
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
@@ -473,3 +474,35 @@ async def test_an_unreadable_phonebook_never_empties_the_devices(book, monkeypat
     async_dispatcher_send(book.hass, "voip_stack_contacts_updated")
     await book.hass.async_block_till_done()
     assert book.shown("Alex")[1]["contact_mobile"] == MOBILE
+
+
+async def test_rows_use_the_icon_chosen_in_home_assistant(book):
+    """A stove for the kitchen, a gate for the gate: picked once, on the native Call entity."""
+    from custom_components.voip_stack.event import AutomationContactCallEvent, PhoneEndpointCallEvent
+    from custom_components.voip_stack.ha.configuration.contact_devices import automation_contact_records
+
+    hass, entry, runtime = book.hass, book.entry, book.runtime
+    account(book, "kitchen", "104", "Kitchen")
+    hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+        subentry_type="contact", title="Open Gate", unique_id="contact:gate",
+        data={"id": "gate", "name": "Open Gate", "extension": "201", "enabled": True,
+              "metadata": {"virtual_endpoint": "automation", "automation_timeout": 30}}))
+    await book.publish()
+    await runtime.phonebook.async_start()
+    calls = (PhoneEndpointCallEvent(hass, runtime.endpoints.require("kitchen"), runtime.endpoints),
+             AutomationContactCallEvent(hass, entry, automation_contact_records(entry)["gate"]))
+    entities = er.async_get(hass)
+    kitchen, gate = (entities.async_get_or_create("event", DOMAIN, call.unique_id, config_entry=entry,
+                                                  original_icon="mdi:robot-outline").entity_id for call in calls)
+
+    async def icons():
+        await hass.async_block_till_done()
+        rows = json.loads(runtime.phonebook.roster_json)["contacts"]
+        return {row["id"]: row["metadata"].get("icon") for row in rows if row["id"] in {"kitchen", "gate"}}
+
+    assert await icons() == {"kitchen": None, "gate": None}
+    entities.async_update_entity(kitchen, icon="mdi:stove")
+    entities.async_update_entity(gate, icon="mdi:gate")
+    assert await icons() == {"kitchen": "mdi:stove", "gate": "mdi:gate"}
+    entities.async_update_entity(kitchen, icon=None)
+    assert await icons() == {"kitchen": None, "gate": "mdi:gate"}

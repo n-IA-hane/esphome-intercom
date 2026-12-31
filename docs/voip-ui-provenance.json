@@ -27,6 +27,23 @@
         "path": "docs/images/phone-cards/esp-mirror.png",
         "bytes": 183128,
         "sha256": "a11dd28ad642a951d9833a99fc67908e6b8e960bf710c9ae133b77c7dcf9d339"
+      }
+    ],
+    "historical_superseded_files": [
+      {
+        "path": "docs/images/phone-cards/esp-mirror-options.png",
+        "bytes": 188338,
+        "sha256": "1e6f3a44d5def07d8dea5e65e72539a2e2e6c6d38396f9ea412629675eb42b27"
+      },
+      {
+        "path": "docs/images/phone-cards/softphone-options.png",
+        "bytes": 283130,
+        "sha256": "b2f93ee922d4429d9b352c33b4a737f5cc31728c99fe3f12044c3e77d12b5d33"
+      },
+      {
+        "path": "docs/images/phone-cards/softphone-routing.png",
+        "bytes": 410835,
+        "sha256": "728c89eccd4a90bce2c326e264901886684408535b3b7e0d46dc7e407ba45051"
       },
       {
         "path": "docs/images/phone-cards/phonebook.png",
@@ -77,23 +94,6 @@
         "path": "docs/images/phone-cards/softphone-voicemail.png",
         "bytes": 265151,
         "sha256": "b85aa0751ac29b06abdbb5bd06648c0016eb9975d15f546d5e4743d428f920c2"
-      }
-    ],
-    "historical_superseded_files": [
-      {
-        "path": "docs/images/phone-cards/esp-mirror-options.png",
-        "bytes": 188338,
-        "sha256": "1e6f3a44d5def07d8dea5e65e72539a2e2e6c6d38396f9ea412629675eb42b27"
-      },
-      {
-        "path": "docs/images/phone-cards/softphone-options.png",
-        "bytes": 283130,
-        "sha256": "b2f93ee922d4429d9b352c33b4a737f5cc31728c99fe3f12044c3e77d12b5d33"
-      },
-      {
-        "path": "docs/images/phone-cards/softphone-routing.png",
-        "bytes": 410835,
-        "sha256": "728c89eccd4a90bce2c326e264901886684408535b3b7e0d46dc7e407ba45051"
       }
     ]
   },
@@ -543,19 +543,23 @@
     "images": [
       {
         "file": "voip-popup-settings.png",
-        "sha256": "ac3f8acc61e6a75a434f422fee0aca7e581b8a593f868024e77f62813195d9fe"
+        "sha256": "ac3f8acc61e6a75a434f422fee0aca7e581b8a593f868024e77f62813195d9fe",
+        "superseded": true
       },
       {
         "file": "voip-popup-ringing.png",
-        "sha256": "ebd86ad173c5e898f7a9770d52408ba7cd18ae42279e71eab460f323e1d97d42"
+        "sha256": "ebd86ad173c5e898f7a9770d52408ba7cd18ae42279e71eab460f323e1d97d42",
+        "superseded": true
       },
       {
         "file": "voip-popup-minimized.png",
-        "sha256": "54b9228f79058f45802d455bf41b603dd650c277d303ec9b2a5936fca7343001"
+        "sha256": "54b9228f79058f45802d455bf41b603dd650c277d303ec9b2a5936fca7343001",
+        "superseded": true
       },
       {
         "file": "voip-popup-video-demo.png",
-        "sha256": "02fac0e9bcf6c6d4f77b638a22bb681582b42849a2cad6e874ee1b9d07d6a9b6"
+        "sha256": "02fac0e9bcf6c6d4f77b638a22bb681582b42849a2cad6e874ee1b9d07d6a9b6",
+        "superseded": true
       }
     ],
     "verified_surfaces": {
@@ -643,11 +647,6 @@
     "ESP_mirror_is_remote_control_for_existing_ESP": true,
     "files": [
       {
-        "path": "docs/images/phone-cards/softphone-options.png",
-        "bytes": 137860,
-        "sha256": "64cae18be067849a8624744ad363318f899123f968bbc1f84b88d0b0a816faed"
-      },
-      {
         "path": "docs/images/phone-cards/softphone-routing.png",
         "bytes": 179973,
         "sha256": "5f57df8e35c9dbb3c25d81dd6f8d363fe3b40b3093a972dfbe15d5807d7df20c"
@@ -656,6 +655,13 @@
         "path": "docs/images/phone-cards/esp-mirror-options.png",
         "bytes": 77476,
         "sha256": "f1b93e5a29a561d4b1a705079563928ed93f1fa561e809a597f4d6eab2307637"
+      }
+    ],
+    "historical_superseded_files": [
+      {
+        "path": "docs/images/phone-cards/softphone-options.png",
+        "bytes": 137860,
+        "sha256": "64cae18be067849a8624744ad363318f899123f968bbc1f84b88d0b0a816faed"
       }
     ]
   },
@@ -731,14 +737,6 @@
         "sha256": "43697310424c7b96c0b66126077556c8489ac827c020aa820f7655f5f0bfcaed"
       },
       {
-        "path": "docs/images/incoming-number-block.png",
-        "dimensions": [
-          860,
-          890
-        ],
-        "sha256": "3a5cadae5170879cf465b08be838d753de5080e5056bbbf58ef1b86fbb07c46a"
-      },
-      {
         "path": "docs/images/phone-mobile-routing.png",
         "dimensions": [
           804,
@@ -755,6 +753,14 @@
           1034
         ],
         "sha256": "f8a8b7fd7a0691b24ed535239b646a1a95fc55640ef28e6677e3a4b88e6f8be3"
+      },
+      {
+        "path": "docs/images/incoming-number-block.png",
+        "dimensions": [
+          860,
+          890
+        ],
+        "sha256": "3a5cadae5170879cf465b08be838d753de5080e5056bbbf58ef1b86fbb07c46a"
       }
     ]
   },
@@ -1147,7 +1153,8 @@
     "source": "Chromium on a disposable Home Assistant OS test instance with VoIP Stack development commit 174f9c4d.",
     "presentation": "Real calls between test accounts and a simulated SIP door station. Account names are examples. The form values shown in the greeting and offline fallback images were not saved.",
     "processing": "Browser screenshots at 2x pixel density, cropped to the relevant panel.",
-    "files": [
+    "files": [],
+    "historical_superseded_files": [
       {
         "path": "docs/images/doorbell-schedule.png",
         "dimensions": [
@@ -1276,15 +1283,6 @@
         "sha256": "83900cbe90549f3be90c8242e323e271d2657f7a77ed01389af385c46fd501c4"
       },
       {
-        "path": "docs/images/incoming-number-block.png",
-        "dimensions": [
-          580,
-          440
-        ],
-        "bytes": 32641,
-        "sha256": "8201c9dd9c04f1de2c365bf4a22fd5bf0c1e401dfcbf3348e4768f16f6ceddb9"
-      },
-      {
         "path": "docs/images/phone-mobile-routing.png",
         "dimensions": [
           532,
@@ -1330,6 +1328,15 @@
         ],
         "bytes": 31756,
         "sha256": "9f033cca2e736c15c01aa83a911d5ea18e6c5a48f1059ef860ac9d73e03462ec"
+      },
+      {
+        "path": "docs/images/incoming-number-block.png",
+        "dimensions": [
+          580,
+          440
+        ],
+        "bytes": 32641,
+        "sha256": "8201c9dd9c04f1de2c365bf4a22fd5bf0c1e401dfcbf3348e4768f16f6ceddb9"
       }
     ]
   },
@@ -1431,15 +1438,6 @@
         "sha256": "c53c48062098bfc98f47f04798c300be979aa00ace551534a5587c600f90df24"
       },
       {
-        "path": "docs/images/phone-cards/softphone-resume-parked.png",
-        "dimensions": [
-          792,
-          396
-        ],
-        "bytes": 77724,
-        "sha256": "5517fe442bb3bda4b1f7eccf6097236fdb55c99fb695b16d95b6b8201c23abe5"
-      },
-      {
         "path": "docs/images/telephone-assistant.png",
         "dimensions": [
           870,
@@ -1458,6 +1456,15 @@
         ],
         "bytes": 100829,
         "sha256": "df406e4e1c0bb44a23116cbad1daad40bee9e01f0f25e75c3eab408ab1f9c55f"
+      },
+      {
+        "path": "docs/images/phone-cards/softphone-resume-parked.png",
+        "dimensions": [
+          792,
+          396
+        ],
+        "bytes": 77724,
+        "sha256": "5517fe442bb3bda4b1f7eccf6097236fdb55c99fb695b16d95b6b8201c23abe5"
       }
     ]
   },
@@ -1683,6 +1690,602 @@
         ],
         "bytes": 61758,
         "sha256": "65b8abde64e1cbd8cdfdd352fa35f710a0dae606769b136674f5730c3ec2c0ea"
+      }
+    ]
+  },
+  "cards_dashboard_popup_2027_1": {
+    "captured_on": "2026-12-31",
+    "theme": "Frosted Glass Dark",
+    "source": "Live captures of a fictional home and a fictional office in a disposable Home Assistant with no route to other networks. The phone card, Dashboard card, call popup and configuration forms run the integration code of this change. Calls use simulated SIP phones.",
+    "presentation": "Fictional accounts, contacts, numbers and portraits. These pictures document the interface, not a physical phone or a provider.",
+    "processing": "Cropped to the part described in the text. Wide captures are scaled down. For configuration windows, the page behind the translucent window is hidden during the capture. In phonebook-endpoint.png, an AI illustration, one contact name was replaced.",
+    "files": [
+      {
+        "path": "docs/images/destination-offline-fallback.png",
+        "dimensions": [
+          750,
+          1140
+        ],
+        "bytes": 125303,
+        "sha256": "efd404a573f019eb10b42814693c1159ade3787a1b774093d0ed620475be671f"
+      },
+      {
+        "path": "docs/images/distinctive-ringing/amber.png",
+        "dimensions": [
+          870,
+          872
+        ],
+        "bytes": 60068,
+        "sha256": "0359e8e0e9ac8c8a77483c2313664d14790db33b375f7d1909357c486de80594"
+      },
+      {
+        "path": "docs/images/distinctive-ringing/office.png",
+        "dimensions": [
+          789,
+          162
+        ],
+        "bytes": 12172,
+        "sha256": "f5097765f2757265d8b2fddf15c757e3c8be3f78374a7808a00a0f4048fcb1db"
+      },
+      {
+        "path": "docs/images/distinctive-ringing/sales.png",
+        "dimensions": [
+          795,
+          462
+        ],
+        "bytes": 32747,
+        "sha256": "e9ee82fcb1c0c95801ef7f00dfba34b5f348935d4f1576651f9c20c6201e0f6a"
+      },
+      {
+        "path": "docs/images/distinctive-ringing/support.png",
+        "dimensions": [
+          795,
+          462
+        ],
+        "bytes": 31700,
+        "sha256": "ccc913434d937d73f3b1218e5c7bb47b50907fedd26a55469a320d4c9b869049"
+      },
+      {
+        "path": "docs/images/doorbell-schedule.png",
+        "dimensions": [
+          1920,
+          840
+        ],
+        "bytes": 145861,
+        "sha256": "d091c6d5d0e00d12ad89a7900cba381b7bc16d801aaf4cdca8343387d0bd8f75"
+      },
+      {
+        "path": "docs/images/incoming-number-block.png",
+        "dimensions": [
+          870,
+          660
+        ],
+        "bytes": 41543,
+        "sha256": "35c2ebd8c52d9622aa6b35bf3215c6d4fae99fd7f6c3a374deca0aa85f36f673"
+      },
+      {
+        "path": "docs/images/incoming-number-exact.png",
+        "dimensions": [
+          870,
+          606
+        ],
+        "bytes": 46086,
+        "sha256": "68fa9d386dae536b76075a2fdf960e6dc44725cdadf78d684fb1a63ee5f09c5a"
+      },
+      {
+        "path": "docs/images/incoming-number-preview.png",
+        "dimensions": [
+          870,
+          1127
+        ],
+        "bytes": 72096,
+        "sha256": "93a6ab4ff6b747954cfbefeaea693cc3fe806c5579a750c4e7e630f999e14fc5"
+      },
+      {
+        "path": "docs/images/incoming-number-rules.png",
+        "dimensions": [
+          801,
+          768
+        ],
+        "bytes": 51300,
+        "sha256": "ad80a5b7599985b953e70f86a83e9aca70bd8c6b3aa9cc4c74540074ac30618c"
+      },
+      {
+        "path": "docs/images/phone-cards/card-in-call.png",
+        "dimensions": [
+          776,
+          508
+        ],
+        "bytes": 92560,
+        "sha256": "620dbd32411d42e7773e89e0c6a8ffe6d5fc75581680f2c5c36d5c4ef314fbd5"
+      },
+      {
+        "path": "docs/images/phone-cards/card-incoming.png",
+        "dimensions": [
+          776,
+          390
+        ],
+        "bytes": 90311,
+        "sha256": "a860ae4ee6632ec9348d0bb2768e92b97f50f382538d1b19a261887e75617f52"
+      },
+      {
+        "path": "docs/images/phone-cards/card-keypad.jpg",
+        "dimensions": [
+          776,
+          588
+        ],
+        "bytes": 118399,
+        "sha256": "0e7ec6f6e1c8984c5960f6f62b639e9107f9a9069bb10d19a8a897336c048ebd"
+      },
+      {
+        "path": "docs/images/phone-cards/card-missed.png",
+        "dimensions": [
+          776,
+          586
+        ],
+        "bytes": 108452,
+        "sha256": "c96eaf16f6fe40b9c8366ad983d7e038e31eb65db4da4d2d3dfe5f07c9309861"
+      },
+      {
+        "path": "docs/images/phone-cards/card-on-hold.png",
+        "dimensions": [
+          776,
+          418
+        ],
+        "bytes": 82404,
+        "sha256": "3169624dd3bddce285e0d262c7e23324648083bfdf62f2dbb0d0ace7e59a36df"
+      },
+      {
+        "path": "docs/images/phone-cards/card-options.png",
+        "dimensions": [
+          776,
+          1906
+        ],
+        "bytes": 408624,
+        "sha256": "852abbef54ed4775fd52cefe5db2a045952dcf27abb60efd2cbb8a91832b1817"
+      },
+      {
+        "path": "docs/images/phone-cards/card-parked.png",
+        "dimensions": [
+          776,
+          454
+        ],
+        "bytes": 94182,
+        "sha256": "592287888d239e626a8f0bd11a40ab23ed6b6b3848a2bd4982f0374519e49f20"
+      },
+      {
+        "path": "docs/images/phone-cards/card-phonebook.png",
+        "dimensions": [
+          776,
+          908
+        ],
+        "bytes": 160435,
+        "sha256": "540f153b7c78611e0a18f6517f206ba31c4bf1d618f44bd437399bc3610a0c37"
+      },
+      {
+        "path": "docs/images/phone-cards/card-ready.png",
+        "dimensions": [
+          776,
+          454
+        ],
+        "bytes": 83614,
+        "sha256": "b3db050a7e64281fd10e40d12b67eb676687d7073827443be7aefbfc03171567"
+      },
+      {
+        "path": "docs/images/phone-cards/card-retrieve.png",
+        "dimensions": [
+          776,
+          1152
+        ],
+        "bytes": 174912,
+        "sha256": "90193b8760b20bd17c7c2b3baab1cfffce36c51475e1ecb478d31891814d100c"
+      },
+      {
+        "path": "docs/images/phone-cards/card-transfer.png",
+        "dimensions": [
+          776,
+          544
+        ],
+        "bytes": 89545,
+        "sha256": "4498d9e7db4c09e8e2d5548824de7a3bb8f384ce47f2c1bb5d8dcdd97afafb3d"
+      },
+      {
+        "path": "docs/images/phone-cards/card-video.jpg",
+        "dimensions": [
+          776,
+          588
+        ],
+        "bytes": 131893,
+        "sha256": "535e0a103282174f68ed64639c3de94ee9f919f8a7deca3c52e32f7d651b6436"
+      },
+      {
+        "path": "docs/images/phone-cards/card-voicemail.png",
+        "dimensions": [
+          776,
+          450
+        ],
+        "bytes": 90769,
+        "sha256": "6f8ed506caeb86e962ded5ee3834378248758619a8bc6abfcc3829531907ba2d"
+      },
+      {
+        "path": "docs/images/phone-cards/dashboard-first.png",
+        "dimensions": [
+          780,
+          758
+        ],
+        "bytes": 199888,
+        "sha256": "e2437fb7a654eb12ffab963b6cc55805277c9c722ab638757123ecec5e1e07bf"
+      },
+      {
+        "path": "docs/images/phone-cards/dashboard-in-call.jpg",
+        "dimensions": [
+          780,
+          1688
+        ],
+        "bytes": 151422,
+        "sha256": "38692e1853d0acf4f7c9231fb19ff715656c11be68d5333a8cb1585690f4fbba"
+      },
+      {
+        "path": "docs/images/phone-cards/dashboard-incoming.jpg",
+        "dimensions": [
+          780,
+          1688
+        ],
+        "bytes": 158071,
+        "sha256": "e6fcdc9caff5d527239a5ea9315c86961c51a2c39878e4515a3d4d47a7a59e6b"
+      },
+      {
+        "path": "docs/images/phone-cards/dashboard-tour-mobile.jpg",
+        "dimensions": [
+          780,
+          2396
+        ],
+        "bytes": 240925,
+        "sha256": "78a8664af46f4476922a90971b8c69fca3ff4a1ba4dc15c29e8e89d6343e2ee2"
+      },
+      {
+        "path": "docs/images/phone-cards/dashboard-tour.jpg",
+        "dimensions": [
+          1920,
+          859
+        ],
+        "bytes": 188096,
+        "sha256": "3b14d136605ac6cf81eadf86d916712449e210b26c8ab02dbd6e07a49342620f"
+      },
+      {
+        "path": "docs/images/phone-cards/popup-minimized-mobile.jpg",
+        "dimensions": [
+          780,
+          1688
+        ],
+        "bytes": 147832,
+        "sha256": "8157ce32896acd502ef3a334f50a4db07bf126eff82f843195ab1bc32759fe79"
+      },
+      {
+        "path": "docs/images/phone-cards/popup-minimized.jpg",
+        "dimensions": [
+          1600,
+          1000
+        ],
+        "bytes": 160346,
+        "sha256": "e001c37fae2e8f6a43fb9fd312dd97887e817939c86fc043f6ada983622cfc34"
+      },
+      {
+        "path": "docs/images/phone-cards/popup-options.png",
+        "dimensions": [
+          780,
+          920
+        ],
+        "bytes": 85891,
+        "sha256": "72c1f981693866376703abeb4cefa382f4d1dfdbd0b3fa708c3e30db83bd7c19"
+      },
+      {
+        "path": "docs/images/phone-cards/popup-ringing-mobile.jpg",
+        "dimensions": [
+          780,
+          1688
+        ],
+        "bytes": 131049,
+        "sha256": "4163f2691e582c5765e40b273b0dc93fd7a394bafacccc99a7e13b371975c867"
+      },
+      {
+        "path": "docs/images/phone-cards/popup-ringing.jpg",
+        "dimensions": [
+          1600,
+          1000
+        ],
+        "bytes": 129101,
+        "sha256": "9d21ee428f88342cc02defddcf05cd3f48ebc242a16ccbf3abd7d99afff9523c"
+      },
+      {
+        "path": "docs/images/phone-cards/popup-video-mobile.jpg",
+        "dimensions": [
+          780,
+          1688
+        ],
+        "bytes": 211647,
+        "sha256": "d98f517093e106c552448b7fba69b0aa435c065c19d856d8fc39c6582e82ddc0"
+      },
+      {
+        "path": "docs/images/phone-cards/popup-video.jpg",
+        "dimensions": [
+          1600,
+          1000
+        ],
+        "bytes": 298583,
+        "sha256": "f8bba6e7084f4cae4ae3803e0279e5050e2df18c911a07c24e3217240adb9cf4"
+      },
+      {
+        "path": "docs/images/phone-cards/softphone-dial.png",
+        "dimensions": [
+          776,
+          1238
+        ],
+        "bytes": 189468,
+        "sha256": "5752a107b4eaf1769c0a27a2ae3485c8c1ae19c89c9f46cc3ed955bbef26fb3a"
+      },
+      {
+        "path": "docs/images/phone-cards/softphone-ready.png",
+        "dimensions": [
+          776,
+          476
+        ],
+        "bytes": 80327,
+        "sha256": "372f180e06772c95920c55b65a27d88c71d2ccb3dea883338688a0f1f6cfca7a"
+      },
+      {
+        "path": "docs/images/phone-cards/softphone-ringing.png",
+        "dimensions": [
+          776,
+          444
+        ],
+        "bytes": 81292,
+        "sha256": "cd155686f6f0499a008d88c54f1b76a9be9494071ffff293262b385e68de7edd"
+      },
+      {
+        "path": "docs/images/phonebook-endpoint.png",
+        "dimensions": [
+          1672,
+          941
+        ],
+        "bytes": 1534738,
+        "sha256": "41c9b77a8b642adc3757089392d445a9bd44291a9d41ef50d79c8bca417f7828"
+      },
+      {
+        "path": "docs/images/queue-join-stay.png",
+        "dimensions": [
+          795,
+          327
+        ],
+        "bytes": 35838,
+        "sha256": "4c3fdba6e6f55fc812c2e51ef8cbd2304144886924be8c7d4af0ce7b9a0da106"
+      },
+      {
+        "path": "docs/images/voicemail-greeting.png",
+        "dimensions": [
+          795,
+          552
+        ],
+        "bytes": 37512,
+        "sha256": "44870f6050983eac5543d8cb4498d9997747df34312f42cacf76ee8b17403401"
+      },
+      {
+        "path": "docs/images/welcome-keypad.png",
+        "dimensions": [
+          1920,
+          1350
+        ],
+        "bytes": 204764,
+        "sha256": "657e4d228ffcad1686eb4b7ea90d6495f28f45c77905d08798f79452197fbc19"
+      },
+      {
+        "path": "docs/images/welcome-line.png",
+        "dimensions": [
+          834,
+          789
+        ],
+        "bytes": 26955,
+        "sha256": "9b46930be20d9fe2a977fd4bd8234cc50f901751c141bc6b14e611b529805c12"
+      },
+      {
+        "path": "docs/images/welcome-trigger.png",
+        "dimensions": [
+          1920,
+          840
+        ],
+        "bytes": 166255,
+        "sha256": "a7474ceccc50158e714ee9f3b1a75724e43f1af9bfbd2804d7dac145f4d2bbdd"
+      }
+    ],
+    "historical_superseded_files": [
+      {
+        "path": "docs/images/advanced-policy-repair.png",
+        "dimensions": [
+          532,
+          540
+        ],
+        "bytes": 13553,
+        "sha256": "d8068652193b6359b84b17d2523e50a5e4dd2e5da11735059fc87ce59b47cf6f"
+      },
+      {
+        "path": "docs/images/distinctive-ringing/amber.png",
+        "dimensions": [
+          876,
+          1360
+        ],
+        "bytes": 81783,
+        "sha256": "79e819f2171533955f5818feb55ac6bf318501bd98b7364cfc0ac4a8f9bd4c67"
+      },
+      {
+        "path": "docs/images/distinctive-ringing/office.png",
+        "dimensions": [
+          776,
+          232
+        ],
+        "bytes": 15375,
+        "sha256": "22d6bb952a9d3ac4ecb35a9903997d2e1d1d49052f4ef323aa6250cadb9b0f1d"
+      },
+      {
+        "path": "docs/images/distinctive-ringing/sales.png",
+        "dimensions": [
+          792,
+          728
+        ],
+        "bytes": 44470,
+        "sha256": "56bf30357e5a7954ec4547320f414759ebd8dd7f4a25ba8d5b0b5623a0945a48"
+      },
+      {
+        "path": "docs/images/distinctive-ringing/support.png",
+        "dimensions": [
+          792,
+          728
+        ],
+        "bytes": 43424,
+        "sha256": "2e1bd0b89a6421a1551f41c1eee8b99a5e84e4a94a7793bc1f0242727daf9b3b"
+      },
+      {
+        "path": "docs/images/ha-integration-icons-concept.png",
+        "dimensions": [
+          1536,
+          1024
+        ],
+        "bytes": 1337504,
+        "sha256": "29df06a695043851c7c2b26b1908248ee9ef18f0ec1168fc3adc9e9af04c4540"
+      },
+      {
+        "path": "docs/images/incoming-number-exact.png",
+        "dimensions": [
+          870,
+          486
+        ],
+        "bytes": 15913,
+        "sha256": "5453a54ea34b5d8baa1d9d4ff58a0e7822f7acb9f560ed44ae8d56b03cbb9c59"
+      },
+      {
+        "path": "docs/images/incoming-number-preview.png",
+        "dimensions": [
+          870,
+          1017
+        ],
+        "bytes": 51811,
+        "sha256": "2fb46b09ab51d9be15194184d09adef709989b06880428500fb004e37b654aa7"
+      },
+      {
+        "path": "docs/images/incoming-number-rules.png",
+        "dimensions": [
+          789,
+          768
+        ],
+        "bytes": 43196,
+        "sha256": "312cbd860c0bc28547868e5ff89b008d4d16fd0b7d23902162f6dd19e417eb1a"
+      },
+      {
+        "path": "docs/images/ivr-welcome-actions-full.png",
+        "dimensions": [
+          1440,
+          1250
+        ],
+        "bytes": 160581,
+        "sha256": "4b90a3a779ac1b520ca041dc08df2194855093d8ef0628a9a7609302d9099a37"
+      },
+      {
+        "path": "docs/images/ivr-welcome-trigger-full.png",
+        "dimensions": [
+          1440,
+          1250
+        ],
+        "bytes": 199055,
+        "sha256": "cac8e7c8e5d392fcd705d9127785610b5249f4ae7ad8bffb7305546b6a35b966"
+      },
+      {
+        "path": "docs/images/ivr-welcome-trunk-full.png",
+        "dimensions": [
+          1440,
+          1250
+        ],
+        "bytes": 147121,
+        "sha256": "abfc42a33d079b7fb8470b531ab5f40ff0c60e284eba7a982936a820113f2a2c"
+      },
+      {
+        "path": "docs/images/ivr-welcome-walkthrough.png",
+        "dimensions": [
+          1200,
+          1951
+        ],
+        "bytes": 216562,
+        "sha256": "4ff81aa8cdca77e13d9e795943451c5ae99dcba7e6c9da27265f87e234a49604"
+      },
+      {
+        "path": "docs/images/phone-cards/dashboard-extensions.png",
+        "dimensions": [
+          668,
+          672
+        ],
+        "bytes": 107262,
+        "sha256": "fce1d7ffd9ca8fc6694aaac1cc6c331d2ca520e37add539a55a93140ef3cfac6"
+      },
+      {
+        "path": "docs/images/phone-cards/softphone-dial.png",
+        "dimensions": [
+          984,
+          1246
+        ],
+        "bytes": 281251,
+        "sha256": "75dc5107a5b43113c6834f010d4f2eed60d93c2c8f416083e7e19e7a7812128a"
+      },
+      {
+        "path": "docs/images/phone-cards/softphone-ready.png",
+        "dimensions": [
+          984,
+          450
+        ],
+        "bytes": 106128,
+        "sha256": "afcfbc35fde48b93eff0738fb8bddca974ec0bdaf4d4674114e039e4598970a8"
+      },
+      {
+        "path": "docs/images/phonebook-endpoint.png",
+        "dimensions": [
+          1672,
+          941
+        ],
+        "bytes": 1523714,
+        "sha256": "646864c55334046944177db41f29dabf5ff35c343d2b1c542758540b90bae27c"
+      },
+      {
+        "path": "docs/images/queue-join-stay.png",
+        "dimensions": [
+          780,
+          698
+        ],
+        "bytes": 48155,
+        "sha256": "239486e7e42ef0b0ad277b3607d103df314d21f17eed422189bfd29ea27c881d"
+      },
+      {
+        "path": "docs/images/voip-dashboard-companion-portrait.png",
+        "dimensions": [
+          1080,
+          2400
+        ],
+        "bytes": 660376,
+        "sha256": "b39f1f039b1c577fe913b46385bc69a1d055597acc9561817c8d4e039e31832c"
+      },
+      {
+        "path": "docs/images/voip-dashboard-gate-demo.png",
+        "dimensions": [
+          492,
+          282
+        ],
+        "bytes": 209759,
+        "sha256": "2848f8c897ebcc2cb563dad8632a8cafb212a5304f79c7f1482607ce0e634684"
+      },
+      {
+        "path": "docs/images/voip-popup-frosted-glass.png",
+        "dimensions": [
+          560,
+          364
+        ],
+        "bytes": 231842,
+        "sha256": "752975729ad8fd0d107a193cfdeeeac17d67f60101ce99f50caa92ff76e3f036"
       }
     ]
   }

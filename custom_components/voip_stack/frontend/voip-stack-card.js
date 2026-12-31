@@ -639,6 +639,7 @@ class VoipStackCard extends HTMLElement {
     const activePhoneState = ["calling", "remote_ringing", "ringing", "answering", "in_call", "held", "connecting", "terminating"].includes(snapshot.state);
     if (activePhoneState || payload.kind === "closed") {
       this._lastAccountTerminalKey = "";
+      this._parkedSlot = "";
       this._clearEndReason(false);
     } else {
       const terminalReason = String(snapshot.terminal_reason || "").trim();
@@ -1808,8 +1809,10 @@ class VoipStackCard extends HTMLElement {
     this._rosterEntries = rosterEntries;
     this._setFavorites(scope?.quick);
     this._migrateAccountTargetPreference();
+    // The shared list arrives first and starts with services. The first call
+    // target is the account's first favorite, so wait for its own order.
     if (this._isSipAccountMode() && !this._accountDestination && !this._legacyAccountTargetId &&
-        this._directoryChoice === undefined && (!scope || scope.ready != null)) {
+        this._directoryChoice === undefined && (scope ? scope.ready != null : this._directoryVersion == null)) {
       const first = this._accountTargets()[0];
       this._accountDestination = publicDialTarget(first);
       this._accountQuickKey = first?.quickKey || "";
@@ -2205,9 +2208,14 @@ class VoipStackCard extends HTMLElement {
           showCall = true;
         } else if (this._isSipAccountMode() && this._lastEndInfo) {
           const peerLabel = this._lastEndInfo.peer ? ` with ${this._lastEndInfo.peer}` : "";
-          statusText = `Call${peerLabel} ended.`;
-          if (this._lastEndInfo.reason !== "completed") {
-            statusReason = `Reason: ${this._formatEndReason(this._lastEndInfo)}`;
+          if (this._parkedSlot) {
+            // The other party is still here, waiting for a phone to dial the slot.
+            statusText = `${this._t("Parked in slot")}: ${this._parkedSlot}`;
+          } else {
+            statusText = `Call${peerLabel} ended.`;
+            if (this._lastEndInfo.reason !== "completed") {
+              statusReason = `Reason: ${this._formatEndReason(this._lastEndInfo)}`;
+            }
           }
           statusClass = "idle";
           showCall = true;
@@ -2393,7 +2401,8 @@ class VoipStackCard extends HTMLElement {
     els.answerBtn.hidden = !showAnswer;
     els.declineBtn.hidden = !showAnswer;
     els.hangupBtn.hidden = !showHangup || transferring;
-    const showPhoto = accountMode && !this._dashboardEmbedded && !this._incomingPopupMode &&
+    // The Dashboard header shows the photo itself. A popup has no such header.
+    const showPhoto = accountMode && (!this._dashboardEmbedded || this._incomingPopupMode) &&
       !visualMediaVisible && !transferring && (showAnswer || showHangup);
     const monitored = accountMode && (showAnswer || showHangup) ? this._monitoredCall() : null;
     const missed = accountMode ? this._busyNotice() : null;
@@ -2783,6 +2792,7 @@ class VoipStackCard extends HTMLElement {
       const bounds = controls.getBoundingClientRect();
       if (bounds.width > 0 && bounds.height > 0) {
         const right = card.getBoundingClientRect().right - bounds.left;
+        card.classList.toggle("bar-tight", width - right < 200);
         const gap = parseFloat(getComputedStyle(this._els.hangupBtn.parentElement).columnGap) || 0;
         card.style.setProperty("--voip-video-actions-space", `${Math.ceil(right + gap)}px`);
       }
@@ -3975,12 +3985,13 @@ class VoipStackCard extends HTMLElement {
     this._parkingBusy = true;
     this._render();
     try {
-      await this._hass.callWS({
+      const parked = await this._hass.callWS({
         type: "call_service", domain: "voip_stack", service: "park",
         service_data: {device_id: deviceId, call_id: callId,
           ...(Number.isSafeInteger(generation) && generation > 0 ? {expected_generation: generation} : {})},
         return_response: true,
       });
+      this._parkedSlot = callId === this._accountSnapshot?.call_id ? String(parked?.response?.slot || "") : "";
     } catch (err) {
       if (current()) this._showError(err.message || String(err));
     } finally {

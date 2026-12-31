@@ -47,20 +47,20 @@ is **701**, put Kitchen down and dial **701** from Office. You do not transfer t
 
 ## Follow the slot shown by the card
 
-![The card reports that the call is parked in slot 701](images/phone-cards/softphone-parked.png)
+<img src="images/phone-cards/card-parked.png" width="380" alt="Raven parked in slot 701, with the button Resume 701 on the left">
 
-The illustrated phone is free while the caller remains parked in slot **701**.
-The selected Front door contact is for the next call; it is not the parked
-participant.
+Raven waits in slot **701** and this phone is free again. The contact in the
+menu is for your next call. To take Raven back on this phone, tap
+**Resume 701 · Raven**.
 
-![Dial the reported slot to retrieve the parked call](images/phone-cards/softphone-retrieve.png)
+<img src="images/phone-cards/card-retrieve.png" width="380" alt="Dial the reported slot to retrieve the parked call">
 
 Open the keypad on the phone where you want to continue, enter **701** and
 press **Call**. The same card can also retrieve it. After pickup, the occupied
 slot disappears and the card shows the resumed call. The current peer is not
 repeated in the busy-phone list.
 
-![The call resumed after retrieving slot 701](images/phone-cards/softphone-retrieved.png)
+<img src="images/phone-cards/card-in-call.png" width="380" alt="The call with Raven, resumed after retrieving slot 701">
 
 ## From a SIP phone
 
@@ -91,10 +91,8 @@ after **Park** reports **701**, open the keypad, enter **701** and press **Call*
 Do not call 700 to retrieve it: 700 is the parking access number.
 
 An idle card or Dashboard that may control its account also shows a button for
-each occupied slot, such as **Resume 701 · Kitchen**. One tap takes the call.
+each occupied slot, such as **Resume 701 · Raven**. One tap takes the call.
 The name appears when the parked caller is another account you may see.
-
-<img src="images/phone-cards/softphone-resume-parked.png" width="380" alt="An idle phone card with the button Resume 701, Kitchen">
 
 An audio-only SIP phone can retrieve a parked video call. The conversation
 continues on the same call and video stays inactive. If the call is parked

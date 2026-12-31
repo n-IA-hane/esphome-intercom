@@ -12,7 +12,7 @@ from ...core.legacy_identifiers import LEGACY_ACCOUNT_CARD_MODE
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from ...pbx.plan.directory import DirectoryReference, GroupDestination, GroupKind
+from ...pbx.plan.directory import DirectoryReference, DirectoryService, GroupDestination, GroupKind
 from ...pbx.plan.phone_directory import PhoneDirectory, public_metadata
 from ...pbx.plan.directory_aliases import same_route_name, service_directory_reference
 from ...pbx.plan.feature_address import PersonRoute
@@ -140,6 +140,7 @@ def compose_directory_entries(hass, peers, registered):
             group=GroupDestination(GroupKind(group.group_type), tuple(group.members), tuple(group.ring_members)),
             metadata={"endpoint_kind": "group", "auto": group.auto})
     from ..configuration.account_records import person_account
+    from ..configuration.contact_devices import automation_contact_event_unique_id, chosen_icon
     from ..configuration.destination_visibility import destination_owners
     from ..contacts.panel_directory import destination_owner
     from ..contacts.projection import number_labels
@@ -156,12 +157,15 @@ def compose_directory_entries(hass, peers, registered):
         bridge, fields = (endpoint_route_fields(row, endpoint) if endpoint is not None
                           else (row.ha_bridge, row.metadata))
         metadata = public_metadata(fields)
+        icon = ""
         if row.addressing.group_label or row.addressing.service_label in {"ring_group", "conference"}:
             kind = "group"
             identity = row.reference.endpoint_id or f"group:{row.addressing.group_label or 'explicit'}:{row.id}"
         elif row.addressing.service_label:
             kind = "service"
             identity = service_directory_reference(row)
+            if entry is not None and row.service is not None and row.service.kind is DirectoryService.AUTOMATION:
+                icon = chosen_icon(hass, automation_contact_event_unique_id(entry.entry_id, row.id))
         elif isinstance(endpoint, PhoneEndpoint):
             from ..configuration.account_records import phone_subentry_by_endpoint_id
 
@@ -170,6 +174,7 @@ def compose_directory_entries(hass, peers, registered):
             # a SIP login from a display label or an ASCII-only identifier.
             metadata.update(account_id="ha", availability=endpoint.availability.value,
                             username=endpoint.username, sip_uri_user=endpoint.sip_uri_user)
+            icon = chosen_icon(hass, f"phone_endpoint_{identity}_call_event")
             account = phone_subentry_by_endpoint_id(entry, identity) if entry is not None else None
             metadata.pop("photo", None)
             store = getattr(runtime, "contacts", None)
@@ -187,6 +192,8 @@ def compose_directory_entries(hass, peers, registered):
                     row.reference.endpoint_id and metadata.get("account_id")):
                 kind = "contact"
             identity = row.reference.endpoint_id or f"contact:{row.id}"
+        if icon:
+            metadata["icon"] = icon
         # Listing preferences never remove a route from the PBX.
         viewers = ()
         linked_contact_id, aliases = "", ()

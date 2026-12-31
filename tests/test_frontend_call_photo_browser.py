@@ -111,9 +111,18 @@ def test_sip_photo_follows_forwarding_and_permission_changes(sip_photo):
     page.wait_for_function("card.shadowRoot.querySelector('.call-photo')?.complete", timeout=3000)
     assert page.locator(".call-photo").is_hidden()
     assert page.locator(".hangup-label").is_visible()
-    page.evaluate("card.setIncomingPopupMode(true);present('ringing','incoming','Trunk','caller')")
+
+
+def test_popup_shows_the_caller_photo_and_the_dashboard_header_does_not_repeat_it(sip_photo):
+    page = sip_photo
+    page.evaluate("card.setDashboardMode(true);present('ringing','incoming','Caller','caller')")
     assert page.locator(".call-photo").count() == 0
-    page.evaluate("card.setIncomingPopupMode(false);card.setDashboardMode(true);present('in_call','outgoing','Casa','home')")
+    # A call popup is a dashboard phone with its own window and no header photo.
+    page.evaluate("card.setIncomingPopupMode(true);present('ringing','incoming','Caller','caller')")
+    page.locator(".button-container > .call-photo[src$='caller.jpg']").wait_for(timeout=3000)
+    page.evaluate("present('in_call','incoming','Caller','caller')")
+    page.locator(".hangup-pulse > .call-photo[src$='caller.jpg']").wait_for(timeout=3000)
+    page.evaluate("card.setIncomingPopupMode(false);present('in_call','incoming','Caller','caller')")
     assert page.locator(".call-photo").count() == 0
 
 

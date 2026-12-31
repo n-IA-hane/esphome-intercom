@@ -1000,6 +1000,46 @@ def test_dashboard_keeps_its_options_toggle_reachable_over_live_video(dashboard_
 
 
 @pytest.mark.browser_real
+@pytest.mark.parametrize("width", [1300, 370])
+def test_call_buttons_stay_on_screen_in_a_panel_view_and_in_a_small_slot(dashboard_page, width):
+    """A Panel view grows with its tiles, so Hold and Transfer used to sit below the last one."""
+    page = dashboard_page
+    install_native_phone_contract(page)
+    page.set_viewport_size({"width": width + 40, "height": 640})
+    page.evaluate("""async width=>{
+      card.style.cssText=`display:block;position:absolute;height:auto;width:${width}px`;
+      host.pushOwner({...ownerState,state:'in_call',generation:3,sequence:2,revision:2});
+      card._phoneView.presentation={video:false,settings:false,keypad:false,controls:true,
+        keypadAvailable:true,optionsAvailable:true};card._phoneView.notify();
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    }""", width)
+    places = """()=>{const root=card.shadowRoot, box=root.querySelector('.phone-view').getBoundingClientRect();
+      return {page:document.scrollingElement.scrollHeight>innerHeight,top:box.top,bottom:box.bottom,screen:innerHeight,
+        bounded:card.classList.contains('bounded'),slot:card.getBoundingClientRect().bottom};}"""
+    panel = page.evaluate(places)
+    assert panel["page"] and not panel["bounded"], panel
+    assert 0 < panel["top"] < panel["bottom"] <= panel["screen"] + 1
+    # A call can arrive while the user is looking at the last tiles.
+    hangup = page.evaluate("""async()=>{scrollTo(0,150);
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const box=card.shadowRoot.querySelector('.owner-call').getBoundingClientRect(), root=card.shadowRoot;
+      const hit=root.elementFromPoint(box.left+box.width/2,box.top+box.height/2);
+      return {scrolled:scrollY,top:box.top,bottom:box.bottom,front:!!hit?.closest('.owner-call')};}""")
+    assert hangup["scrolled"] > 100 and 0 <= hangup["top"] < hangup["bottom"] <= 640 and hangup["front"], hangup
+    page.evaluate("scrollTo(0,0)")
+    # A fixed slot keeps its own scroll area. Every tile must remain reachable.
+    page.evaluate("""async()=>{card.style.height='430px';
+      await new Promise(resolve=>setTimeout(resolve,120));}""")
+    slot = page.evaluate(places)
+    assert slot["bounded"] and slot["bottom"] <= slot["slot"] + 1
+    last = page.locator(".tile").last
+    last.scroll_into_view_if_needed()
+    seen = page.evaluate("""()=>{const tiles=card.shadowRoot.querySelectorAll('.tile'),a=tiles[tiles.length-1].getBoundingClientRect(),
+      c=card.getBoundingClientRect();return Math.min(a.bottom,c.bottom)-Math.max(a.top,c.top);}""")
+    assert seen > 20
+
+
+@pytest.mark.browser_real
 def test_dashboard_video_answers_and_visibility_follow_the_first_frame(dashboard_page):
     page = dashboard_page
     install_native_phone_contract(page)

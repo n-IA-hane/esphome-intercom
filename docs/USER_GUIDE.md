@@ -152,14 +152,18 @@ want to use. Here the card belongs to **Office (102)**.
 
 In **VoIP Dashboard**, set **Calling phone** first. The extension tiles show
 who is available, offline or already talking. Selecting a different calling
-phone changes where the next call starts. Open **Phonebook** to
+phone changes where the next call starts. Blue means ringing, red means in a
+call and amber means calling. [See what each tile tells you](../README.md#the-dashboard).
+Open **Phonebook** to
 [search shared contacts or choose a second number](DIALING_CONTACTS.md).
 Selecting a number here starts the call. On the SIP account card, choose
 **Phonebook…** in the destination menu and press **Call** to confirm.
 
-<img src="images/phone-cards/dashboard-extensions.png" width="360" alt="Office (102) as the calling phone with Kitchen (101) available">
+<img src="images/phone-cards/dashboard-first.png" width="360" alt="Office (102) as the calling phone with Kitchen (101) available">
 
-<img src="images/voip-dashboard-companion-portrait.png" width="360" alt="VoIP Dashboard in the Companion app in portrait, with illustrative incoming, active, held and offline states"/>
+When someone calls you, Answer and Decline stay at the top while you scroll.
+
+<img src="images/phone-cards/dashboard-incoming.jpg" width="300" alt="VoIP Dashboard on a phone with an incoming call from Raven above the tiles">
 
 If you edit YAML, the compact card is `custom:voip-stack-card`. Its three
 `mode` values are `sip_account`, `esp_mirror` and `phonebook`. The dashboard
@@ -168,7 +172,7 @@ editor fills this in for you.
 
 ### Read the phone card
 
-<img src="images/phone-cards/softphone-idle.png" width="360" alt="Idle phone with contacts, keypad and options">
+<img src="images/phone-cards/card-ready.png" width="360" alt="Idle phone with a contact selected and the keypad, voicemail and options icons">
 
 - **Contacts** lets you select a destination. **Keypad** lets you dial a number.
   Use **Call** to start the call.
@@ -180,7 +184,7 @@ editor fills this in for you.
 - **Voicemail** appears once a message exists. The red badge counts unread
   messages. Open the inbox to [read or listen](#read-and-listen-to-messages).
 
-<img src="images/phone-cards/softphone-options.png" width="360" alt="Phone options for sound, video and call routing">
+<img src="images/phone-cards/card-options.png" width="360" alt="Phone options for sound, video, groups and call routing">
 
 ### Share one account across your phones
 
@@ -256,15 +260,24 @@ An incoming popup can appear over the calendar, a camera or another dashboard.
 4. Reload a view without a phone card and call the extension from another
    phone. Confirm that the first incoming call appears after the reload.
 
-<img src="images/voip-popup-settings.png" width="420" alt="Choose the SIP account and enable call popups on this browser">
+<img src="images/phone-cards/popup-options.png" width="360" alt="Choose the SIP account, enable call popups on this browser and pick their size">
 
-<img src="images/voip-popup-ringing.png" width="420" alt="Incoming call over another Home Assistant view">
+<img src="images/phone-cards/popup-ringing.jpg" width="640" alt="Front door ringing in a popup over the Home view">
 
 Press **X**, **Esc** or **Back** to minimize. Tap the caller in the small bar
 to reopen. The red handset ends the call. The card and popup share one answer,
 so opening either view keeps the same conversation.
 
-<img src="images/voip-popup-minimized.png" width="113" alt="Minimized call with a separate hangup button">
+<img src="images/phone-cards/popup-minimized.jpg" width="640" alt="Minimized call in the bottom corner with a timer and a separate hangup button">
+
+On a phone it works the same way:
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="images/phone-cards/popup-ringing-mobile.jpg" width="100%" alt="Front door ringing in a popup on a phone, with its photo between Answer and Decline"><br><b>Ringing</b></td>
+    <td width="50%" valign="top"><img src="images/phone-cards/popup-minimized-mobile.jpg" width="100%" alt="The same call minimized at the bottom of the phone screen, with the timer and the hangup button"><br><b>Minimized</b></td>
+  </tr>
+</table>
 
 To stop receiving popups here, clear the checkbox and save. Repeat setup on
 each receiving device. Clearing browser data also clears its local preferences.
@@ -579,7 +592,7 @@ determine how much detail reaches the speaker. If the player supports
 native announcements, it handles the interruption and resumption of music.
 Otherwise, the PBX leaves music playing and returns a busy signal.
 
-<img src="images/phone-cards/phonebook.png" width="360" alt="Shared contacts including room phones and a door station">
+<img src="images/phone-cards/card-phonebook.png" width="360" alt="Shared contacts in a phonebook card, with search at the top">
 
 #### Show a caller's photo
 
@@ -845,7 +858,7 @@ soon as the station sends video. Your camera stays off until you choose to
 share it. The native Android receiver handles audio calls. Use a video-capable
 card or handset to see the door.
 
-![Visitor video in a call popup](images/voip-popup-video-demo.png)
+<img src="images/phone-cards/popup-video.jpg" width="640" alt="Visitor video in a call popup">
 
 To switch headsets during a browser call, open the controls beside **Hang up**.
 Select the microphone and speaker. If the browser offers no speaker selector,
@@ -855,7 +868,7 @@ Open **Keypad** during the call to send tones (DTMF). For example, press
 **1** to choose a menu item. Before a call, the same keypad enters a number
 to dial.
 
-<img src="images/phone-cards/softphone-dtmf.png" width="360" alt="Keypad for sending tones during a call">
+<img src="images/phone-cards/card-keypad.jpg" width="360" alt="Keypad for sending tones over the front door video">
 
 ### What you hear when you call
 
@@ -917,7 +930,7 @@ answering separately. Companion Phone requires a manual answer.
 2. Select a contact or use **Keypad** to enter an extension or SIP address.
 3. Press **Transfer**. If it fails, return to the original conversation.
 
-<img src="images/phone-cards/softphone-transfer.png" width="360" alt="Choosing who should take the call">
+<img src="images/phone-cards/card-transfer.png" width="360" alt="Choosing Kitchen to take over the call with Raven">
 
 Before moving a call between two browsers to a SIP handset or trunk, turn
 off both local cameras. To introduce the caller first, use a handset with
@@ -936,7 +949,7 @@ the current call remains available.
 
 Use **Park** instead when you want to retrieve the call from another phone.
 
-<img src="images/softphone-hold.png" width="380" alt="Phone card with the front door on hold and a Resume button"/>
+<img src="images/phone-cards/card-on-hold.png" width="360" alt="Phone card with Raven on hold and a Resume button">
 
 ### Parking and picking up calls
 
@@ -944,14 +957,14 @@ Use **Park** instead when you want to retrieve the call from another phone.
 an audio call. On a SIP phone, transfer to **700**. The caller waits while
 you move to another phone.
 
-<img src="images/phone-cards/softphone-call.png" width="360" alt="Parking button in an audio call">
+<img src="images/phone-cards/card-in-call.png" width="360" alt="Parking button P in a call with Raven">
 
 Read the assigned slot, for example **701**. Dial that slot on the other
 phone and press **Call**. The slot becomes free when you resume.
 
-<img src="images/phone-cards/softphone-parked.png" width="360" alt="Parked caller and assigned slot">
+<img src="images/phone-cards/card-parked.png" width="360" alt="Raven parked in slot 701, with a button to resume the call">
 
-<img src="images/phone-cards/softphone-retrieve.png" width="360" alt="Dial the assigned slot to resume the conversation">
+<img src="images/phone-cards/card-retrieve.png" width="360" alt="Dial the assigned slot to resume the conversation">
 
 **Still ringing in the other room?** From Office, dial **`pickup+101`**
 or **`*8101`** to answer Kitchen (101). In **Pick up call**, choose Office as **Recovering

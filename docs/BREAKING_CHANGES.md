@@ -265,9 +265,8 @@ are retained. Closing the Repair without confirmation leaves both sensors
 unchanged. The Repair retries the upgrade after retirement; any other conflict
 still needs correction through its own Repair.
 
-![Advanced duration fields in the native Home Assistant Repair](images/advanced-policy-repair.png)
-
-*An example from Home Assistant Repairs: expand the saved settings, correct the invalid audio duration and keep the other prefilled values.*
+If a Repair asks for a value, open **Settings for this item**, correct the field
+it names and keep the other values already filled in.
 
 These migration corrections do not themselves establish a
 successful upgrade of your installation.

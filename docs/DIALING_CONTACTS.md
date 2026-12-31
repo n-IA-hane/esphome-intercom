@@ -172,6 +172,13 @@ An imported file never fills the Dashboard. Its contacts go to the phonebook
 and wait for a star. For contacts that should only identify incoming callers,
 see [contact sharing](CONTACT_SOURCES.md).
 
+### Choose an icon
+
+Want a stove for Kitchen and a gate for Open Gate? Open the device in
+Home Assistant, select its **Call** entity, open the entity's settings and
+choose an **Icon**. Favorites, Dashboard tiles and the list of forwarding
+destinations show it. A contact's photo comes first.
+
 ## Browse from an ESP display
 
 On an updated ESP display with LDAP enabled, select **Phonebook** at the

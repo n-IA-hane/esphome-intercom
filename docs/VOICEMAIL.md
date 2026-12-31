@@ -29,7 +29,7 @@ messages, greeting, unread count and delivery settings.
 <table>
   <tr>
     <td width="50%" align="center"><img src="images/voicemail-greeting.png" width="380" alt="Voicemail greeting and access section with the greeting typed as text"/><br/><b>Type the greeting callers hear</b></td>
-    <td width="50%" align="center"><img src="images/phone-cards/softphone-voicemail.png" width="380" alt="Listen to and manage messages from the phone card"/><br/><b>Listen from the phone card</b></td>
+    <td width="50%" align="center"><img src="images/phone-cards/card-voicemail.png" width="380" alt="Two voicemail messages with caller, time, transcript and play button"/><br/><b>Listen from the phone card</b></td>
   </tr>
 </table>
 

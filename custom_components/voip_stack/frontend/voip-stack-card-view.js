@@ -492,6 +492,9 @@ export function buildMainCardSkeleton(cardVersion) {
         overflow-y: auto;
         margin-bottom: 0;
       }
+      .video-active:not(.settings-open) .keypad-key {
+        color: white; background: rgba(8, 12, 18, .58); border-color: rgba(255, 255, 255, .28);
+      }
       .keypad-input {
         width: 100%;
         box-sizing: border-box;
@@ -633,6 +636,15 @@ export function buildMainCardSkeleton(cardVersion) {
       }
       .video-active.layout-narrow:has(.hold-control:not([hidden])) .hangup-duration { font-size: .85rem; }
       .video-active.layout-narrow:has(.hold-control:not([hidden])) .hangup-copy { overflow: hidden; }
+      /* With many buttons the name keeps its width and the timer goes below. */
+      ha-card.card.video-active.bar-tight > .button-container:has(> .hangup:not([hidden])) {
+        display: grid; grid-template: 1fr 1fr / 48px minmax(0, 1fr); gap: 0 4px;
+      }
+      .video-active.bar-tight .hangup { grid-row: 1 / 3; }
+      .video-active.bar-tight .hangup-copy { align-self: end; }
+      .video-active.bar-tight .hangup-duration { grid-column: 2; align-self: start; margin: 0; font-size: .85rem; }
+      .video-active.bar-tight .hangup-copy:has(~ .hangup-duration:not(:empty)) > .hangup-state,
+      .video-active.bar-tight .hangup-stats:not([hidden]) { display: none; }
       .video-active .voip-button.hangup {
         box-sizing: border-box;
         flex: 0 0 48px;
@@ -864,6 +876,10 @@ export function buildMainCardSkeleton(cardVersion) {
         background: transparent;
       }
       .video-active:not(.settings-open) .runtime-controls .settings-label { display: none; }
+      .video-active:not(.settings-open) .runtime-controls .settings-btn { position: relative; }
+      .video-active:not(.settings-open) .voicemail-count {
+        position: absolute; top: calc(50% - 20px); inset-inline-end: 0; min-width: 1.1em; padding: 0 3px; font-size: 10px;
+      }
       .video-active:not(.settings-open) .runtime-controls .settings-label-icon {
         display: inline-flex;
         --mdc-icon-size: 23px;
@@ -894,6 +910,7 @@ export function buildMainCardSkeleton(cardVersion) {
       }
       .card.dashboard-inline-controls > :not(.runtime-controls, .error:not(:empty)),
       .card.dashboard-inline-controls .runtime-controls [aria-controls="voip-keypad-panel"],
+      .card.dashboard-inline-controls .runtime-controls [aria-controls="voip-voicemail-panel"],
       .card.dashboard-inline-controls .runtime-controls [aria-controls="voip-settings-panel"] {
         display: none !important;
       }
