@@ -1,5 +1,7 @@
 """Index configurable directory destinations by durable subentry identity."""
 
+from functools import partial
+
 from .account_records import (PhoneIdentityConflict, is_sip_account, phone_endpoint_id,
                               phone_subentries, phone_subentry_by_endpoint_id, sip_account_subentries)
 from .contact_config import contact_subentries, contact_subentry_identity
@@ -37,6 +39,17 @@ def viewer_id(entry, endpoint_id: str) -> str:
     if owner is None or not owner.data.get("enabled", True):
         return ""
     return owner.subentry_id if is_sip_account(owner) else ""
+
+
+def contact_lookup(hass, source_endpoint_id: str = ""):
+    """Bind phonebook names to the contacts the calling account may see."""
+    from ..runtime.entry import runtime_data
+    from .entry import config_entry
+
+    directory = getattr(runtime_data(hass), "directory", None)
+    if directory is None or directory.closed:
+        return None
+    return partial(directory.contact_destination, viewer=viewer_id(config_entry(hass), source_endpoint_id))
 
 
 def prune_directory_accounts(entry) -> None:

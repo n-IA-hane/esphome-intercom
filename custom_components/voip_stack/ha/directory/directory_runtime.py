@@ -10,7 +10,6 @@ from __future__ import annotations
 from ...core.legacy_identifiers import LEGACY_ACCOUNT_CARD_MODE
 
 from dataclasses import replace
-from functools import partial
 from typing import TYPE_CHECKING
 
 from ...pbx.plan.directory import DirectoryReference, GroupDestination, GroupKind
@@ -327,14 +326,3 @@ def roster_from_peers(hass: HomeAssistant, peers: list[Peer], registered_entries
     if runtime is not None and runtime.directory is not None and not runtime.directory.closed:
         return compose_directory_entries(hass, peers, registered_entries)
     return assemble_directory_entries(hass, peers, registered_entries)
-
-
-def contact_lookup(hass: HomeAssistant, source_endpoint_id: str = ""):
-    """Bind phonebook names to the contacts the calling account may see."""
-    from ..configuration.destination_visibility import viewer_id
-    from ..configuration.entry import config_entry
-
-    directory = getattr(runtime_data(hass), "directory", None)
-    if directory is None or directory.closed:
-        return None
-    return partial(directory.contact_destination, viewer=viewer_id(config_entry(hass), source_endpoint_id))

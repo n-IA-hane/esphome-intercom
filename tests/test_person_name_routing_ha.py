@@ -29,7 +29,8 @@ def person(identity, name, *numbers, links=(), **options):
 async def calls(ws):
     """Publish contacts and accounts, then resolve a dialed target without placing a call."""
     from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
-    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory, contact_lookup
+    from custom_components.voip_stack.ha.configuration.destination_visibility import contact_lookup
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
     from custom_components.voip_stack.pbx.plan.router import explicit_trunk_route, resolve_ha_router
 
     async def publish(*contacts):

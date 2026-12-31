@@ -14,13 +14,13 @@ from homeassistant.core import HomeAssistant
 
 from ....drivers.sip.trunk_identity import trunk_available
 from ...configuration.config import configured_number_route, trunk_config, trunk_enabled
+from ...configuration.destination_visibility import contact_lookup
 from ...configuration.queue_config import resolve_queue_agent_route
 from ....pbx.plan.peer import Peer
 from ....pbx.plan.roster import find_entry
 from ....pbx.plan.directory_aliases import peer_for_target, same_route_name
 from ....pbx.plan.routing import RouteDecision
 from ....pbx.plan.router import explicit_trunk_route, resolve_ha_router
-from ...directory.directory_runtime import contact_lookup
 from ...runtime.entry import endpoint_directory, preferred_browser_phone, sip_trunk, runtime_data
 
 _LOGGER = logging.getLogger(__name__)

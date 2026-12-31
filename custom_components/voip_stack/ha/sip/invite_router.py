@@ -39,11 +39,12 @@ from ...core import sdp as sip_sdp  # noqa: F401 - Preserve the routing adapter'
 from ...pbx.call.call_scope import pending_routes as _pending_routes
 from ..runtime.entry import endpoint_directory, preferred_browser_phone, require_runtime_data
 from ..directory.account_selection import initial_ha_phone
+from ..configuration.destination_visibility import contact_lookup
 from ..configuration.const import (
     CONF_AUTOMATION_ROUTING_ENABLED,
 )
 from ..runtime.entry import call_runtime_artifacts as _call_registry
-from ..directory.directory_runtime import contact_lookup, roster_from_peers as _roster_from_peers
+from ..directory.directory_runtime import roster_from_peers as _roster_from_peers
 from .plan_execution import application_sip_result, execute_sip_route
 from ...pbx.plan.plan import ApplicationResult
 from ...pbx.plan.errors import PlanAdmissionError
