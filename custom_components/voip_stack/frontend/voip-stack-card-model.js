@@ -134,6 +134,40 @@ export function availableQueueNames(entries = []) {
     .map(entry => String(entry.name || entry.metadata?.name || "").trim()).filter(Boolean))].sort();
 }
 
+/**
+ * Let a press act only on what its control meant when the press began.
+ *
+ * A call can be replaced between pointerdown and click, and a touch can even
+ * finish over a different button. intent(event) names the control and its
+ * call, or returns null where nothing needs protection. forget() retires a
+ * press that turned into another gesture.
+ */
+export function guardPresses(root, intent) {
+  // A keyboard click must not consume a press still held by the pointer.
+  const pressed = {};
+  root.addEventListener("pointerdown", event => {
+    if (event.isPrimary) pressed.pointer = intent(event);
+  }, true);
+  root.addEventListener("pointercancel", event => {
+    if (event.isPrimary) delete pressed.pointer;
+  }, true);
+  root.addEventListener("keydown", event => {
+    if (!["Enter", " "].includes(event.key)) return;
+    if (!event.repeat) pressed.keyboard = intent(event);
+    else if (intent(event)) event.preventDefault();
+  }, true);
+  root.addEventListener("click", event => {
+    const source = event.pointerType || event.detail ? "pointer" : "keyboard";
+    const start = pressed[source];
+    delete pressed[source];
+    // Assistive technology may activate a button without a preceding press.
+    if (start === undefined || start === intent(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+  return { forget: () => { pressed.pointer = null; } };
+}
+
 /** A shared application's ringing state is not an offer to its caller. */
 export function phoneCallPresentation(snapshot = {}) {
   snapshot ||= {};

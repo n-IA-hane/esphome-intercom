@@ -44,7 +44,7 @@ const klass = source.slice(source.indexOf("class VoipStackDashboardCard"),
   source.indexOf("\nif (!customElements.get("));
 class Element {
   constructor() { this.isConnected = true; }
-  attachShadow() { this.shadowRoot = {}; }
+  attachShadow() { this.shadowRoot = {addEventListener() {}}; }
 }
 class Observer { observe() {} disconnect() {} }
 const context = vm.createContext({HTMLElement: Element, ResizeObserver: Observer,

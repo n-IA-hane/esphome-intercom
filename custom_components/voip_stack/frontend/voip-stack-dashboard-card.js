@@ -9,7 +9,7 @@ const { voipStackEngine } = await import(`./voip-stack-engine.js?v=${encodeURICo
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VERSION)}`);
 const { openPhonebook, stillListed, favoriteOptions } = await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(VERSION)}`);
 const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIComponent(VERSION)}`);
-const { formatCallError, phoneCallPresentation, hasIncomingVideoOffer, publicDialTarget, parkedCalls, stillParked } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
+const { formatCallError, guardPresses, phoneCallPresentation, hasIncomingVideoOffer, publicDialTarget, parkedCalls, stillParked } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
 const { OUTDATED_CARD, renderMailboxIndicator } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(VERSION)}`);
 const {
   normaliseDashboardConfig, dashboardRoster, ownerDeviceInfo, AccountDirectory,
@@ -64,18 +64,15 @@ class VoipStackDashboardCard extends HTMLElement {
 
   get _store() { return voipStackEngine.phoneStateSnapshot(); }
 
-  // A call can be replaced between pointerdown and click. A touch can even
-  // finish over a different button after the details list has been rebuilt.
   // Compare the rendered intent, not the DOM node or the monitor revision.
+  // Holding a favorite opens its card instead.
   _guardPresses() {
     const root = this.shadowRoot;
-    if (!root?.addEventListener) return;
     const key = event => {
       const button = event.composedPath().find(node => this._commandKeys.has(node));
       return button && !button.disabled ? this._commandKeys.get(button) : null;
     };
-    // A keyboard click must not consume a press still held by the pointer.
-    const pressed = {};
+    const presses = guardPresses(root, key);
     let hold;
     const cancelHold = () => {
       clearTimeout(hold?.timer);
@@ -84,19 +81,19 @@ class VoipStackDashboardCard extends HTMLElement {
     root.addEventListener("pointerdown", event => {
       cancelHold();
       if (!event.isPrimary) return;
-      pressed.pointer = key(event);
-      if (event.button !== 0 || !pressed.pointer || !this._canOpenPhonebook(this._owner())) return;
+      const command = key(event);
+      if (event.button !== 0 || !command || !this._canOpenPhonebook(this._owner())) return;
       const button = event.composedPath().find(node => node.classList?.contains("tile-main"));
       const tileKey = button?.closest("[data-key]")?.dataset.key;
       const target = this._tileData.get(tileKey);
       if (!target?.id || target.owner) return;
       const {clientX:x, clientY:y, pointerId} = event;
       hold = {button, x, y, pointerId, timer:setTimeout(() => {
-        if (!button.isConnected || button.disabled || this._commandKeys.get(button) !== pressed.pointer ||
+        if (!button.isConnected || button.disabled || this._commandKeys.get(button) !== command ||
             this._tileData.get(tileKey)?.id !== target.id || !this._directory?.length) return;
         const favorite = favoriteOptions(this._directory, target.id, row => this._depositAddress(row));
         if (!favorite || !this._canOpenPhonebook(this._owner())) return;
-        pressed.pointer = null;
+        presses.forget();
         this._openPhonebook(favorite);
       }, 500)};
     }, true);
@@ -105,29 +102,12 @@ class VoipStackDashboardCard extends HTMLElement {
     }, true);
     root.addEventListener("pointermove", event => {
       if (hold?.pointerId === event.pointerId && Math.hypot(event.clientX-hold.x, event.clientY-hold.y) > 10) {
-        pressed.pointer = null;
+        presses.forget();
         cancelHold();
       }
     }, true);
     root.addEventListener("pointerup", cancelHold, true);
-    root.addEventListener("pointercancel", event => {
-      cancelHold();
-      if (event.isPrimary) delete pressed.pointer;
-    }, true);
-    root.addEventListener("keydown", event => {
-      if (!["Enter", " "].includes(event.key)) return;
-      if (!event.repeat) pressed.keyboard = key(event);
-      else if (key(event)) event.preventDefault();
-    }, true);
-    root.addEventListener("click", event => {
-      const source = event.pointerType || event.detail ? "pointer" : "keyboard";
-      const start = pressed[source];
-      delete pressed[source];
-      // Assistive technology may activate a button without a preceding press.
-      if (start === undefined || start === key(event)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }, true);
+    root.addEventListener("pointercancel", cancelHold, true);
   }
 
   _bindCommand(button, action, owner, call, target) {

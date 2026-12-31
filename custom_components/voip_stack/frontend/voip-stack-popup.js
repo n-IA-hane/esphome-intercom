@@ -7,7 +7,7 @@
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
 const [
   { voipStackEngine: engine },
-  { terminalPeerLabel, voicemailLabel, formatCallDuration, supportsHaClient, phoneCallPresentation, phonePreferences },
+  { terminalPeerLabel, voicemailLabel, formatCallDuration, guardPresses, supportsHaClient, phoneCallPresentation, phonePreferences },
   { voipStackTranslate: translate },
 ] = await Promise.all([
   import(`./voip-stack-engine.js?v=${encodeURIComponent(VERSION)}`),
@@ -176,6 +176,14 @@ export class VoipStackPopup extends HTMLElement {
     this._hangup.onclick = () => this.terminate();
     this._mini.append(this._reopen, this._hangup);
     this.shadowRoot.append(style, this._mini);
+    // The red button declines an offer and hangs up an answered call, so an
+    // answer on another phone changes its meaning too.
+    guardPresses(this.shadowRoot, event => {
+      const button = [this._reopen, this._hangup].find(item => event.composedPath().includes(item));
+      const call = this._shown;
+      return button ? JSON.stringify([button === this._hangup && (phoneCallPresentation(call).incoming ? "decline" : "hangup"),
+        call?.endpoint_id, call?.call_id, call?.generation]) : null;
+    });
     this._ready = () => { this._bindingServerSynced = null; this.syncPreference(true); };
     this._modalClosed = () => this.restoreMiniHost();
     this._answerLink = () => {

@@ -18,7 +18,7 @@ async function fixture() {
   const elements = new Map(), storage = new Map();
   class Element extends EventTarget {
     constructor() { super(); this.isConnected = true; }
-    attachShadow() { return this.shadowRoot = {querySelector() { return null; }}; }
+    attachShadow() { return this.shadowRoot = {addEventListener() {}, querySelector() { return null; }}; }
   }
   const window = new EventTarget();
   window.location = {href: "https://phone.test/", protocol: "https:", host: "phone.test"};

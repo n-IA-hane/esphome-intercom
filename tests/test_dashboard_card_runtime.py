@@ -229,7 +229,7 @@ import * as cardModel from {json.dumps((FRONTEND / 'voip-stack-card-model.js').a
 import {{VoipEntityIds}} from {json.dumps((FRONTEND / 'voip-stack-entity-ids.js').as_uri())};
 const source=fs.readFileSync({json.dumps(str(FRONTEND / 'voip-stack-dashboard-card.js'))},'utf8');
 const klass=source.slice(source.indexOf('class VoipStackDashboardCard'),source.indexOf('\\nif (!customElements.get('));
-class Element {{constructor(){{this.isConnected=true}}attachShadow(){{return this.shadowRoot={{}}}}}}
+class Element {{constructor(){{this.isConnected=true}}attachShadow(){{return this.shadowRoot={{addEventListener(){{}}}}}}}}
 class Observer {{observe(){{}}disconnect(){{}}}}
 const {{monitorHost}} = await import({json.dumps((ROOT / 'tests/frontend_monitor_host.mjs').as_uri())});
 const host=await monitorHost();

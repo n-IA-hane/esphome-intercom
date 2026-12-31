@@ -275,7 +275,7 @@ class FakeHTMLElement extends EventTarget {{
     this.shadowRoot = null;
   }}
   attachShadow() {{
-    this.shadowRoot = {{ querySelector() {{ return null; }} }};
+    this.shadowRoot = {{ addEventListener() {{}}, querySelector() {{ return null; }} }};
     return this.shadowRoot;
   }}
 }}

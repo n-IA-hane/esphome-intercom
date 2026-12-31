@@ -48,6 +48,7 @@ const [
     formatCallDuration,
     formatDurationSeconds,
     formatCallError,
+    guardPresses,
     formatEndReason,
     formatVideoFailureReason,
     normaliseAudioMode,
@@ -88,11 +89,16 @@ const _voip_log = {
   debug: _ic_dbg ? console.debug.bind(console) : () => {},
 };
 
+/** Buttons that act on the call in progress, never on the one that follows it. */
+const CALL_CONTROLS = ["answerBtn", "declineBtn", "hangupBtn", "transferHangupBtn", "holdBtn", "parkBtn",
+  "recordBtn", "microphoneBtn"];
+
 class VoipStackCard extends HTMLElement {
   constructor() {
     super();
     this._sharedEntityIds = new VoipEntityIds();
     this.attachShadow({ mode: "open" });
+    guardPresses(this.shadowRoot, event => this._pressedCall(event));
 
     // UI transition states only
     this._starting = false;
@@ -1367,6 +1373,13 @@ class VoipStackCard extends HTMLElement {
     return phone;
   }
 
+  /** The call control under a press and the call it was drawn for. */
+  _pressedCall(event) {
+    const path = event.composedPath();
+    const control = CALL_CONTROLS.find(name => this._els?.[name] && path.includes(this._els[name]));
+    return control ? JSON.stringify([control, this._drawnCall]) : null;
+  }
+
   _sessionCallId() {
     if (this._isSipAccountMode()) return this._accountSnapshot?.call_id || "";
     this._syncMirroredCallIdentity();
@@ -2104,9 +2117,12 @@ class VoipStackCard extends HTMLElement {
     const espState = this._getEspState();
     const onHold = espState.toLowerCase() === "held" || (this._isSipAccountMode() && this._accountSnapshot?.remote_held);
     const accountMode = this._isSipAccountMode();
-    if (!accountMode) this._syncMirroredCallIdentity();
+    const mirrored = accountMode ? null : this._syncMirroredCallIdentity();
     const renderCallId = accountMode ? this._sessionCallId() : this._mirroredCallId;
     const renderGeneration = accountMode ? this._sessionCallGeneration() : this._mirroredCallGeneration;
+    // A mirrored phone has a call identity of its own only once it answers.
+    this._drawnCall = [deviceId, ...(accountMode ? [renderCallId, renderGeneration]
+      : (mirrored?.calls || []).flatMap(call => [call.id, call.generation]))];
     // A pending response cannot retain controls after its call scope retires.
     const transfer = this._transferBusy;
     if (transfer && (transfer.draft !== this._transferDraft || transfer.callId !== renderCallId ||

@@ -28,7 +28,7 @@ globalThis.CustomEvent ||= class extends Event {
   constructor(type, options = {}) { super(type); this.detail = options.detail; }
 };
 globalThis.HTMLElement = class extends EventTarget {
-  attachShadow() { this.shadowRoot = {}; }
+  attachShadow() { this.shadowRoot = {addEventListener() {}}; }
 };
 const elements = new Map();
 globalThis.customElements = {get: name => elements.get(name),

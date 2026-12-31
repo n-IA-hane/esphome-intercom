@@ -103,7 +103,7 @@ engine.addEventListener("error", event => errors.push(event.detail));
 // media authorization and actual AudioSession lifetime all execute normally.
 class HTMLElement extends EventTarget {
   constructor() { super(); this.isConnected = true; }
-  attachShadow() { return this.shadowRoot = {querySelector: () => null}; }
+  attachShadow() { return this.shadowRoot = {addEventListener: () => {}, querySelector: () => null}; }
 }
 const elements = new Map();
 const context = vm.createContext({

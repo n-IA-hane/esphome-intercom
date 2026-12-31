@@ -14,7 +14,7 @@ const klass = source.slice(source.indexOf('class VoipStackDashboardCard'), sourc
 
 class Element {
   constructor() {this.isConnected=true;}
-  attachShadow() {this.shadowRoot={};}
+  attachShadow() {this.shadowRoot={addEventListener() {}};}
 }
 class Observer {observe(){} disconnect(){}}
 const storage = () => {

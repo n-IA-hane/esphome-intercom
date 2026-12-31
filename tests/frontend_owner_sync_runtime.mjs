@@ -51,7 +51,7 @@ globalThis.WebSocket = class {
 const {voipStackEngine: engine} = await import(pathToFileURL(root + 'voip-stack-engine.js'));
 class Element {
   constructor() { this.isConnected = true; }
-  attachShadow() { this.shadowRoot = {}; }
+  attachShadow() { this.shadowRoot = {addEventListener() {}}; }
 }
 class Observer { observe() {} disconnect() {} }
 const settle = () => new Promise(resolve => setImmediate(resolve));
