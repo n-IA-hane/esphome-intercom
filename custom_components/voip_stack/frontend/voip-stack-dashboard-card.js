@@ -298,8 +298,9 @@ class VoipStackDashboardCard extends HTMLElement {
   }
 
   _observeSize() {
-    this._resizeObserver.observe(this._els.card);
-    this._resizeObserver.observe(this._els.scroller);
+    // Options, keypad and mailbox replace each other inside the same slot.
+    const {card, scroller, phoneHost} = this._els;
+    for (const box of [card, scroller, phoneHost]) this._resizeObserver.observe(box);
   }
 
   _measure() {
