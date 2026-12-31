@@ -198,6 +198,10 @@ duplicate number. Both the original file details and your private forwarding
 numbers stay on the contact. Standard LDAP phones still get separate rows for
 the available accounts and the contact's other public numbers.
 
+The contact and its account are one person. The contact's name calls the SIP
+account unless you mark an outside number as **Preferred**. With two accounts,
+the first one in the list answers. [See the complete rule](DIALING_CONTACTS.md#what-a-name-calls).
+
 **Unlink from this contact** leaves the phone, extension and mailbox intact.
 Save to confirm. If that would leave an empty contact, add a number or link
 a different account first. Check any forwarding rules that used its mobile.
@@ -340,10 +344,11 @@ are ignored. See [Contact photos](#contact-photos).
 
 ## Dialing a synced contact
 
-A synced contact is dialed by its **preferred number**: the number marked as
-preferred, else its first mobile number, else its first number. A contact with
+A phone that shows one number per contact lists the number marked as
+preferred, else the first mobile, else the first number. A contact with
 no number is dialed by its SIP address. The call then follows normal number
 routing, normally through your trunk, exactly as if you had typed the number.
+Dialing the name instead [never guesses between several numbers](DIALING_CONTACTS.md#what-a-name-calls).
 
 Only the dial string is cleaned up: it keeps digits, `*`, `#` and a leading `+`.
 Normalization to E.164 is used for matching and never changes what is dialed.

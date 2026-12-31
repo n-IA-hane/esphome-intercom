@@ -515,10 +515,6 @@ def _numbers(value: Any, region: str, previous: Contact | None, *, linked: bool)
             raise _Invalid("Choose whether the number is private")
         out.append(ContactNumber(raw=raw, label=label, preferred=bool(item.get("preferred", False)),
                                  number_id=number_id, private=private))
-    # Older standalone clients sent just strings. An explicit all-false
-    # selection and a linked account both allow no preferred number.
-    if out and not linked and not any(isinstance(item, dict) and "preferred" in item for item in value):
-        out[0] = replace(out[0], preferred=True)
     first = next((i for i, n in enumerate(out) if n.preferred), None)
     out = [replace(n, preferred=i == first) for i, n in enumerate(out)]
     numbers = with_e164(out, region)

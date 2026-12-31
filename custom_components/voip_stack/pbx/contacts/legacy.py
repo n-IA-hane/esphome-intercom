@@ -13,7 +13,6 @@ or Automation contacts and keep their config subentry.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
 from typing import Any
 
 from .model import MANUAL_SOURCE, Contact, ContactNumber
@@ -105,16 +104,19 @@ def contact_from_roster_record(
         raws.append(number)
     raws.extend(item for item in listed if item not in raws)
     labels = {n.raw: n for n in previous.numbers} if previous is not None else {}
+    # ``number`` is also filled when nobody chose a default. Only a different
+    # number, or one named among several, is a choice.
+    shown = previous.public_copy().preferred_number() if previous is not None else None
+    unchanged = shown is not None and shown.raw == number
+    chosen = "" if previous is None and len(raws) == 1 else number
     numbers = tuple(
         ContactNumber(
             raw=item,
             label=labels[item].label if item in labels else "other",
-            preferred=(item == number) if number else False,
+            preferred=labels[item].preferred if unchanged and item in labels else bool(chosen) and item == chosen,
         )
         for item in raws
     )
-    if numbers and not any(n.preferred for n in numbers):
-        numbers = (replace(numbers[0], preferred=True), *numbers[1:])
     sip_uri = _text(raw.get("sip_uri"))
     sip_uris: tuple[str, ...] = (sip_uri,) if sip_uri else ()
     if previous is not None and sip_uri and previous.sip_uris[:1] == (sip_uri,):

@@ -267,11 +267,12 @@ install your language file as described below.
 
 Suppose Alex has a desk extension, a home number and a mobile in **Contacts**.
 You can ask the internal assistant to **Call Alex on mobile** or **Call Alex
-at home**. If you say **Call Alex**, one visible, usable destination is enough.
-With several choices, a number you explicitly marked as preferred takes
-precedence. Otherwise Assist asks which one you want. During the same phone
-conversation, you can reply **on mobile**. On a voice satellite you can
-repeat the full request, including the number type.
+at home**. If you say **Call Alex**, a number marked **Preferred** comes first,
+then the linked SIP account, then the only number. A contact without an account
+may have several numbers and none marked. Assist then asks which one you want.
+During the same phone conversation, you can reply **on mobile**. On a voice
+satellite you can repeat the full request, including the number type.
+[The same rule applies to phones and automations](DIALING_CONTACTS.md#what-a-name-calls).
 
 For example, Alex has extension **205** and a separate public office number.
 Link the SIP account to Alex in **Contacts**. Save the outside number under

@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from ...pbx.account.phone_endpoint import EndpointKind
+from ...pbx.contacts.numbers import dialable
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry, ConfigSubentry
@@ -95,6 +96,21 @@ def account_owns_name(entry, contact):
                 and str(account.data.get("username") or "").strip().casefold() == contact.name.strip().casefold()):
             return True
     return False
+
+
+def person_account(entry, contact) -> tuple[str, bool]:
+    """The account a linked person answers on, and whether the name alone calls it."""
+    accounts = [(link.subentry_id, account.data) for link in contact.account_links if entry is not None
+                and link.entry_id == entry.entry_id and (account := entry.subentries.get(link.subentry_id))
+                and is_sip_account(account) and account.data.get("enabled", True)]
+    if not contact.name or not accounts:
+        return "", False
+    name = contact.name.strip().casefold()
+    # A login always means its own account. Otherwise the first link is the main one.
+    named = next((row for row, data in accounts if str(data.get("username") or "").strip().casefold() == name), "")
+    chosen = next((dialable(n.raw) for n in contact.numbers if n.preferred and not n.private), "")
+    preferred = next((row for row, data in accounts if chosen and chosen in (data.get("username"), data.get("extension"))), "")
+    return named or preferred or accounts[0][0], bool(named or preferred or not chosen)
 
 
 def linked_contact(entry, row):

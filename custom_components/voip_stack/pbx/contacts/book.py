@@ -13,6 +13,7 @@ from collections.abc import Iterable, Mapping
 from copy import copy
 from dataclasses import dataclass, replace
 
+from ..account.identity import normalize_roster_key
 from .model import MANUAL_SOURCE, Contact, ShareMode
 from .numbers import caller_keys, dialable
 
@@ -94,7 +95,6 @@ class ContactBook:
         self._all: tuple[Contact, ...] = tuple(kept)
         self._linked = {c.id: c for c in kept if c.source_id == MANUAL_SOURCE and c.account_links}
         self._projected: dict[str, Contact] = {}
-        self._preferred_lines: dict[str, str] = {}
         self._publish()
 
         # e164 -> tier -> distinct contacts
@@ -125,29 +125,20 @@ class ContactBook:
                     if address:
                         targets.setdefault(address, set()).add(username)
         projected = {}
-        preferred = {}
         for identity, targets in aliases.items():
             owner = self._linked[identity]
             numbers = tuple(n for n in owner.numbers if n.private or dialable(n.raw) not in targets)
             if len(numbers) == len(owner.numbers):
                 continue
             selected = {dialable(n.raw) for n in owner.numbers if n.preferred and not n.private}
-            match = targets.get(next(iter(selected))) if len(selected) == 1 else None
-            if match and len(match) == 1:
-                preferred[identity] = next(iter(match))
             projected[identity] = replace(owner, numbers=numbers,
-                                          quick_dial=owner.quick_dial and not match)
-        if projected == self._projected and preferred == self._preferred_lines:
+                                          quick_dial=owner.quick_dial and selected.isdisjoint(targets))
+        if projected == self._projected:
             return self
         result = copy(self)
         result._projected = projected
-        result._preferred_lines = preferred
         result._publish()
         return result
-
-    def preferred_line(self, contact_id: str) -> str:
-        """A TEL preference is usable only among the viewer's authorized lines."""
-        return self._preferred_lines.get(contact_id, "")
 
     def projected_contact(self, contact: Contact) -> Contact:
         if contact.source_id == MANUAL_SOURCE:
@@ -191,6 +182,7 @@ class ContactBook:
         self._alphabetical = tuple(sorted(self._shared, key=lambda c: (c.display_name().casefold(), c.id)))
         self._rank = {(c.source_id, c.id): i for i, c in enumerate(self._shared)}
         self._shared_keys = frozenset((c.source_id, c.id) for c, _ in self._published_by_id.values() if not c.visible_to)
+        self._names: dict[str, list[tuple[Contact, Contact]]] | None = None
         self._rank_by_id: dict[str, int] = {}
         for i, c in enumerate(self._shared):
             self._rank_by_id.setdefault(c.id, i)
@@ -281,6 +273,18 @@ class ContactBook:
     def alphabetical(self) -> tuple[Contact, ...]:
         """Only published numbers, in one stable order across all sources."""
         return self._alphabetical
+
+    def named(self, name: str, viewer: str = "") -> tuple[Contact, ...]:
+        """Visible contacts with this name, from the highest priority source that has one."""
+        if self._names is None:
+            self._names = {}
+            for original, public in self._published_by_id.values():
+                self._names.setdefault(normalize_roster_key(public.display_name()), []).append((original, public))
+        visible = [(self._tier_of[original.source_id], public)
+                   for original, public in self._names.get(normalize_roster_key(name), ())
+                   if not original.visible_to or viewer in original.visible_to]
+        best = min((tier for tier, _ in visible), default=None)
+        return tuple(public for tier, public in visible if tier == best)
 
     def share_rank(self, contact_id: str) -> int | None:
         return self._rank_by_id.get(contact_id)

@@ -341,7 +341,7 @@ async def test_save_creates_and_updates(hass, ws):
         "name": "Pizza Place", "numbers": [{"raw": "03 555 111", "label": "work"}, "+9613555222"],
         "categories": ["food"], "organization": "Pizza Inc"}))["contact"]
     assert saved["id"] == "pizza_place" and saved["source_id"] == "manual"
-    assert [n["preferred"] for n in saved["numbers"]] == [True, False]
+    assert [n["preferred"] for n in saved["numbers"]] == [False, False]  # Nobody chose a default.
     assert saved["numbers"][0]["e164"] == "+9613555111" and saved["categories"] == ["food"]
     assert saved["organization"] == "Pizza Inc"
     assert ws.store.contacts("manual")[0] == __import__(

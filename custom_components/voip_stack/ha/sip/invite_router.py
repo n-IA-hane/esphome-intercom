@@ -43,7 +43,7 @@ from ..configuration.const import (
     CONF_AUTOMATION_ROUTING_ENABLED,
 )
 from ..runtime.entry import call_runtime_artifacts as _call_registry
-from ..directory.directory_runtime import roster_from_peers as _roster_from_peers
+from ..directory.directory_runtime import contact_lookup, roster_from_peers as _roster_from_peers
 from .plan_execution import application_sip_result, execute_sip_route
 from ...pbx.plan.plan import ApplicationResult
 from ...pbx.plan.errors import PlanAdmissionError
@@ -156,7 +156,8 @@ async def route_invite(
         from ...pbx.plan.router import explicit_trunk_route
 
         # Actual line availability is checked after the automation route window.
-        decision = explicit_trunk_route(dial_target, roster_entries, requested_trunk, trunk_ready=True)
+        decision = explicit_trunk_route(dial_target, roster_entries, requested_trunk, trunk_ready=True,
+                                        contacts=contact_lookup(hass, source_endpoint_id))
     else:
         # The trusted trunk's configured DID owner already selected and
         # normalized its destination. An intentionally empty DID must not

@@ -11,6 +11,15 @@ added. A removed or renamed one needs an entry on this page.
   different destinations still reject the call. Check **Settings > System >
   Repairs** and give one rule a higher priority. An offline fallback is used
   only after a route has been selected.
+- **Names of linked contacts.** A contact linked to a SIP account and that
+  account are now one person. Its name calls the account, while earlier versions
+  could dial the first outside number. To keep calling the mobile by name, mark
+  it as **Preferred** in the contact or use `mobile+Alex`. An account rule that
+  names its own contact must choose one of its numbers instead.
+- **Contacts with several numbers.** VoIP Stack no longer marks the first number
+  as preferred on its own. Without an account and without a **Preferred** number,
+  the name alone is refused by phones and automations. Existing marks stay.
+  [See what a name calls](DIALING_CONTACTS.md#what-a-name-calls).
 - **Queue keys.** Newly generated keys use `queuelogin+1002` and
   `queuepause+1002`. Existing keys with a hyphen continue to work.
 - **Voicemail.** Keep the mailbox enabled if you need its messages. As in

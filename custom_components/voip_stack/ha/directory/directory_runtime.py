@@ -10,11 +10,13 @@ from __future__ import annotations
 from ...core.legacy_identifiers import LEGACY_ACCOUNT_CARD_MODE
 
 from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING
 
 from ...pbx.plan.directory import DirectoryReference, GroupDestination, GroupKind
 from ...pbx.plan.phone_directory import PhoneDirectory, public_metadata
-from ...pbx.plan.directory_aliases import service_directory_reference
+from ...pbx.plan.directory_aliases import same_route_name, service_directory_reference
+from ...pbx.plan.feature_address import PersonRoute
 from ...pbx.account.phone_endpoint import EndpointAvailability, PhoneEndpoint
 from .entries import assemble_directory_entries, directory_candidates, endpoint_route_fields, merge_registered_entries
 from ...pbx.plan.roster import RosterEntry
@@ -138,12 +140,15 @@ def compose_directory_entries(hass, peers, registered):
             id=group.name, name=group.name, ha_bridge=True, enabled=bool(group.members),
             group=GroupDestination(GroupKind(group.group_type), tuple(group.members), tuple(group.ring_members)),
             metadata={"endpoint_kind": "group", "auto": group.auto})
+    from ..configuration.account_records import person_account
     from ..configuration.destination_visibility import destination_owners
     from ..contacts.panel_directory import destination_owner
     from ..contacts.projection import number_labels
+    from ..contacts.runtime import current_book
 
     visibility = getattr(getattr(runtime, "contacts", None), "destination_visibility", None)
     owners = destination_owners(entry) if entry is not None and visibility else {}
+    book = current_book(entry)
     result = []
     for row in entries.values():
         endpoint = runtime.endpoints.get(row.reference.endpoint_id)
@@ -185,7 +190,7 @@ def compose_directory_entries(hass, peers, registered):
             identity = row.reference.endpoint_id or f"contact:{row.id}"
         # Listing preferences never remove a route from the PBX.
         viewers = ()
-        linked_contact_id = ""
+        linked_contact_id, aliases = "", ()
         if metadata.get("contact_source") and visibility:
             contact = runtime.contacts.manual_contact(row.id)
             if contact and (labels := number_labels(contact)):
@@ -197,6 +202,13 @@ def compose_directory_entries(hass, peers, registered):
                 linked = runtime.contacts.contact_for_account(entry.entry_id, owner)
                 if linked:
                     linked_contact_id = linked.id
+                    main, by_name = person_account(entry, linked)
+                    if main == owner:
+                        extension = PersonRoute.EXTENSION.address(linked.name)
+                        aliases = (linked.name, extension) if by_name else (extension,)
+                    # The same label on an account must not answer for a person who is called elsewhere.
+                    row = replace(row, name_is_label=same_route_name(row.name, linked.name)
+                                  and (by_name or linked.has_route() or bool(book and book.is_shared(linked))))
             mode = visibility(owner)
             metadata["directory_destination"] = True
             viewers = runtime.contacts.destination_viewers(owner)
@@ -209,7 +221,7 @@ def compose_directory_entries(hass, peers, registered):
         revision = runtime.contacts.revision if visibility and listing else ""
         result.append(replace(row, metadata=metadata, ha_bridge=bridge, reference=reference,
             visible_to=viewers, listing_revision=revision,
-            linked_contact_id=linked_contact_id,
+            linked_contact_id=linked_contact_id, person_aliases=aliases,
             account_username=row.id if kind in {"esphome", "browser", LEGACY_ACCOUNT_CARD_MODE, "sip_account"} else ""))
     return result
 
@@ -315,3 +327,14 @@ def roster_from_peers(hass: HomeAssistant, peers: list[Peer], registered_entries
     if runtime is not None and runtime.directory is not None and not runtime.directory.closed:
         return compose_directory_entries(hass, peers, registered_entries)
     return assemble_directory_entries(hass, peers, registered_entries)
+
+
+def contact_lookup(hass: HomeAssistant, source_endpoint_id: str = ""):
+    """Bind phonebook names to the contacts the calling account may see."""
+    from ..configuration.destination_visibility import viewer_id
+    from ..configuration.entry import config_entry
+
+    directory = getattr(runtime_data(hass), "directory", None)
+    if directory is None or directory.closed:
+        return None
+    return partial(directory.contact_destination, viewer=viewer_id(config_entry(hass), source_endpoint_id))

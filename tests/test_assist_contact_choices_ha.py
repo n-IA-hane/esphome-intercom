@@ -129,13 +129,14 @@ async def test_single_or_selected_public_number(office, numbers, requested, expe
     assert sip.parse_sip_uri(invite.uri).user == expected
 
 
-async def test_three_types_include_only_the_linked_public_extension(office):
+@pytest.mark.parametrize("requested", [{}, {"number_type": "extension"}])
+async def test_a_linked_person_answers_on_the_extension_and_a_missing_type_lists_the_others(office, requested):
     publish(office, [ContactNumber(HOME, label="home"), ContactNumber(CELL, label="cell")], linked=True)
-    result = await invoke(office, "Alex")
-    assert result == {"error": "contact_number", "target": "Alex", "number_type": "",
+    result = await invoke(office, "Alex", number_type="work")
+    assert result == {"error": "contact_number_missing", "target": "Alex", "number_type": "work",
                       "choices": ["home", "mobile", "extension"]}
     assert not any(phone.invites for phone in office.phones)
-    assert await invoke(office, "Alex", number_type="extension") == {"status": "connected"}
+    assert await invoke(office, "Alex", **requested) == {"status": "connected"}
     invite, = office.phones[0].invites
     assert sip.parse_sip_uri(invite.uri).user == "bedroom0"
 
@@ -321,7 +322,7 @@ async def test_real_followup_consumes_just_one_turn(office, monkeypatch, hass_st
     if ordered:
         numbers.append(ContactNumber(WORK, label="cell"))
     publish(office, numbers, linked=True)
-    command = "Mi passi Alex al cellulare" if ordered else "Mi passi Alex"
+    command = "Mi passi Alex al cellulare" if ordered else "Mi passi Alex in ufficio"
     ask = await async_converse(office.hass, command, None, office.context, language="it")
     text = ask.response.speech["plain"]["speech"]
     expected = ("primo", "secondo") if ordered else ("cellulare", "casa", "interno")
@@ -509,12 +510,16 @@ async def test_an_edit_revokes_a_pending_number_question(office):
     assert not any(phone.invites for phone in office.phones)
 
 
-async def test_imported_manual_card_groups_shared_extension_without_an_implicit_mobile_preference(office):
+@pytest.mark.parametrize("linked", [False, True])
+async def test_imported_card_calls_the_extension_or_asks_but_never_assumes_a_mobile(office, linked):
     publish(office, [ContactNumber(CELL, label="cell"), ContactNumber(HOME, label="home")],
-            linked=True, directory_only=True, name="Chiara Esempio")
+            linked=linked, directory_only=True, name="Chiara Esempio")
     ask = await async_converse(office.hass, "Chiama Chiara", None, office.context, language="it")
     text = ask.response.speech["plain"]["speech"]
-    assert all(kind in text for kind in ("cellulare", "casa", "interno")) and "ufficio" not in text
+    if linked:
+        assert CELL not in text and sip.parse_sip_uri(office.phones[0].invites[-1].uri).user == "bedroom0"
+        return
+    assert all(kind in text for kind in ("cellulare", "casa")) and "interno" not in text and "ufficio" not in text
     assert CELL not in text and HOME not in text
     assert not any(phone.invites for phone in office.phones)
     assert await invoke(office, "Chiara", number_type="mobile") == {"status": "connected"}
@@ -565,11 +570,12 @@ async def test_visible_account_alias_identifies_one_imported_card_with_several_l
 # Leave both target phones registered and idle while a third account talks to Assist.
 @pytest.mark.parametrize("office", [{"caller": "source"}], indirect=True)
 @pytest.mark.parametrize(("second_name", "name", "kind", "endpoint"), [
-    ("Portatile della sede", "Lina", "", None),
+    ("Portatile della sede", "Lina", "", "bedroom0"),
     ("Portatile della sede", "Lina", "extension", "bedroom0"),
     ("Portatile della sede", "Portatile della sede", "", "bedroom1"),
     ("Portatile della sede", "Portatile della sede", "extension", "bedroom1"),
-    ("Lina portatile", "Lina", "extension", None),
+    ("Lina portatile", "Lina", "extension", "bedroom0"),
+    ("Lina portatile", "Lina portatile", "extension", "bedroom1"),
 ])
 async def test_two_named_extensions_remain_separately_callable_without_duplicate_tel_fields(
         office, second_name, name, kind, endpoint):
@@ -587,14 +593,6 @@ async def test_two_named_extensions_remain_separately_callable_without_duplicate
         assert office.runtime.directory.resolve(identity).sip_contacts.registered
         assert not office.runtime.endpoints.require(identity).active_call_id
     result = await invoke(office, name, **({"number_type": kind} if kind else {}))
-    if endpoint is None:
-        if kind == "extension":
-            assert result["error"] == "ambiguous_number"
-        else:
-            assert result["error"] == "contact_number"
-            assert set(result["choices"]) == {"extension", "home", "mobile"}
-        assert not any(phone.invites for phone in office.phones)
-        return
     assert result == {"status": "connected"}
     assert office.session.participants.dest_endpoint_id == endpoint
     invite, = [message for phone in office.phones for message in phone.invites]

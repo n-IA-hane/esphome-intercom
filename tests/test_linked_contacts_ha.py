@@ -179,7 +179,8 @@ async def test_combined_contact_search_preserves_both_account_routes_and_a_publi
     current = ws.runtime.directory.snapshot()
     assert len(current) == len(before) + 1
     assert {key: ws.runtime.directory.resolve(key).id for key in targets} == previous
-    route = resolve_ha_router("Alex", list(current), trunk_ready=True)
+    assert resolve_ha_router("Alex", list(current), trunk_ready=True).entry.id == "lab-a"
+    route = resolve_ha_router("+9613222222", list(current), trunk_ready=True)
     assert route.action is RouteAction.TRUNK and route.target == "+9613222222"
     for query in ("Alex", "Study", "lab-b", "482"):
         listing = ok(await ws.call("list", query=query))

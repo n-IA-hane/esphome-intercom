@@ -148,13 +148,10 @@ def resolve_public_phone(registry: EndpointRegistry, selector: str, *, directory
         return account
     if str(selector).strip().casefold().startswith(('sip:', 'sips:', 'tel:')):
         return None
-    rows = [row for row in directory.snapshot()
-            if registry.get(row.reference.endpoint_id) is None] if directory is not None else []
-    rows.extend(RosterEntry(
+    public_directory = directory if directory is not None else PhoneDirectory(RosterEntry(
         id=endpoint.username, name=endpoint.name, extension=endpoint.extension,
         metadata={"endpoint_id": endpoint.endpoint_id},
     ) for endpoint in registry.endpoints)
-    public_directory = PhoneDirectory(rows)
     try:
         row = public_directory.resolve(selector)
     except RosterError as error:

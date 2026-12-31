@@ -6,7 +6,9 @@ import re
 import pytest
 
 from custom_components.voip_stack.pbx.plan.directory import QueueAgentDestination
-from custom_components.voip_stack.pbx.plan.feature_address import Feature, FeatureCodes, parse_feature_address
+from custom_components.voip_stack.pbx.plan.feature_address import (
+    Feature, FeatureCodes, PersonRoute, parse_feature_address, parse_person_route,
+)
 from custom_components.voip_stack.pbx.plan.mailbox_address import parse_mailbox_address
 from custom_components.voip_stack.pbx.plan.parking_address import parse_parking_address
 
@@ -36,6 +38,16 @@ def test_every_function_is_published_and_no_published_name_disappears():
         feature, target = parse_feature_address(dial)
         assert feature == name and feature.address(target or "") == dial
         assert resolve(dial) is not None and resolve(dial.upper())[0] == resolve(dial)[0]
+
+
+def test_every_number_of_a_person_is_published_and_its_word_stays_free():
+    published = [dial for dial, _who in rows("## Call one number of a person") if "+" in dial]
+    assert sorted(published) == sorted(route.address("Alex") for route in PersonRoute)
+    assert {route.value for route in PersonRoute} == {"extension", "mobile", "home", "work", "fax", "other"}
+    for dial in published:
+        route, person = parse_person_route(dial.upper())
+        assert (route.value, person) == (dial.partition("+")[0], "ALEX") and parse_feature_address(dial) is None
+        assert parse_person_route(route.value) is None and parse_person_route(route.value + "+") is None
 
 
 def test_keypad_aliases_reach_the_same_function():

@@ -75,15 +75,16 @@ def phonebook_contact_dicts(hass: HomeAssistant) -> list[dict]:
 def _manual_rows(hass):
     from dataclasses import replace
     from ...pbx.plan.roster import parse_roster_json
-    from .account_records import account_owns_name
+    from .account_records import person_account
 
     entry = config_entry(hass)
     store = _contact_store(entry)
     rows = parse_roster_json(phonebook_contact_dicts(hass))
     if not store:
         return rows
-    return [replace(row, name_is_label=True) if row.metadata.get("contact_source") == "manual"
-            and account_owns_name(entry, store.manual_contact(row.id)) else row for row in rows]
+    return [replace(row, name_is_label=person_account(entry, contact)[1], choose_number=contact.needs_number_choice())
+            if row.metadata.get("contact_source") == "manual" and (contact := store.manual_contact(row.id)) else row
+            for row in rows]
 
 
 def manual_roster_entries_strict(hass: HomeAssistant):

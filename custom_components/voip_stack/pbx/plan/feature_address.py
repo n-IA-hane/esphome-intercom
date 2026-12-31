@@ -31,6 +31,36 @@ class Feature(StrEnum):
         return f"{self.value}+{target}" if target else self.value
 
 
+class PersonRoute(StrEnum):
+    """One destination of a phonebook person, as in ``mobile+Alex``.
+
+    Only the complete address is reserved. A group may still be named Home.
+    """
+
+    EXTENSION = "extension"
+    MOBILE = "mobile"
+    HOME = "home"
+    WORK = "work"
+    FAX = "fax"
+    OTHER = "other"
+
+    def address(self, person: str) -> str:
+        return f"{self.value}+{person}"
+
+    def includes(self, label: str) -> bool:
+        """Match a stored number label. Custom labels count as other."""
+        known = {"cell": self.MOBILE, "home": self.HOME, "work": self.WORK, "fax": self.FAX}
+        return known.get(label, self.OTHER) is self
+
+
+def parse_person_route(value: str) -> tuple[PersonRoute, str] | None:
+    """Split ``mobile+Alex``. A name already in the directory is matched before this."""
+    kind, plus, person = value.strip().partition("+")
+    if not plus or not person.strip() or kind.casefold() not in PersonRoute:
+        return None
+    return PersonRoute(kind.casefold()), person.strip()
+
+
 # Spellings from earlier releases. They are accepted forever and never generated.
 LEGACY_NAMES = {"queue-login": Feature.QUEUE_LOGIN, "queue-pause": Feature.QUEUE_PAUSE}
 LEGACY_DOTTED = frozenset({Feature.MAILBOX, Feature.VOICEMAIL, Feature.PARK, Feature.PICKUP})

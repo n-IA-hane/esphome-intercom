@@ -7,11 +7,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import re
 
 from ..call.causes import TerminalReason
 
 from .directory import DirectoryService, ServiceDestination, media_destination
+from .feature_address import parse_person_route
 from .routing import RouteAction, RouteReason, TargetClass, CallContext, RouteDecision
 from ...core.sip_contacts import explicit_sip_target as to_sip_uri, local_directory_uri
 from .roster import RosterEntry, RosterError, duplicate_numeric_extensions, entry_matches_extension, find_entry
@@ -43,6 +45,14 @@ def looks_public_number(target: str) -> bool:
 def trunk_number(target: str) -> str:
     """Drop the spacing people type or paste. A provider expects only the dialed digits."""
     return re.sub(r"[ .()/-]", "", target) if looks_public_number(target) else target
+
+
+# Raises RosterError when the name matches several destinations.
+type ContactLookup = Callable[[str], RosterEntry | None]
+
+
+def _is_person_name(target: str) -> bool:
+    return classify_target(target) is TargetClass.NAME and not looks_public_number(target)
 
 
 def ha_uri_for(target: str, entries: list[RosterEntry], ha_uri: str = "") -> str:
@@ -78,7 +88,9 @@ def resolve_esp_origin(target: str, entries: list[RosterEntry], ha_uri: str) -> 
     return RouteDecision(RouteAction.BRIDGE, target=bridge_target, sip_uri=ha_uri_for(bridge_target, entries, ha_uri), reason=RouteReason.NAME_VIA_HA, source="phonebook", entry=entry)
 
 
-def resolve_ha_router(target: str, entries: list[RosterEntry], *, trunk_ready: bool = False) -> RouteDecision:
+def resolve_ha_router(target: str, entries: list[RosterEntry], *, trunk_ready: bool = False,
+                      contacts: ContactLookup | None = None) -> RouteDecision:
+    """Resolve directory rows first, then the phonebook people visible to this caller."""
     target = (target or "").strip()
     if not target.lower().startswith(("sip:", "sips:")):
         # A selected SIP account is authoritative before display aliases,
@@ -114,6 +126,8 @@ def resolve_ha_router(target: str, entries: list[RosterEntry], *, trunk_ready: b
         entry = directory_target or find_entry(
             entries, target, literal_only=target_class in {TargetClass.NAME_AT_HOST, TargetClass.TRUNK_SERVICE_CODE},
         )
+        if entry is None and contacts is not None and _is_person_name(target):
+            entry = contacts(target)
     except RosterError:
         return RouteDecision(RouteAction.REJECT, target=target,
                              reason=(RouteReason.AMBIGUOUS_EXTENSION if target.isdigit()
@@ -147,6 +161,7 @@ def resolve_ha_router(target: str, entries: list[RosterEntry], *, trunk_ready: b
 
 def explicit_trunk_route(
     target: str, entries: list[RosterEntry], trunk_id: str, *, trunk_ready: bool,
+    contacts: ContactLookup | None = None,
 ) -> RouteDecision:
     """Resolve a contact number once before checking or dialing an explicit line."""
     if not trunk_ready:
@@ -154,12 +169,22 @@ def explicit_trunk_route(
                              source="trunk", reason=RouteReason.TRUNK_UNAVAILABLE)
     # Explicit lines also accept short provider numbers and service codes.
     # Only a configured contact alias needs translation.
-    if classify_target(target) is TargetClass.NAME and not looks_public_number(target):
-        route = resolve_ha_router(target, entries, trunk_ready=True)
+    if _is_person_name(target):
+        # An outside line calls a person's number, even when the name alone calls an extension.
+        try:
+            person = contacts(target) if contacts is not None else None
+        except RosterError:
+            return RouteDecision(RouteAction.REJECT, target=target, trunk_id=trunk_id,
+                                 reason=RouteReason.AMBIGUOUS_DESTINATION, source="phonebook")
+        route = _route_ha_entry(person, target, trunk_ready=True) if person else resolve_ha_router(
+            target, entries, trunk_ready=True)
         if route.action is RouteAction.TRUNK:
             target = route.target
         elif route.reason in {RouteReason.AMBIGUOUS_DESTINATION, RouteReason.TARGET_DISABLED}:
             return route
+        elif parse_person_route(target) or (route.entry is not None and route.entry.person_aliases):
+            return RouteDecision(RouteAction.REJECT, target=target, trunk_id=trunk_id,
+                                 reason=RouteReason.ROUTE_NOT_FOUND, source="phonebook")
     return RouteDecision(RouteAction.TRUNK, target=trunk_number(target), trunk_id=trunk_id,
                          source="trunk", reason=RouteReason.EXPLICIT_ROUTE)
 
@@ -183,6 +208,9 @@ def _route_ha_entry(entry: RosterEntry, target: str, *, trunk_ready: bool) -> Ro
         return RouteDecision(RouteAction.ANSWER_HA, target=entry.id, reason=RouteReason.DEFAULT_HA, source="phonebook", entry=entry)
     if entry.sip_address.unavailable:
         return RouteDecision(RouteAction.REJECT, target=entry.id, reason=RouteReason.TARGET_UNREACHABLE,
+                             source="phonebook", entry=entry)
+    if entry.choose_number and trunk_number(target) != trunk_number(entry.number):
+        return RouteDecision(RouteAction.REJECT, target=target, reason=RouteReason.AMBIGUOUS_DESTINATION,
                              source="phonebook", entry=entry)
     matched_extension = entry_matches_extension(entry, target)
     sip_uri = entry.sip_address.request_uri()

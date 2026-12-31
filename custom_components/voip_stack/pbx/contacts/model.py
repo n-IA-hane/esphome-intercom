@@ -155,11 +155,26 @@ class Contact:
             return self.organization
         return self.numbers[0].raw if self.numbers else ""
 
+    def names_account(self) -> bool:
+        """A linked person answers on SIP unless a public number is explicitly preferred."""
+        return bool(self.account_links) and not any(n.preferred and not n.private for n in self.numbers)
+
     def use_linked_quick_dial(self) -> bool:
         """A linked card needs an explicit public preference for one-touch number dialing."""
-        return (self.quick_dial and self.source_id == MANUAL_SOURCE and bool(self.account_links)
-                and any(not number.private for number in self.numbers)
-                and not any(number.preferred and not number.private for number in self.numbers))
+        return (self.quick_dial and self.source_id == MANUAL_SOURCE and self.names_account()
+                and any(not number.private for number in self.numbers))
+
+    def default_number(self) -> ContactNumber | None:
+        """The chosen public number, or the only one. Several without a choice have no default."""
+        public = [n for n in self.numbers if not n.private]
+        if chosen := next((n for n in public if n.preferred), None):
+            return chosen
+        return public[0] if len({n.e164 or n.raw for n in public}) == 1 else None
+
+    def needs_number_choice(self) -> bool:
+        """The name alone selects nothing: several public numbers, no default and no other address."""
+        return bool(not self.extension and not self.sip_uris and self.default_number() is None
+                    and any(not n.private for n in self.numbers))
 
     def preferred_number(self) -> ContactNumber | None:
         for number in self.numbers:

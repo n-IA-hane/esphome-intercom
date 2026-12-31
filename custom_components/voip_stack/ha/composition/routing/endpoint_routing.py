@@ -20,6 +20,7 @@ from ....pbx.plan.roster import find_entry
 from ....pbx.plan.directory_aliases import peer_for_target, same_route_name
 from ....pbx.plan.routing import RouteDecision
 from ....pbx.plan.router import explicit_trunk_route, resolve_ha_router
+from ...directory.directory_runtime import contact_lookup
 from ...runtime.entry import endpoint_directory, preferred_browser_phone, sip_trunk, runtime_data
 
 _LOGGER = logging.getLogger(__name__)
@@ -47,25 +48,28 @@ def ha_router_decision(hass: HomeAssistant, target: str, entries: list, *, sourc
         explicit, dial_target = parse_public_trunk_destination(hass, target)
         if explicit:
             selected = select_call_trunk(hass, requested=explicit, endpoint_id=source_endpoint_id)
-            return explicit_trunk_route(dial_target, entries, selected.identity, trunk_ready=selected.available)
+            return explicit_trunk_route(dial_target, entries, selected.identity, trunk_ready=selected.available,
+                                        contacts=contact_lookup(hass, source_endpoint_id))
 
     local = configured_number_route(hass, target, entries, source_endpoint_id=source_endpoint_id,
                                     incoming_trunk=incoming_trunk and not trunk_id)
     if local is not None:
         return local
     runtime = runtime_data(hass)
+    # A caller on an outside line never selects a private person by name.
+    contacts = None if incoming_trunk else contact_lookup(hass, source_endpoint_id)
     if source_endpoint_id or trunk_id or (runtime is not None and runtime.trunk_configs):
         from ...sip.trunk_selection import select_call_trunk
 
         selected = select_call_trunk(hass, endpoint_id=source_endpoint_id, inherited=trunk_id)
-        decision = resolve_ha_router(target, entries, trunk_ready=selected.available)
+        decision = resolve_ha_router(target, entries, trunk_ready=selected.available, contacts=contacts)
         return replace(decision, trunk_id=selected.identity)
     trunk = sip_trunk(hass)
     configured_trunk = trunk_config(hass)
     trunk_ready = trunk_enabled(configured_trunk) and bool(
         trunk_available(trunk)
     )
-    return resolve_ha_router(target, entries, trunk_ready=trunk_ready)
+    return resolve_ha_router(target, entries, trunk_ready=trunk_ready, contacts=contacts)
 
 
 def logical_endpoint_for_member(

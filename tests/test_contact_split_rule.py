@@ -65,7 +65,7 @@ def test_non_mapping_metadata_keeps_subentry():
     assert not is_address_book_record({"id": "a", "name": "A", "metadata": ["x"]})
 
 
-def test_roster_record_converts_to_single_preferred_number():
+def test_roster_record_converts_to_a_single_number_that_nobody_marked_as_preferred():
     contact = contact_from_roster_record(
         {"id": "pizza", "name": "Pizza", "number": "02 1234 5678", "extension": "55",
          "sip_uri": "sip:p@example.net", "enabled": False},
@@ -76,7 +76,8 @@ def test_roster_record_converts_to_single_preferred_number():
     assert contact.sip_uris == ("sip:p@example.net",)
     assert len(contact.numbers) == 1
     only = contact.numbers[0]
-    assert only.raw == "02 1234 5678" and only.preferred and only.e164 == "+390212345678"
+    assert only.raw == "02 1234 5678" and not only.preferred and only.e164 == "+390212345678"
+    assert contact.default_number() is only
 
 
 def test_roster_record_without_number_has_no_numbers():

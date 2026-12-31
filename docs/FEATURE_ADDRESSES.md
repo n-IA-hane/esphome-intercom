@@ -23,6 +23,24 @@ Upper and lower case are the same in the function name.
 To open one of your messages, add its date and time as digits only. The message
 of 8 December 2026 at 16:27:04 is `mailbox*20261208162704`.
 
+## Call one number of a person
+
+Suppose Alex has extension **401**, a mobile and a home number in the phonebook.
+
+| Dial | Who rings |
+| --- | --- |
+| `Alex` | The extension, or the number marked **Preferred** |
+| `extension+Alex` | Alex's SIP account |
+| `mobile+Alex` | The mobile |
+| `home+Alex` | The home number |
+| `work+Alex` | The outside office number |
+| `fax+Alex` | The fax number |
+| `other+Alex` | A number with any other label |
+
+A missing type ends the call instead of trying another number. The words are
+not reserved alone, so a group may still be called Home.
+[See what a name calls](DIALING_CONTACTS.md#what-a-name-calls).
+
 ## Keypad aliases
 
 A phone without letters needs digits. An alias calls the same function, so

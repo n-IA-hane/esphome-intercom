@@ -67,6 +67,10 @@ class RosterEntry:
     # Private projection only. Never serialize account IDs into a public roster.
     visible_to: tuple[str, ...] = field(default=(), kw_only=True, repr=False)
     name_is_label: bool = field(default=False, kw_only=True, repr=False)
+    # Names of the linked phonebook person that call this account.
+    person_aliases: tuple[str, ...] = field(default=(), kw_only=True, repr=False)
+    # Several public numbers and no default. The name alone cannot select one.
+    choose_number: bool = field(default=False, kw_only=True, repr=False)
     linked_contact_id: str = field(default="", kw_only=True, repr=False)
     listing_revision: str = field(default="", kw_only=True, repr=False, compare=False)
 
@@ -303,10 +307,19 @@ class PeerAliases(NamedTuple):
     reference: DirectoryReference
     account_username: str = ""
     number: str = ""
+    person_aliases: tuple[str, ...] = ()
+    name_is_label: bool = False
 
     @property
     def dial_name(self) -> str:
         return self.name
+
+
+def _one_outside_number(rows, target: str) -> bool:
+    """A number listed for several people, like a shared landline, is still one destination."""
+    return all(row.number and _dial_alias_key(row.number) == _dial_alias_key(target)
+               and row.addressing.physical_contact and not row.extension and not row.sip_address.request_uri()
+               for row in rows)
 
 
 def find_entry[T: (RosterEntry, PeerAliases)](
@@ -324,7 +337,9 @@ def find_entry[T: (RosterEntry, PeerAliases)](
         return None
 
     def aliases(entry: T, *, internal: bool, contact_number: bool = True) -> list[str]:
-        values = [entry.account_username, entry.id, entry.dial_name]
+        # An ID derived from the name goes with it to the linked account.
+        derived = entry.name_is_label and _dial_alias_key(entry.id) == _dial_alias_key(entry.name)
+        values = [entry.account_username, "" if derived else entry.id, entry.dial_name, *entry.person_aliases]
         if include_extension:
             values.append(entry.extension)
         if include_number and contact_number:
@@ -336,8 +351,10 @@ def find_entry[T: (RosterEntry, PeerAliases)](
     rows = tuple(entries)
     # Configured dial identities precede presentation-only phone aliases.
     # A group's public name can match another phone's display label.
-    primary = {}
+    primary, people = {}, {}
     for entry in rows:
+        if any(alias.strip().casefold() == raw for alias in entry.person_aliases):
+            people[str(entry.reference.endpoint_id or entry.id).casefold()] = entry
         values = [entry.account_username] if entry.account_username else [entry.dial_name]
         if include_extension:
             values.append(entry.extension)
@@ -346,6 +363,9 @@ def find_entry[T: (RosterEntry, PeerAliases)](
         if any(str(value or "").strip().casefold() == raw for value in values if value):
             identity = str(entry.reference.endpoint_id or entry.id).casefold()
             primary[identity] = entry
+    # Two people with one name are ambiguous. A login, extension, group or service keeps its own.
+    if people and all(entry.addressing.physical_contact for entry in primary.values()):
+        primary.update(people)
     if len(primary) > 1 and raw.isdecimal() and any(str(row.extension).strip().casefold() == raw for row in primary.values()):
         primary = {identity: entry for identity, entry in primary.items()
                    if (entry.account_username
@@ -362,7 +382,7 @@ def find_entry[T: (RosterEntry, PeerAliases)](
             raise RosterError('Ambiguous directory reference')
         if references:
             return next(iter(references.values()))
-    if len(primary) > 1:
+    if len(primary) > 1 and not _one_outside_number(primary.values(), raw):
         raise RosterError("The configured dial destination is ambiguous")
     if primary:
         return next(iter(primary.values()))
@@ -382,7 +402,7 @@ def find_entry[T: (RosterEntry, PeerAliases)](
             matches = {identity: entry for identity, entry in matches.items()
                        if any(normalize(value) == wanted
                               for value in aliases(entry, internal=internal, contact_number=False))}
-        if len(matches) > 1:
+        if len(matches) > 1 and not _one_outside_number(matches.values(), raw):
             raise RosterError("Ambiguous directory destination")
         if matches:
             return next(iter(matches.values()))

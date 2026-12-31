@@ -21,6 +21,29 @@ When a shared contact has several visible SIP lines but no public number
 or address, look for the name of the first visible line. Search by either
 line to find the group. A hidden contact leaves its visible lines separate.
 
+### What a name calls
+
+The same rule applies on phones, in automations and by voice.
+
+| The person has | Their name calls |
+| --- | --- |
+| A linked SIP account | The account |
+| A linked SIP account and a **Preferred** outside number | The preferred number |
+| Two linked accounts | The first one in the contact |
+| No account and one number | That number |
+| No account, several numbers and a **Preferred** one | The preferred number |
+| No account, several numbers and no choice | Nothing. Assist asks which one, a phone or an automation is refused |
+
+To choose, put the type before the name. `mobile+Alex` calls the mobile and
+`home+Alex` calls home. You can also use `work`, `fax`, `other` and
+`extension`. If Alex has no number of that type, the call is refused. Two
+numbers of the same type are refused too, because either could be wrong.
+[The list of readable addresses](FEATURE_ADDRESSES.md) has more examples.
+
+A name never reaches a private number or a contact hidden from the caller. If
+two people share a name, give one of them a different name or dial the number.
+An account name, extension or group with the same text always comes first.
+
 The standalone **VoIP phonebook** card displays SIP lines with their
 extensions or logins. Its telephone links open the device's dialer.
 Use the SIP account card or Dashboard to place a VoIP call.

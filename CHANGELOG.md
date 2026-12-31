@@ -2,6 +2,20 @@
 
 ## 2027.1.0-dev
 
+### One person, one name
+
+- A contact linked to a SIP account now answers on that account when you call
+  the name from a phone, a card, an automation or Assist. Before, the name could
+  dial the contact's mobile. A number marked **Preferred** still comes first.
+- `mobile+Alex`, `home+Alex`, `work+Alex`, `fax+Alex`, `other+Alex` and
+  `extension+Alex` select one destination. This also works for imported and
+  synced contacts, which previously could not be called by name.
+- Several numbers without a preferred one are never guessed. Assist asks, a
+  phone or an automation is refused. Saving, importing or adding contacts no
+  longer marks a number as preferred on its own.
+- A number shared by two contacts, such as a family landline, can be dialed
+  again. It was refused as ambiguous.
+
 ### Choose where a call goes from one searchable list
 
 - Each forwarding rule in the phone card now opens Home Assistant's own

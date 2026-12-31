@@ -166,9 +166,8 @@ def contact_choice(directory, entries, spoken, requested="", *, viewer, allowed,
             user, line = matched[0]
             return ContactChoice(line.display_name, user, "extension")
     destinations = dict.fromkeys(lines, "extension")
-    preferred = book.preferred_line(linked_id) if linked_id and book else ""
-    if preferred not in lines:
-        preferred = ""
+    # The name alone calls this person's SIP account unless an outside number was chosen.
+    preferred = next((account for account, row in lines.items() if contact.name in row.person_aliases), "") if contact else ""
     labels = set()
     mobiles = []
     for number, label, explicit in public_number_choices(contact) if contact else ():

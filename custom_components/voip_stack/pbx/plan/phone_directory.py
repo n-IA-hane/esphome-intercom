@@ -15,7 +15,9 @@ from urllib.parse import unquote
 from .directory import DirectoryService, GroupKind
 from .directory_aliases import contact_key_reference, directory_account_username
 from .roster import RosterEntry, RosterError, find_entry
+from .feature_address import parse_person_route
 from ..account.identity import normalize_roster_key
+from ..contacts.numbers import dialable
 
 if TYPE_CHECKING:
     from ..contacts.book import ContactBook
@@ -174,7 +176,7 @@ class PhoneDirectory:
         if self._public_aliases is None:
             aliases: dict[str, list[RosterEntry]] = {}
             for row in self._entries.values():
-                values = (row.account_username, row.id, row.name, row.extension, row.number)
+                values = (row.account_username, row.id, row.name, *row.person_aliases, row.extension, row.number)
                 for alias in {normalize_roster_key(value) for value in values if value}:
                     aliases.setdefault(alias, []).append(row)
             self._public_aliases = aliases
@@ -190,6 +192,29 @@ class PhoneDirectory:
         rows = (entry for entry in self._matching_rows(key) if entry.enabled) if key else ()
         entry = find_entry(rows, target)
         return self._copy(entry) if entry is not None else None
+
+    def contact_destination(self, target: str, viewer: str = "") -> RosterEntry | None:
+        """Select a public number of ``Alex`` or ``mobile+Alex`` among the caller's visible contacts."""
+        if self._contact_book is None:
+            return None
+        route, name = parse_person_route(target) or (None, target)
+        found: dict[str, RosterEntry] = {}
+        for contact in self._contact_book.named(name, viewer):
+            if route is None:
+                default = contact.default_number()
+                if default is None and contact.numbers:
+                    raise RosterError("This person has several numbers and no default")
+                numbers = (default,) if default else ()
+            else:
+                numbers = tuple(n for n in contact.numbers if route.includes(n.label))
+            for item in numbers:
+                if number := dialable(item.raw):
+                    found[item.e164 or number] = RosterEntry(
+                        id=contact.id, name=contact.display_name(), number=number,
+                        metadata={"contact_source": contact.source_id})
+        if len(found) > 1:
+            raise RosterError("Several numbers match this person")
+        return next(iter(found.values()), None)
 
     def resolve_reference(self, target: str) -> RosterEntry | None:
         """Adapt saved configuration references with the same ambiguity checks."""
