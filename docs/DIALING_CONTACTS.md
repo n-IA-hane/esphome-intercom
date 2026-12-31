@@ -53,14 +53,14 @@ Use the SIP account card or Dashboard to place a VoIP call.
 
 ### On an ESP phone
 
-Suppose Home has one SIP account and two mobile numbers. Leave **Preferred**
-unchecked to give other lines one Home button with a busy lamp (BLF).
-Tap it to call the SIP account. Hold it to choose the extension or either
-visible mobile. Releasing the button after a hold never places a call.
-Home skips its own extension in Favorites. Follow Me can still use the mobile.
+Suppose Home has one SIP account and two mobile numbers. Other lines start
+with one Home button with a busy lamp (BLF). Tap it to call the SIP account.
+Hold it to choose the extension or either visible mobile. Releasing the
+button after a hold never places a call. Home skips its own extension in
+Favorites. Follow Me can still use the mobile.
 
-Choose a public mobile as **Preferred** to make it the shared shortcut.
-A number you starred separately stays a shortcut to that number. The
+Star a mobile to give it a button of its own. **Preferred** decides what the
+name Home calls. A button always calls the number you starred. The
 **VoIP Dashboard Card** also supports a long press with a finger or mouse.
 If the destination has voicemail enabled, hold the Dashboard tile and
 choose **Leave a message** to record a message without ringing the phone.
@@ -122,7 +122,9 @@ independent.
 ## Choose which contacts get shortcuts
 
 Suppose you call Paige at the library every morning and on a mobile during
-weekends. You can put both numbers on the same screen.
+weekends. You can put both numbers on the same screen. Every phone and service
+you can call is already there. Contacts from an imported or synced address
+book wait for your star.
 
 1. Open **Phonebook** on the card or Dashboard. Check the account name.
    Tap the star beside a number to add or remove it immediately. The
@@ -134,7 +136,8 @@ weekends. You can put both numbers on the same screen.
    are done. **Cancel** restores the saved order. An administrator can also edit
    this list in **SIP account > Favorites**.
 3. Look at the Dashboard. The first entry is the first tile. Your other cards
-   on this account use the same order, subject to their display filters.
+   on this account use the same order, subject to their display filters. So do
+   its ESP phones and the [desk phones that follow it](PHONE_PROVISIONING.md#follow-an-accounts-favorites).
 
 <picture>
   <source media="(max-width: 700px)" srcset="images/quick-contacts-dashboard-mobile.png">
@@ -150,21 +153,24 @@ Other browsers list the names and numbers as text.
 
 **Who sees my changes?** Everyone sharing this SIP account sees your
 stars and their order. Removing Paige's mobile leaves her work number
-alone. Other accounts keep their stars. When an administrator adds a
-shared favorite for a different number, it appears on your account too.
+alone. Other accounts keep their stars.
+
+**What appears by itself?** A new phone or service joins your list in
+extension order, or at the end if you arranged the list yourself. A contact
+that an administrator types by hand goes last. Remove an entry once and it
+stays out. See [who starts with a star](CONTACT_SOURCES.md#who-starts-with-a-star).
 
 **What if I remove every number?** Favorites stays empty until you add
-a number or a new shared favorite appears.
-Temporarily hidden numbers return when visible again.
+a number or someone adds a phone, a service or a contact.
+A number that is hidden for a while returns to its place.
 
 **Who can see a number?** Administrators set that in
 [Contacts](CONTACT_SOURCES.md#give-two-extensions-a-shortcut).
 Adding a shortcut never grants access to a hidden number.
 
-When importing a file, keep **List the new contacts in everyone's phonebook**
-selected and leave **Also add to favorites** off to add the new contacts to
-the phonebook without filling the Dashboard. For contacts that should
-only identify incoming callers, see [contact sharing](CONTACT_SOURCES.md).
+An imported file never fills the Dashboard. Its contacts go to the phonebook
+and wait for a star. For contacts that should only identify incoming callers,
+see [contact sharing](CONTACT_SOURCES.md).
 
 ## Browse from an ESP display
 
@@ -188,13 +194,10 @@ account card or VoIP Dashboard.
 <details>
 <summary>Moving from an earlier preview of Favorites</summary>
 
-If your screen looks like one of the examples below, you are using an
-earlier preview. Previously, editing a star created a separate list.
-The update keeps your existing choices and order. Each new shared
-favorite appears on eligible accounts, including those you edited.
-
-<img src="images/contacts-visibility.png" width="300" alt="Earlier preview of contact visibility">
-<img src="images/quick-contacts-card.png" width="300" alt="Earlier card ordering controls">
-<img src="images/quick-contacts-phonebook.png" width="300" alt="Earlier phonebook star controls">
+Earlier versions had **Include in shared favorites** on every contact and a
+separate list for each account you edited. Now there is one list per account
+and the star is the only switch. The update keeps the favorites every account
+had, in the same order. A linked person with a **Preferred** mobile keeps that
+button too.
 
 </details>

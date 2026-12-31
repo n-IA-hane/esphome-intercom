@@ -305,7 +305,7 @@ later. Open **Administration and preferences** for optional credentials and
 language settings. The account editor's **Physical phones** list and the
 phone's line editor show the same assignments.
 
-In **Lines and key properties**, drag existing programmable keys to reorder
+In **Lines, favorites and keys**, drag existing programmable keys to reorder
 their assignments across the managed positions. VoIP Stack assigns positions
 to new keys automatically. Existing profiles stay pinned until explicitly
 updated.

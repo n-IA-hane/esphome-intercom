@@ -41,9 +41,25 @@ The account device and the physical phone device have different purposes:
 
 In the account editor, open **Physical phones** and choose a desk phone and
 line, such as **Desk phone (1)**. You can edit the same assignment in the
-phone's **Lines and key properties** menu in Home Assistant. For an ESP,
+phone's **Lines, favorites and keys** menu in Home Assistant. For an ESP,
 select the device itself to use its
 [managed line](ESP_REGISTRATION.md#choose-a-sip-account).
+
+### Choose the favorites of an account
+
+You are adding an account for Reception. Open **Favorites** in the form. It
+already lists every phone and service that Reception can find. Drag them into
+order, remove what Reception does not need and use **Add** for a customer or
+another number. Save the account once. Its cards, ESP phones and
+[desk phone keys](PHONE_PROVISIONING.md#follow-an-accounts-favorites) show the
+list from the top.
+
+<img src="images/account-favorites.png" width="390" alt="The Favorites list of a new SIP account with handles to reorder, a pencil and a bin on every row">
+
+Leave the section alone to accept the whole list. To change it later, open the
+account again or use the [stars and handles on a card](DIALING_CONTACTS.md#choose-which-contacts-get-shortcuts).
+It is the same list. **Restore the default list** brings back every phone and
+service and takes the contacts out.
 
 ## Reading the integration page
 
@@ -54,9 +70,10 @@ managed directly by the integration. Accounts, physical phones and trunks
 appear under their own configurations.
 
 Home Assistant translates menus with your profile language. Automatic entity
-names such as **Call state** use the system language under **Settings > System
-> General**. Different choices can produce a device page with English menus
-and Italian entity names. A custom entity name takes precedence.
+names such as **Call state** use the system language under
+**Settings > System > General**. Different choices can produce a device page
+with English menus and Italian entity names. A custom entity name takes
+precedence.
 
 Open the configuration gear beside a **SIP account configuration** to edit the
 account name, extension, SIP credentials and associated physical phones.

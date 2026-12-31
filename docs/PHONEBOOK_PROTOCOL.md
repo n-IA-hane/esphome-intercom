@@ -188,12 +188,11 @@ The sensor and the LDAP directory publish only the **shared set** of contacts
 not shared never appears in `roster_json`, `phonebook` or the count, because any
 Home Assistant user can read sensor state.
 
-A shared address book entry with `metadata.quick_dial` set to `false` stays in
-the [searchable phonebook](DIALING_CONTACTS.md). Shared favorites exclude
-it. A missing flag preserves the existing shortcut. An account can add
-or remove individual visible numbers. Those choices and the account's
-order never enter the shared sensor. The managed ESP view can return
-`voipQuickDialPosition` for those choices.
+Every address book entry has `metadata.quick_dial` set to `false`. The flag
+tells a contact of the [searchable phonebook](DIALING_CONTACTS.md) from a phone
+or a service. It says nothing about favorites. Each account stars its own
+numbers. Those choices and their order never enter the shared sensor. The
+managed ESP view returns them with `voipQuickDialPosition`.
 
 A linked SIP account and its visible manual contact keep their separate
 roster entries. When both entries are public, the account can include
@@ -349,9 +348,9 @@ returns matching shared address book rows in `items` and the matching
 `total`. Internal extensions and services keep their existing controls.
 The admin commands under `voip_stack/contacts/` remain administrator-only.
 
-The shared sensor retains its version 2 roster. An address book record
-with `metadata.quick_dial` set to false is available through the phonebook
-without a standalone tile. Older records keep their original placement.
+The shared sensor retains its version 2 roster. Address book records have
+`metadata.quick_dial` set to false. They are available through the phonebook
+without a standalone tile.
 The `imported` contact source denotes a locally stored lookup-only record
 from a file. Like a synced record, it supplies the public dial string to
 clients without reserving the contact name as a routing alias.

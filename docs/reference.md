@@ -232,10 +232,11 @@ normal in-dialog method.
 ## SIP accounts and HA clients
 
 The integration creates one SIP account on first setup, named from the Home
-Assistant location. Add or remove accounts under **Settings > Devices & services
-> VoIP Stack > Add SIP account**. Each account is a native HA config subentry;
-cards select its Device. Names, extensions and SIP usernames are dial-plan
-destinations rather than alternative card identifiers.
+Assistant location. Add or remove accounts under
+**Settings > Devices & services > VoIP Stack > Add SIP account**. Each account
+is a native HA config subentry; cards select its Device. Names, extensions and
+SIP usernames are dial-plan destinations rather than alternative card
+identifiers.
 
 | Object | HA representation | Client behavior |
 | --- | --- | --- |

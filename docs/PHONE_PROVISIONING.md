@@ -135,9 +135,9 @@ you detach the account. This also applies if you later assign the same user.
 When switching users directly, remove or reassign the previous user's keys
 before saving.
 
-To edit assignments from the handset's configuration, choose **Lines and key
-properties**. In the **Lines and programmable keys** form, edit **SIP lines**
-to assign an account or unlink it. You can also create a SIP account here.
+To edit assignments from the handset's configuration, choose **Lines,
+favorites and keys**. Edit **SIP lines** to assign an account or unlink it.
+You can also create a SIP account here.
 It stays a draft until you confirm the assignment. Cancelling discards the
 draft. Managed line transports match the PBX UDP/TCP listeners. Removing a
 physical phone preserves its shared accounts.
@@ -145,13 +145,13 @@ physical phone preserves its shared accounts.
 <table>
   <tr>
     <td><img src="images/physical-phone-properties.png" width="340" alt="Native physical-phone properties with a named model profile"/></td>
-    <td><img src="images/physical-phone-lines-keys.png" width="340" alt="Native line and key editor showing the associated SIP account by name and extension"/></td>
+    <td><img src="images/physical-phone-lines-keys.png" width="340" alt="A phone with its own keys: a busy lamp for Office and speed dial for Plumber and Gate"/></td>
   </tr>
 </table>
 
 _Actual Home Assistant forms with demonstration data. The line summary shows
-the selected account's name and extension. Changing its label does not create
-another account or change the stored association._
+the selected account. Renaming the account does not create another one or
+change the assignment._
 
 **Follow Home Assistant language** uses the instance language. Otherwise select
 one of the model profile's supported languages. Profiles without a verified
@@ -179,10 +179,11 @@ External contacts are available for speed dial, not BLF. Their keys follow the
 contact's canonical directory route after renaming or changing its number,
 without copying another address book into the phone configuration. A contact
 with a SIP destination keeps that same routing priority. Free dial numbers
-remain available. Leave the key label empty to use the destination name. HA
-shortens this display text to fit the selected key's UTF-8 byte limit. Editing
-the destination name updates its automatic label. A custom label or a dial
-target that exceeds the profile limit is rejected.
+remain available. Leave the key label empty to use the destination name. On a
+phone that shows the favorites of its account, the form fills in that name for
+you to read. HA shortens this display text to fit the selected key's UTF-8
+byte limit. Editing the destination name updates its automatic label. A custom
+label or a dial target that exceeds the profile limit is rejected.
 
 ### Parking monitor and action
 
@@ -213,48 +214,67 @@ reported slot from that card using the same account. See
 
 ### Follow an account's favorites
 
-When adding a phone with an account and supported keys, review the proposed
-layout and confirm it to keep following changes. Leave confirmation off to
-keep manual keys. For an existing phone, use the bindings editor. Saved
-positions stay reserved across pages. Page controls are skipped. With seven
-available positions per page the eighth favorite starts page two. Saving
-the card order queues the latest configuration for each linked phone.
-A phone without automatic refresh needs to fetch it through provisioning.
+Reception has Office, Laptop and Sales in its favorites. Its desk phone can
+show them on its keys in the same order. Move Sales to the top of the account's
+list and it moves to the first key.
 
-If Alex and Sam share one desk phone, choose which account supplies the
-buttons. The phone uses a single layout. Picking a different outgoing line
-leaves those buttons in place.
+1. Open the phone in VoIP Stack and choose **Lines, favorites and keys**.
+2. Turn on **Use the account's favorites**. If the phone has several lines,
+   choose the account in **Account for favorites and phonebook**.
+3. The first time, check the positions that will change and confirm. VoIP
+   Stack cannot see the keys you programmed on the handset. It may overwrite
+   them in those positions. Later changes to the favorites don't ask again.
 
-1. Open the physical phone's **Lines and programmable keys**. Enable **Inherit account
-   favorites** and choose the line whose [Favorites](DIALING_CONTACTS.md#choose-which-contacts-get-shortcuts)
-   you want to use. On a multiline phone with LDAP you can also choose
-   the phonebook account and leave the keys manual. Moving that line to
-   another slot keeps the chosen account.
-2. Review **all positions** in the preview. VoIP Stack keeps the lines and
-   manual keys saved here. It cannot see keys you programmed on the handset.
-   A local change in any confirmed position may be overwritten.
-3. Confirm once. This includes empty positions. Later additions can fill
-   them without another confirmation. Removing a shortcut clears its
-   managed position when the phone applies the next configuration.
+<img src="images/phone-keys-favorites.png" width="390" alt="Use the account's favorites is on. The keys list Workshop, Office, Laptop, Kitchen, Sales, On call and Jordan Lee with their numbers, then Plumber, marked This phone only, and Courier.">
 
-An extension gets a busy lamp (BLF) where supported. Outside numbers get
-speed dial. Queue login, pause and parking remain manual. The preview
-shows the names and numbers that will not fit. For long lists it shows
-the first 24 missing entries and the remaining count. Move a number up
-in the account's **Favorites** to give it priority. The full phonebook
-remains searchable. If keys 1 and 2 already control the line
-and queue login, the first available compatible position might be key 3.
+A phone shows an extension on a busy lamp (BLF) key where the model supports
+it. Outside numbers get speed dial. If the account has more favorites than the
+phone has keys, the first ones win and the page names the others. Page controls
+are skipped. With seven available positions per page the eighth favorite starts
+page two.
 
-**Personalize these keys** converts the current buttons to editable keys.
-**Follow this account again** lets you review which edits will be replaced.
-**Stop following and clear automatic keys** keeps the manually programmed
-keys and the selected LDAP account. The preview shows the old label and
-its replacement when you return to automatic keys.
+You can turn this on while adding a phone. If Alex and Sam share one desk phone,
+choose which account supplies the keys. Picking a different outgoing line on the
+handset leaves them in place. Moving the account to another line slot keeps it
+selected. On a phone with an LDAP phonebook, the account also decides which
+contacts you can browse.
 
-A profile that can write keys but cannot safely clear individual positions
-offers **Copy once** instead. Later changes, including hiding a number,
-will not remove a copy from that phone. Remove it manually. A disconnected
-phone can also retain an earlier layout until it downloads the update.
+### Change the keys of one phone
+
+Suppose Reception never calls Sales from the desk phone and wants a key for the
+gate. Use the bin beside Sales, then **Add** a key named Gate with its number.
+Everything you do in this list stays on this phone. Reception's favorites on
+the card, on ESP phones and on other desk phones do not change.
+
+| In the list | On this phone |
+| --- | --- |
+| Drag a favorite | It stays on that key, whatever the account's order |
+| Remove a favorite | It leaves this phone. The next ones move up |
+| Add a key | It goes after the last one, marked **This phone only** |
+| Change a favorite with the pencil | It keeps your name, destination or function |
+
+The favorites you don't touch keep following the account. Your own keys keep
+their place. On a full phone they take the place of the last favorites. Leave
+**Function** empty for a busy lamp on a phone and speed dial on everything
+else. Queue login, pause and parking are always keys of this phone.
+
+<p>
+  <img src="images/phone-keys-add.png" width="340" alt="Adding a key named Gate with its number. Function is empty. A note says that the key stays on this phone.">
+  <img src="images/phone-keys-own.png" width="340" alt="Sales is listed under Favorites removed from this phone, with a switch to restore the account's favorites. Plumber and Gate are marked This phone only.">
+</p>
+
+**Restore the account's favorites** appears after you remove or move one. It
+brings back every favorite in the account's order and keeps the keys you added.
+Turn off **Use the account's favorites** to go back to manual keys. The keys
+that show favorites are cleared and your own stay.
+
+Saving queues the latest configuration for each linked phone. A phone without
+automatic refresh needs to fetch it through provisioning. A disconnected phone
+can keep an earlier layout until it downloads the update.
+
+A model that can write keys but cannot safely clear them one by one offers
+**Copy the account's favorites once** instead. Later changes, including hiding
+a number, do not remove a copy from that phone. Remove it by hand.
 
 Local profile providers can declare `sparse_keys: true` together with
 `clear_keys: true` only if their template updates exclusively the requested
@@ -271,7 +291,8 @@ of recordings. No mailbox PIN is sent to the phone.
 
 ### Managed positions and queue keys
 
-In **Lines and key properties**, drag an existing programmable key to change
+On a phone that does not follow an account's favorites, open **Lines,
+favorites and keys** and drag an existing programmable key to change
 which assignment occupies each selected position. For example, if positions
 2 and 7 are managed, moving the second row above the first swaps the two
 assignments. Positions 3 through 6 stay untouched. Each key keeps its label,

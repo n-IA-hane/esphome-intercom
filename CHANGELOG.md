@@ -36,6 +36,25 @@
 - Private numbers and contacts limited to selected accounts are never shown.
 - [Guide](docs/CONTACT_SOURCES.md#show-people-as-home-assistant-devices)
 
+### One list of favorites
+
+- Every SIP account has one list of favorites and the star is the only switch.
+  **Include in shared favorites** is gone. Cards, the Dashboard, ESP phones and
+  desk phone keys show the same list in the same order.
+- Phones, queues and other services start in every list. So does a contact you
+  type by hand. Contacts from a file or a synced address book wait for a star.
+- Choose and order the favorites while you create an account. Later, the stars
+  on a card and in **Contacts** and the account settings change the same list.
+- In **Contacts**, one window sets who can find an entry and who has it in its
+  favorites. **All accounts** changes every star at once, also for several
+  selected contacts.
+- A desk phone shows favorites and its own keys in one list. Drag, remove or
+  add a key there and only that phone changes. **Restore the account's
+  favorites** brings them back.
+- The update keeps the favorites and the order that every account had.
+- [Choose who gets a favorite](docs/CONTACT_SOURCES.md#keep-favorites-short)
+  or [set the keys of a desk phone](docs/PHONE_PROVISIONING.md#follow-an-accounts-favorites).
+
 ### Ask Assist for a number
 
 - **What is Alex's number?** now works on satellites, in internal phone calls
@@ -63,6 +82,8 @@
   waiting for the phone.
 - An ESP with every line taken stays in the SIP account's phone list and shows
   how many lines are in use, instead of disappearing.
+- After you save an account, a phone, a group or another item, the closing
+  message now appears in the language of Home Assistant.
 
 ### Choose where a call goes from one searchable list
 
@@ -301,8 +322,8 @@ number preview distinguishes offline extensions from unassigned numbers.
 
 Administrators can open [Contacts](docs/CONTACT_SOURCES.md) in the Home Assistant
 sidebar to manage numbers and visibility. Open **Phonebook** on a card to
-call or transfer. Star a number to change it for one account. Other shared
-[Favorites](docs/DIALING_CONTACTS.md) keep updating. Contacts shows the
+call or transfer. Star a number to add it to the
+[Favorites](docs/DIALING_CONTACTS.md) of your account. Contacts shows the
 new count as soon as the star changes. Reloading Contacts now keeps
 the directory available.
 

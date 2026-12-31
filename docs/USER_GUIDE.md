@@ -488,9 +488,9 @@ You can enable either separately.
    the phone will use to download its configuration.
 2. Choose **Add physical phone** or open the phone's discovery card. Confirm
    its MAC address and model. Assign an existing account to its first line.
-3. Open **Lines and key properties**. In the **Lines and programmable keys**
-   form, add lines and keys. Save and follow the phone profile's instructions
-   to load the configuration.
+3. Open **Lines, favorites and keys**. Add the lines, then turn on **Use the
+   account's favorites** or add your own keys. Save and follow the phone
+   profile's instructions to load the configuration.
 4. Check registration on the handset and make a call. A downloaded file
    only confirms that the phone collected the settings.
 
@@ -517,12 +517,12 @@ linked SIP accounts. Tap once to call a single destination. With several
 choices, select the line or number to dial. A star always saves the exact
 destination, so tapping a favorite calls it immediately.
 
-<img src="images/contacts-overview.png" width="760" alt="The Contacts panel lists a speaker, an automation, a queue, a ring group, Assist and a SIP account">
+<img src="images/contacts-overview.png" width="760" alt="The Contacts panel lists people with their numbers, then an automation, a queue and the SIP accounts with their extensions">
 
-The ESP summary counts internal destinations separately. If you have 12
-internal destinations and 8 reserved slots, you can still add 44 shared
-address book contacts. A shared row is eligible for the directory. Individual
-phones may have different limits.
+Every SIP account has one list of favorites. Select the star of a contact to
+choose who has it. Cards, ESP phones and desk phone keys show the list in the
+same order. An ESP phone has room for
+[the first 56 favorites](CONTACT_SOURCES.md#the-esp-contact-limit).
 
 [People can also appear as Home Assistant devices](CONTACT_SOURCES.md#show-people-as-home-assistant-devices)
 with their photo, numbers and email address, ready for dashboards and automations.

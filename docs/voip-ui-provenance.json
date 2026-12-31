@@ -690,7 +690,14 @@
           580,
           676
         ]
-      },
+      }
+    ],
+    "source_SHA256": {
+      "custom_components/voip_stack/physical_phone_flow.py": "cfa89b65db640f56457e882304f202c164be8f797ea71c2d0c3c7370fb389ddc",
+      "custom_components/voip_stack/frontend/voip-stack-card-editor.js": "633371a4d1fa656b5199bb957c7a77655f64a0d45a72f4c86b57ea1d51b18aaf",
+      "custom_components/voip_stack/frontend/voip-stack-form.js": "837f35c55ac47a27802396d0d3cce9166617c36170183546f456e553757d2918"
+    },
+    "historical_superseded_files": [
       {
         "path": "docs/images/physical-phone-lines-keys.png",
         "sha256": "62697cdd32a75190677ab78269e5d1e1aae913ac4a10662c8956b8070cdd0b74",
@@ -699,12 +706,7 @@
           662
         ]
       }
-    ],
-    "source_SHA256": {
-      "custom_components/voip_stack/physical_phone_flow.py": "cfa89b65db640f56457e882304f202c164be8f797ea71c2d0c3c7370fb389ddc",
-      "custom_components/voip_stack/frontend/voip-stack-card-editor.js": "633371a4d1fa656b5199bb957c7a77655f64a0d45a72f4c86b57ea1d51b18aaf",
-      "custom_components/voip_stack/frontend/voip-stack-form.js": "837f35c55ac47a27802396d0d3cce9166617c36170183546f456e553757d2918"
-    }
+    ]
   },
   "phone_system_preview_2027_1": {
     "source_commit": "7243b6aff5d9f3922ec6fa8aaad077a015843a0e",
@@ -917,6 +919,17 @@
         "sha256": "381af218dff1f20c521d3654748aa05058beac2be938c15edd0c9d256f478cf8"
       },
       {
+        "path": "docs/images/quick-contacts-dashboard.png",
+        "dimensions": [
+          1752,
+          1110
+        ],
+        "bytes": 383872,
+        "sha256": "cc9275ad991d3db85e8f34f112853c9d4ffe5ec13933dd99ca43e3784e7ef1fa"
+      }
+    ],
+    "historical_superseded_files": [
+      {
         "path": "docs/images/phonebook-picker.png",
         "dimensions": [
           1004,
@@ -926,24 +939,6 @@
         "sha256": "08751780ee2c3f05749d69c73cd946222f3504057a6439eac0ec4d523acae124"
       },
       {
-        "path": "docs/images/quick-contacts-card.png",
-        "dimensions": [
-          790,
-          886
-        ],
-        "bytes": 135303,
-        "sha256": "fd88a5cfe4be24a520620dc81ea30c72e34a7562af35cbe8990c528472af87ab"
-      },
-      {
-        "path": "docs/images/quick-contacts-dashboard.png",
-        "dimensions": [
-          1752,
-          1110
-        ],
-        "bytes": 383872,
-        "sha256": "cc9275ad991d3db85e8f34f112853c9d4ffe5ec13933dd99ca43e3784e7ef1fa"
-      },
-      {
         "path": "docs/images/quick-contacts-phonebook.png",
         "dimensions": [
           856,
@@ -951,6 +946,15 @@
         ],
         "bytes": 56221,
         "sha256": "ff01430cdb4554160383290dca80538b41293477672a62a48e99c7a951a77b30"
+      },
+      {
+        "path": "docs/images/quick-contacts-card.png",
+        "dimensions": [
+          790,
+          886
+        ],
+        "bytes": 135303,
+        "sha256": "fd88a5cfe4be24a520620dc81ea30c72e34a7562af35cbe8990c528472af87ab"
       }
     ]
   },
@@ -964,35 +968,7 @@
       "voip-stack-contacts.js": "292023ae91e629c38d816d9b6698e56a9bf307a99d648362f3d3ba96fdd21995",
       "voip-stack-i18n.js": "c18f86ad53d1199104259e1073d89c61c96fa6a0d99e176d2157c5c038dcc164"
     },
-    "files": [
-      {
-        "path": "docs/images/contacts-visibility.png",
-        "dimensions": [
-          792,
-          1380
-        ],
-        "bytes": 127357,
-        "sha256": "66c838ea2deaaf81796b2b552acb27213f8074af037ced7ab4e3dc0ea08c6f6c"
-      },
-      {
-        "path": "docs/images/quick-contacts-assign.png",
-        "dimensions": [
-          792,
-          1128
-        ],
-        "bytes": 99628,
-        "sha256": "8fd0149cf3ce8eae4413fd02e3a801923a88bbb4704a45da89c3d8a53548144f"
-      },
-      {
-        "path": "docs/images/contact-import-visibility.png",
-        "dimensions": [
-          792,
-          436
-        ],
-        "bytes": 64510,
-        "sha256": "152f9c1bbf6885a9b2c2a79d5cbb28ae31a947aacd26541925f09167bafcc045"
-      }
-    ],
+    "files": [],
     "historical_superseded_files": [
       {
         "path": "docs/images/contacts-overview.png",
@@ -1011,6 +987,33 @@
         ],
         "bytes": 104865,
         "sha256": "bd99faa06ae1317043d0581f9c19f0349905704288eec3fd276084dec49a25a4"
+      },
+      {
+        "path": "docs/images/quick-contacts-assign.png",
+        "dimensions": [
+          792,
+          1128
+        ],
+        "bytes": 99628,
+        "sha256": "8fd0149cf3ce8eae4413fd02e3a801923a88bbb4704a45da89c3d8a53548144f"
+      },
+      {
+        "path": "docs/images/contact-import-visibility.png",
+        "dimensions": [
+          792,
+          436
+        ],
+        "bytes": 64510,
+        "sha256": "152f9c1bbf6885a9b2c2a79d5cbb28ae31a947aacd26541925f09167bafcc045"
+      },
+      {
+        "path": "docs/images/contacts-visibility.png",
+        "dimensions": [
+          792,
+          1380
+        ],
+        "bytes": 127357,
+        "sha256": "66c838ea2deaaf81796b2b552acb27213f8074af037ced7ab4e3dc0ea08c6f6c"
       }
     ]
   },
@@ -1081,15 +1084,6 @@
     },
     "files": [
       {
-        "path": "docs/images/contact-photo-editor.png",
-        "dimensions": [
-          1048,
-          2532
-        ],
-        "bytes": 307108,
-        "sha256": "dbbad2ccd47f71063144c09640036e09b7189b53b807b838d38c8c4eefa947cc"
-      },
-      {
         "path": "docs/images/contacts-linked-accounts.png",
         "dimensions": [
           1048,
@@ -1108,15 +1102,6 @@
         "sha256": "294ba69413939ef5f88b21dbb17e3dfc14a0069326dd701b5d05d57b0ce8a071"
       },
       {
-        "path": "docs/images/contacts-overview.png",
-        "dimensions": [
-          2240,
-          2472
-        ],
-        "bytes": 2038716,
-        "sha256": "8ad9029cf2a2c48d1566f3e50e9a5f428a23c431d81d202c3960c3ea26c5e7d4"
-      },
-      {
         "path": "docs/images/contacts-search.png",
         "dimensions": [
           856,
@@ -1133,6 +1118,26 @@
         ],
         "bytes": 118501,
         "sha256": "3782d256fe50545075b55b12c25036c94428ba2fd40565700cdd5962fa8f6626"
+      }
+    ],
+    "historical_superseded_files": [
+      {
+        "path": "docs/images/contact-photo-editor.png",
+        "dimensions": [
+          1048,
+          2532
+        ],
+        "bytes": 307108,
+        "sha256": "dbbad2ccd47f71063144c09640036e09b7189b53b807b838d38c8c4eefa947cc"
+      },
+      {
+        "path": "docs/images/contacts-overview.png",
+        "dimensions": [
+          2240,
+          2472
+        ],
+        "bytes": 2038716,
+        "sha256": "8ad9029cf2a2c48d1566f3e50e9a5f428a23c431d81d202c3960c3ea26c5e7d4"
       }
     ]
   },
@@ -1217,15 +1222,6 @@
         "sha256": "1de3ba1f0b92c8d0973e925b71a2f1cf1a98bb78e8e1d7b6a7b44fe445de483e"
       },
       {
-        "path": "docs/images/contacts-overview.png",
-        "dimensions": [
-          1004,
-          1146
-        ],
-        "bytes": 113362,
-        "sha256": "61c55c7181f9e03eac384d3636ba62afa20139f384c7ab03241748a8b734f3b8"
-      },
-      {
         "path": "docs/images/contacts-linked-accounts.png",
         "dimensions": [
           476,
@@ -1244,15 +1240,6 @@
         "sha256": "7037f13a5e553b015c6b4b92ea89349838e72a851adf63450ec5641af1b7e6c2"
       },
       {
-        "path": "docs/images/contact-photo-editor.png",
-        "dimensions": [
-          476,
-          1105
-        ],
-        "bytes": 87051,
-        "sha256": "eb4df5ae088399713ecb2f652dd7824d7e12198b3ccb737d3fde89021cd3014a"
-      },
-      {
         "path": "docs/images/contacts-voicemail-email.png",
         "dimensions": [
           476,
@@ -1260,15 +1247,6 @@
         ],
         "bytes": 40917,
         "sha256": "191f1c39d0e288921862057d16e1a0405fb20371b3597e41ec1e329f70f6a47b"
-      },
-      {
-        "path": "docs/images/quick-contacts-assign.png",
-        "dimensions": [
-          476,
-          503
-        ],
-        "bytes": 31756,
-        "sha256": "9f033cca2e736c15c01aa83a911d5ea18e6c5a48f1059ef860ac9d73e03462ec"
       },
       {
         "path": "docs/images/queue-fallback.png",
@@ -1325,6 +1303,33 @@
         ],
         "bytes": 625670,
         "sha256": "805348ce42e07e7a9463ca4ab91a7444e93a77acd52be9d9ddb120c030b5fbed"
+      },
+      {
+        "path": "docs/images/contacts-overview.png",
+        "dimensions": [
+          1004,
+          1146
+        ],
+        "bytes": 113362,
+        "sha256": "61c55c7181f9e03eac384d3636ba62afa20139f384c7ab03241748a8b734f3b8"
+      },
+      {
+        "path": "docs/images/contact-photo-editor.png",
+        "dimensions": [
+          476,
+          1105
+        ],
+        "bytes": 87051,
+        "sha256": "eb4df5ae088399713ecb2f652dd7824d7e12198b3ccb737d3fde89021cd3014a"
+      },
+      {
+        "path": "docs/images/quick-contacts-assign.png",
+        "dimensions": [
+          476,
+          503
+        ],
+        "bytes": 31756,
+        "sha256": "9f033cca2e736c15c01aa83a911d5ea18e6c5a48f1059ef860ac9d73e03462ec"
       }
     ]
   },
@@ -1435,15 +1440,6 @@
         "sha256": "5517fe442bb3bda4b1f7eccf6097236fdb55c99fb695b16d95b6b8201c23abe5"
       },
       {
-        "path": "docs/images/contacts-bulk-edit.png",
-        "dimensions": [
-          1389,
-          755
-        ],
-        "bytes": 100829,
-        "sha256": "df406e4e1c0bb44a23116cbad1daad40bee9e01f0f25e75c3eab408ab1f9c55f"
-      },
-      {
         "path": "docs/images/telephone-assistant.png",
         "dimensions": [
           870,
@@ -1451,6 +1447,17 @@
         ],
         "bytes": 278657,
         "sha256": "6959604ae74afebf4f4e997703c0eaf61925d22f318d47e2b50d8f14b8135d4e"
+      }
+    ],
+    "historical_superseded_files": [
+      {
+        "path": "docs/images/contacts-bulk-edit.png",
+        "dimensions": [
+          1389,
+          755
+        ],
+        "bytes": 100829,
+        "sha256": "df406e4e1c0bb44a23116cbad1daad40bee9e01f0f25e75c3eab408ab1f9c55f"
       }
     ]
   },
@@ -1543,6 +1550,139 @@
         ],
         "bytes": 761466,
         "sha256": "691fea53799cea61821d4583c662947a39cd47db6529e4b0ab03b4ddf763db98"
+      }
+    ]
+  },
+  "one_favorites_list": {
+    "captured_on": "2026-12-31",
+    "theme": "Frosted Glass Dark",
+    "source": "Home Assistant 2026.12.3 in Chromium with the VoIP Stack integration, its Contacts panel, account and physical phone forms, SIP account card and Dashboard.",
+    "presentation": "An isolated installation with fictional accounts, desk phones and contacts. The 888 imported customers are invented and the numbers use the 555-01xx range reserved for examples. No phone was connected and no call was placed.",
+    "processing": "Browser captures at 1.5x or 2x pixel density, limited to the relevant controls. No retouching.",
+    "source_sha256": {
+      "voip-stack-contacts.js": "7333c7a172435a72efda5a5326b2b2723e66191811bafd4b0a54ad158c987f14",
+      "voip-stack-card.js": "ce099fc7b9bda268f3a715b116f693c2c88ccbf5d31b47999039e15283aa2e96",
+      "voip-stack-dashboard-card.js": "90221003c8834ac565fdd8b13d144bc5252ad622070f0e63b6b0cd5f409d7131",
+      "voip-stack-phonebook.js": "a4826e9e4a9eed115f0784fa2b58579c1f819e943b1b95090f3a85ff5bf89b67",
+      "voip-stack-i18n.js": "37bab6dd7dc11417886f475b311f6b4a69ea8fdb44494cb6991d17cbad8a87df"
+    },
+    "files": [
+      {
+        "path": "docs/images/contacts-sidebar.png",
+        "dimensions": [
+          1920,
+          1290
+        ],
+        "bytes": 167666,
+        "sha256": "bbef29b1b74e986e33d5a0c69a679fa60c1ebfab21886382c4ee9fdd6d9270b0"
+      },
+      {
+        "path": "docs/images/contacts-overview.png",
+        "dimensions": [
+          1404,
+          2204
+        ],
+        "bytes": 295714,
+        "sha256": "6008744ccd0016fb63e2aa096193f3fb2987947dc6cb52d328b7ea4ef33b8dc6"
+      },
+      {
+        "path": "docs/images/quick-contacts-assign.png",
+        "dimensions": [
+          772,
+          1382
+        ],
+        "bytes": 84631,
+        "sha256": "d4c7f15aa02a665b2134c8ded7fbd2e3511ba781521c85e0d61656a42d0be84e"
+      },
+      {
+        "path": "docs/images/contacts-bulk-edit.png",
+        "dimensions": [
+          1404,
+          1040
+        ],
+        "bytes": 141260,
+        "sha256": "7e9a7b67ccec01a7b004f6a765c4283de258dfd045e00178f7e6dd5619eb890c"
+      },
+      {
+        "path": "docs/images/contact-import-visibility.png",
+        "dimensions": [
+          824,
+          462
+        ],
+        "bytes": 61947,
+        "sha256": "307b4e6e05f006a7ff9605484befe06b976b7381dc442fa33a1b7488a1c5003f"
+      },
+      {
+        "path": "docs/images/contact-photo-editor.png",
+        "dimensions": [
+          776,
+          2352
+        ],
+        "bytes": 224775,
+        "sha256": "37dadb5b06b6db17919c743fab133b26e708ba3aa7677d8bbb6188002e781f93"
+      },
+      {
+        "path": "docs/images/account-favorites.png",
+        "dimensions": [
+          824,
+          1830
+        ],
+        "bytes": 217845,
+        "sha256": "35aff16a29c8a34333801d927d52583bb85ae35fc17dd5266df9551bdfcb823f"
+      },
+      {
+        "path": "docs/images/phone-keys-favorites.png",
+        "dimensions": [
+          824,
+          2150
+        ],
+        "bytes": 248199,
+        "sha256": "69c40473b51d53dd2bead5fef9936e0f1a693aba1108112efbc10d88c3638e9f"
+      },
+      {
+        "path": "docs/images/phone-keys-add.png",
+        "dimensions": [
+          824,
+          1140
+        ],
+        "bytes": 140992,
+        "sha256": "81e458b286f5e77b664f6449b4bd3af5622bfac3fc7158f0fb5cbe2b8388ffe3"
+      },
+      {
+        "path": "docs/images/phone-keys-own.png",
+        "dimensions": [
+          824,
+          2480
+        ],
+        "bytes": 304978,
+        "sha256": "f50f1ee8cd1bb8da96d0f69dc388bf09432de2dc9e78e0919eefe5a9bb31f7f3"
+      },
+      {
+        "path": "docs/images/physical-phone-lines-keys.png",
+        "dimensions": [
+          824,
+          1520
+        ],
+        "bytes": 191074,
+        "sha256": "da0836f374223ba2d7fb952ddcf7285b125c7f343ae5457670548ce927d7d83b"
+      },
+      {
+        "path": "docs/images/phonebook-picker.png",
+        "dimensions": [
+          756,
+          1322
+        ],
+        "bytes": 127862,
+        "sha256": "278d02ec7b6f17aed7b8275650b274dbcca59863e467e2ccd1e5f03fbffc2f61"
+      },
+      {
+        "path": "docs/images/quick-contacts-phonebook.png",
+        "dimensions": [
+          756,
+          840
+        ],
+        "bytes": 61758,
+        "sha256": "65b8abde64e1cbd8cdfdd352fa35f710a0dae606769b136674f5730c3ec2c0ea"
       }
     ]
   }

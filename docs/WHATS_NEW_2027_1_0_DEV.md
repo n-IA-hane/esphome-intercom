@@ -16,8 +16,8 @@ in the VoIP Stack integration.
 <img src="images/contacts-sidebar.png" width="100%" alt="Contacts selected in the Home Assistant sidebar, with people and numbers above extensions and services">
 
 Look at **Courier**. The eye says **Everyone**, so anyone can find the
-number in **Phonebook**. The star says **1 of 2** because only one of the
-two accounts has it in **Favorites**. Select the star to see which one.
+number in **Phonebook**. The star says **1 of 5** because only one of the
+five accounts has it in **Favorites**. Select the star to see which one.
 
 [Manage contacts and visibility](CONTACT_SOURCES.md) · [Organize Favorites](DIALING_CONTACTS.md#choose-which-contacts-get-shortcuts)
 
@@ -97,7 +97,7 @@ when rebuilding the firmware. Your incoming ringtone stays the same.
 Import your address book in **Contacts**. Leave **List the new contacts in everyone's phonebook** on to look people up on your phones. Turn it off for a list
 that only administrators can browse. Both settings support caller ID.
 
-<img src="images/contact-import-visibility.png" width="390" alt="Shared contacts are searchable and Favorites start off for new imports">
+<img src="images/contact-import-visibility.png" width="390" alt="The preview counts 888 new contacts that stay out of the favorites">
 
 ## One person with several numbers
 
@@ -119,37 +119,42 @@ has separate controls for phone availability and physical presence.
 
 ## ESP phonebook and screen timeout
 
-Leave **Preferred** unchecked on a contact with one SIP line and a mobile.
-Other accounts get one shared favorite with a busy lamp. Tap to call the
-line or hold to pick the mobile on an ESP display or the VoIP Dashboard Card.
-Choosing a preferred mobile makes it the shared shortcut. [See how the phonebook handles several numbers](DIALING_CONTACTS.md#on-an-esp-phone).
+Take a contact with one SIP line and a mobile. Other accounts start with one
+favorite with a busy lamp. Tap to call the line or hold to pick the mobile on
+an ESP display or the VoIP Dashboard Card. Star the mobile to give it a button
+of its own. [See how the phonebook handles several numbers](DIALING_CONTACTS.md#on-an-esp-phone).
 
 The clock and status icons use a softer gray. Set how much to dim after
 inactivity and when to turn the screen off. Both delays start at zero.
 [Set the two screen timers](../packages/README.md#screen-dimming-and-timeout)
 after updating your ESP firmware.
 
-## Change one favorite for one account
+## One list of favorites for every account
 
-In **Contacts**, the **Phonebook** column tells you who can find the courier in
-the phonebook. The **Favorites** column tells you which extensions
-have the number in Favorites. You can change one without changing the other.
+Each SIP account has one list. Its cards, ESP phones and desk phone keys show
+it in the same order. A star adds a number, clearing it takes the number out.
 
-<img src="images/contacts-overview.png" width="760" alt="Contact categories and separate columns for visibility and shortcuts">
+You are adding an account for Reception. Open **Favorites** in the form: every
+phone and service is already there. Drag Workshop to the top, remove what
+Reception does not need and save once.
 
-On the SIP card or Dashboard, open **Phonebook** and tap the star beside
-Paige Turner's mobile. Open the settings gear, choose **Favorites**, drag
-the numbers into order and press **Save** once.
+<img src="images/account-favorites.png" width="390" alt="The Favorites list of a new SIP account with handles to reorder, a pencil and a bin on every row">
 
-Everyone using this SIP account sees the change. Remove the courier from
-one of six accounts and **Contacts** shows **5 of 6**. A new shared
-favorite still appears on all six eligible accounts.
+Select a star in **Contacts** to see who has that number. **All accounts**
+changes everyone at once. Contacts you import or sync wait for your star, so
+900 customers never fill a screen.
 
-Compatible [desk phones](PHONE_PROVISIONING.md#follow-an-accounts-favorites)
-can follow the same list. Check the positions in the preview before you
-confirm. A mobile number gets a speed-dial key. An extension gets a
-status light where supported. On an updated ESP display, selecting
-another managed line also switches the phonebook and shortcuts.
+<img src="images/contacts-overview.png" width="760" alt="Contacts with separate columns for who can find an entry and who has it in Favorites">
+
+A desk phone follows the list too, on as many keys as it has. Want the gate on
+that phone only? Add a key there. The account's favorites do not change.
+Remove a favorite from the phone and it stays on your card.
+
+<img src="images/phone-keys-favorites.png" width="390" alt="The keys of a desk phone list the favorites of Reception and one key marked This phone only">
+
+Updating keeps the favorites and the order that every account had.
+[Choose who starts with a star](CONTACT_SOURCES.md#who-starts-with-a-star) ·
+[Set the keys of one phone](PHONE_PROVISIONING.md#change-the-keys-of-one-phone)
 
 ## Give your desk phone a voicemail key
 

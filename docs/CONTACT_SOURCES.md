@@ -25,13 +25,14 @@ the list. The totals cover every matching page. Open **Filters** to narrow
 the results by type, source or visibility.
 
 Read each row from left to right. **Phonebook** shows who can find the
-number. **Favorites** shows how many eligible accounts have a shortcut. For
-example, **Everyone** and **1 of 2** beside Courier means both accounts can
-look up the courier, and one has a favorite. An account never needs a
-shortcut to itself. For a contact with several numbers, each account
-counts once. Select the star to check each number.
+number. **Favorites** shows how many of those accounts starred it. For
+example, **Everyone** and **1 of 5** beside Courier means that all five
+accounts can look up the courier, and one has it in its favorites. Half a star
+says that only some accounts have it. An account never needs a shortcut to
+itself. For a contact with several numbers, each account counts once. Select
+the star to check each number.
 
-<img src="images/contacts-overview.png" width="760" alt="Everyone can find Courier. One of two accounts has it in Favorites.">
+<img src="images/contacts-overview.png" width="760" alt="Everyone can find Courier and one of five accounts has it in Favorites. People come first, extensions and services follow.">
 
 For example, enter `613` to find the kitchen speaker. Select **Edit in VoIP
 Stack** to open the integration page filtered to that destination. Use the
@@ -77,32 +78,46 @@ keeps its SIP login, extension and forwarding rules on that account.
 
 ## Keep favorites short
 
+Every SIP account has one list of favorites. Its cards, ESP phones and desk
+phone keys show that list in the same order. A star puts a number in the list
+of one account. Clearing the star takes it out. There is no second setting.
+
 You have 900 customers. You want to see their names when they call, look up
-any of them from a desk phone, and keep only the courier on speed dial.
+any of them from a desk phone, and keep only the courier within one tap.
 
 1. In **Contacts > Import**, choose your file and check the preview. Keep
-   **List the new contacts in everyone's phonebook** on. Leave **Also add
-   to favorites** off. Complete the import.
+   **List the new contacts in everyone's phonebook** on and complete the
+   import. Imported contacts start without a star.
 2. Select the star beside the courier in **Contacts**. Choose the number if
    there are several, then select the star beside the account that needs it
    and save.
 3. On [VoIP Dashboard or the phone card](DIALING_CONTACTS.md), that account
    now has the courier in **Favorites**. Open **Phonebook** for any other customer.
 
-<img src="images/contact-import-visibility.png" width="390" alt="New contacts are searchable without adding individual shortcuts">
+<img src="images/contact-import-visibility.png" width="390" alt="The preview counts 888 new contacts. List the new contacts in everyone's phonebook is on. Imported contacts are not favorites.">
 
-<img src="images/quick-contacts-assign.png" width="390" alt="Sam has Courier in Favorites. Alex can find Courier in Phonebook.">
+<img src="images/quick-contacts-assign.png" width="390" alt="Under Favorite for, only Reception has a star for Courier. The other four accounts can find Courier in Phonebook.">
+
+### Who starts with a star
+
+| You add | It starts in the favorites of |
+| --- | --- |
+| A phone, queue, group, automation or another destination in VoIP Stack | Every account that can find it |
+| A contact by hand, or with `voip_stack.add_contact` | Every account you already have |
+| A contact linked to a SIP account | The other accounts, with its extension |
+| Contacts from a file or a synced address book | Nobody |
+
+A new SIP account starts with every phone and service it can find. You can
+change the list [before you save the account](ACCOUNTS_AND_CLIENTS.md#choose-the-favorites-of-an-account).
+New phones and services join every list in extension order. If you arranged
+a list yourself, they go last and your order stays as it is.
 
 ## Give two extensions a shortcut
 
 Only Alex and Sam should find **Announcements (7998)**. Select the eye
 beside Announcements. Under **Who can find this in Phonebook?**, choose
-**Only selected accounts**, then add Alex and Sam.
-
-Select **Include in shared favorites** and save. Both accounts now have
-the shortcut unless someone has already cleared its star on that account.
-Select the star beside Announcements to check the count and change either
-account's selection.
+**Only selected accounts**, then add Alex and Sam. Save. Both accounts keep
+Announcements in their favorites, and it disappears from everyone else's.
 
 - **Everyone** adds the entry to the common phonebook.
 - **Only selected accounts** limits it to the accounts you choose. To
@@ -110,28 +125,28 @@ account's selection.
 - **Nobody** leaves the entry in the administration panel. It can still
   identify an incoming caller. Someone who knows the number can still dial it.
 
+A hidden entry is in nobody's favorites. Its stars return when you show it
+again.
+
 ### Give just one extension a button
 
-The eye and the star open the same window. Under **Who has this in their
-favorites?**, a filled star means that account already has the selected
-number. Clear the courier's star for Sam. If all six eligible accounts
-had this number, the count in the window changes to **5 of 6**. Save to
-update the row in Contacts. When Sam changes the same star from a card,
+The eye and the star open the same window. Under **Favorite for**, a filled
+star means that the account has the number in its list. Clear the star of
+Kitchen and save. If all five accounts had this number, the row in Contacts
+now shows **4 of 5**. When someone changes the same star on Kitchen's card,
 the open Contacts panel updates the count automatically.
 
-Only this number changes for Sam. New shared favorites still appear.
-**Include in shared favorites** changes the shared setting for the
-number shown beside it. Each account's explicit choice for that number
-takes precedence. To remove the number everywhere, choose **Remove from
-everyone's favorites** and confirm. This also clears hidden shortcuts
-for that number. Other numbers and phonebook visibility stay unchanged.
+**All accounts** fills or clears every star at once. It shows half a star
+while only some accounts have the number. Every star changes only the number
+shown beside it. The contact's other numbers and phonebook visibility stay
+as they are.
 
 You can also select all matching results, including pages you haven't opened.
-Use the selection to change visibility, include or exclude a group of
-numbers in shared favorites, or set a ringtone. Review the
+Use the selection to change visibility, add or remove the stars of a group of
+numbers for the accounts you choose, or set a ringtone. Review the
 affected count and exclusions before applying a change. When
 editing an entire address book, **Also apply to new contacts in this address
-book** changes the default for future entries in that source.
+book** changes the default visibility of future entries in that source.
 
 The selected account sees the common phonebook plus its own entries.
 A person using a shared phone can see the directory of the line they
@@ -470,19 +485,17 @@ displays opens the full directory in pages of up to 32 entries. Rebuild the
 display firmware to use the new row. See [using a phone](DIALING_CONTACTS.md)
 and [LDAP setup](LDAP_PHONES.md#limits-for-esp-phones).
 
-The panel estimates the room for common shortcuts. For example, six internal
-destinations and eight reserved slots leave 50 slots for Favorites.
-Account-specific choices, local contacts and a smaller firmware `max_entries`
-can change what fits. A phone skips its own entry, so it may have one extra
-slot. The central directory can hold many more contacts.
+An ESP phone shows the favorites of its account, in the account's order. With
+the default reserve of 8 slots for contacts in the firmware, 56 favorites fit.
+Each selected number takes one place. If an account has more, its ESP phones
+leave out the end of the list, and **Sources** tells you which account it is.
+Move the entries you need up the list, or remove the ones you do not use.
+Everyone else stays in **Phonebook**.
 
 Change **ESP static contact reserve** in **Sources** if you need more or
-less room for contacts in the firmware. The default is 8, adjustable from
-0 to 56. Shared favorites put internal destinations first, followed by
-contacts added here and synced contacts in source priority order. If you
-reorder favorites on an account, its phones use that order. Each selected
-number takes one place. When there is no space
-for more shortcuts, use **Phonebook** to browse the remaining numbers.
+less room for contacts in the firmware. You can choose from 0 to 56 slots.
+Local contacts and a smaller firmware `max_entries` can change what fits.
+The central directory can hold many more contacts.
 
 ## Manage contacts in the panel
 
@@ -499,7 +512,7 @@ The panel is in the sidebar for administrators. It has three tabs.
 - Select several contacts for bulk actions. Edit synced contacts on their
   source server. Service settings open in the integration.
 
-<img src="images/contacts-bulk-edit.png" width="760" alt="Three selected contacts with buttons to change visibility and favorites">
+<img src="images/contacts-bulk-edit.png" width="760" alt="Three selected contacts with buttons to change visibility and to add or remove favorites">
 
 ### Export contacts
 

@@ -193,14 +193,28 @@ Search for the library and expand Paige Turner. She has a work number and a mobi
 
 <table>
   <tr>
-    <td width="50%" align="center"><img src="docs/images/quick-contacts-phonebook.png" width="350" alt="The SIP account card lets you select one of Paige Turner's two numbers and star the other"><br><b>Phone card</b><br>Choose a number, then press <b>Call</b>.</td>
+    <td width="50%" align="center"><img src="docs/images/quick-contacts-phonebook.png" width="350" alt="The phone card lists Paige Turner's mobile and work numbers. The work number has a star and Undo is above the search."><br><b>Phone card</b><br>Choose a number, then press <b>Call</b>.</td>
     <td width="50%" align="center"><img src="docs/images/phonebook-numbers.png" width="330" alt="Dashboard search for Harbour Library with a phone icon beside each number"><br><b>Dashboard</b><br>The handset icon calls that number immediately.</td>
   </tr>
 </table>
 
 Want a directory beside your lights and cameras? Choose **VoIP phonebook** on a separate card. You can look up a number there without adding another phone or opening a microphone.
 
-In the phone card's **Options > Favorites**, drag the numbers into order and save. The list belongs to that SIP account. The Dashboard, updated ESP phones and [compatible desk phone keys](docs/PHONE_PROVISIONING.md#follow-an-accounts-favorites) can follow it. Change lines on a shared ESP and you get the other account's list.
+### Choose favorites once
+
+Every SIP account has one list of favorites. Its phone card, the Dashboard, its ESP phones and [compatible desk phone keys](docs/PHONE_PROVISIONING.md#follow-an-accounts-favorites) show the same list in the same order.
+
+1. **Add an account.** Your phones and services are already in **Favorites**. Drag, remove or add before you save.
+2. **Tap a star in Contacts.** Choose which accounts keep the courier at hand. Everyone else can still look it up.
+3. **Let a desk phone follow.** Its keys show the account's list. Add a key for the gate and it stays on that phone only.
+
+<p align="center">
+  <img src="docs/images/account-favorites.png" width="260" alt="The Favorites list of a new SIP account with handles to reorder, a pencil and a bin on every row">
+  <img src="docs/images/quick-contacts-assign.png" width="260" alt="Courier has a star only for Reception. Office, Laptop, Kitchen and Workshop can find it in Phonebook.">
+  <img src="docs/images/phone-keys-favorites.png" width="260" alt="The keys of a desk phone list the favorites of Reception and one key marked This phone only">
+</p>
+
+Change the order later in the phone card's **Options > Favorites** or in the account. Change lines on a shared ESP and you get the other account's list.
 
 [Manage contacts and visibility](docs/CONTACT_SOURCES.md) · [Choose numbers and shortcuts](docs/DIALING_CONTACTS.md) · [Put the directory on an LDAP phone](docs/LDAP_PHONES.md)
 

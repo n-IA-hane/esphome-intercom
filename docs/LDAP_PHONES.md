@@ -295,18 +295,16 @@ local copy of a picture it previously downloaded.
 
 ### Limits for ESP phones
 
-The managed quick list uses `uid=<username>,ou=espbooks,<directory base>`
-when a separate quick list is needed. It has up to 64 slots, including
-static contacts and internal entries. Account-specific contacts appear
-only for the bound account.
+A managed ESP binds as `uid=<username>,ou=espbooks,<directory base>`. It reads
+the favorites of its account, not the whole directory: one entry per starred
+number, in the account's order. The phone has 64 slots and keeps
+[some for contacts in its firmware](CONTACT_SOURCES.md#the-esp-contact-limit).
+The server sends the favorites that fit in the rest and leaves out the end of
+the list.
 
-For shared favorites the server keeps its existing capacity rules and
-sends no position. With account-specific choices or a saved order,
-the server sends one entry per selected number in
-the account's order, up to the available capacity. Updated firmware requests
-`voipQuickDialPosition` for that list. Each outside number gets a separate
+Updated firmware requests `voipQuickDialPosition` to keep the order. Older
+firmware can still sort the names locally. Each outside number gets a separate
 directory ID. An internal phone retains its exact SIP username in `uid`.
-Older firmware can still sort the names locally.
 
 Updated ESP displays can open **Phonebook** to query the ordinary
 `ou=accounts` directory with the selected line's credentials. The display
