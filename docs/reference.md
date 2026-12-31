@@ -302,6 +302,8 @@ for the complete action schemas, selectors, responses and preconditions.
 - `voip_stack.set_phone_settings`
 - `voip_stack.add_contact`
 - `voip_stack.remove_contact`
+- `voip_stack.find_contacts`
+- `voip_stack.update_contact`
 - `voip_stack.set_contacts`
 - `voip_stack.clear_contacts`
 - `voip_stack.export_phonebook`

@@ -15,6 +15,13 @@
   longer marks a number as preferred on its own.
 - A number shared by two contacts, such as a family landline, can be dialed
   again. It was refused as ambiguous.
+- **Find contacts** returns the visible numbers of a person to an automation,
+  each with its type. **Update contact** changes one number, the default, the
+  email address or the name without rewriting the rest.
+- Searching for `Example Dan` finds Dan Example. A name with a digit, such as
+  Studio 2, no longer matches every number that contains it.
+- When a destination matches several numbers, the error now says so and suggests
+  `mobile+Name`.
 
 ### Choose where a call goes from one searchable list
 

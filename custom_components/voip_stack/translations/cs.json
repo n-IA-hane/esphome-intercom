@@ -2388,6 +2388,16 @@
         "voicemail": "Hlasová schránka",
         "number": "Číslo propojeného kontaktu"
       }
+    },
+    "contact_number": {
+      "options": {
+        "extension": "Klapka",
+        "mobile": "Mobil",
+        "home": "Domů",
+        "work": "Práce",
+        "fax": "Fax",
+        "other": "Jiný"
+      }
     }
   },
   "system_health": {
@@ -2757,6 +2767,18 @@
     "contact_route_conflict": {
       "message": "{field} '{value}' již používá {kind} '{owner}'."
     },
+    "contact_not_found": {
+      "message": "Názvu '{contact}' neodpovídá právě jeden kontakt."
+    },
+    "contact_read_only": {
+      "message": "{contact} pochází ze synchronizovaného adresáře. Upravte ho tam."
+    },
+    "contact_number_missing": {
+      "message": "{contact} nemá veřejné číslo typu {number}."
+    },
+    "contact_number_ambiguous": {
+      "message": "{contact} má více veřejných čísel typu {number}. Upravte je v panelu Kontakty."
+    },
     "message_no_sip_client": {
       "message": "K tomuto účtu není registrován žádný telefon SIP. Pro příjem zpráv připojte telefon SIP nebo softphone."
     },
@@ -2810,6 +2832,9 @@
     },
     "destination_not_forwardable": {
       "message": "Cíl {destination} není platným cílem v SIP vytáčecím plánu pro přesměrování."
+    },
+    "destination_ambiguous": {
+      "message": "'{destination}' odpovídá více číslům nebo osobám. Vyberte jedno, například mobile+Jméno."
     },
     "destination_not_ha_phone": {
       "message": "Cíl {destination} není nakonfigurovaný účet SIP s přístupem z prohlížeče."
@@ -4664,6 +4689,62 @@
       "fields": {
         "name": {
           "name": "Název"
+        }
+      }
+    },
+    "find_contacts": {
+      "name": "Najít kontakty",
+      "description": "Prohledá sdílený telefonní seznam podle jména, organizace, kategorie nebo čísla. Vrátí každé viditelné číslo s jeho typem.",
+      "fields": {
+        "query": {
+          "name": "Jméno nebo číslo",
+          "description": "Stačí část jména. Soukromá čísla a omezené kontakty se nikdy nevracejí."
+        }
+      }
+    },
+    "update_contact": {
+      "name": "Upravit kontakt",
+      "description": "Změní jen některé údaje uloženého kontaktu. Neuvedená pole zůstanou beze změny.",
+      "fields": {
+        "contact": {
+          "name": "Kontakt",
+          "description": "Vyberte kontakt nebo jeho účet SIP. V YAML můžete napsat i přesné jméno."
+        },
+        "name": {
+          "name": "Jméno",
+          "description": "Nové jméno kontaktu."
+        },
+        "organization": {
+          "name": "Organizace",
+          "description": "Prázdné pole ji odstraní."
+        },
+        "email": {
+          "name": "E-mailová adresa",
+          "description": "Prázdné pole ji odstraní. Propojené schránky, které posílají nahrávky, použijí novou adresu."
+        },
+        "mobile": {
+          "name": "Mobil",
+          "description": "Nahradí veřejné mobilní číslo. Prázdná hodnota ho odstraní."
+        },
+        "home": {
+          "name": "Domů",
+          "description": "Nahradí veřejné domácí číslo. Prázdná hodnota ho odstraní."
+        },
+        "work": {
+          "name": "Práce",
+          "description": "Nahradí veřejné číslo do kanceláře. Prázdná hodnota ho odstraní."
+        },
+        "fax": {
+          "name": "Fax",
+          "description": "Nahradí veřejné číslo faxu. Prázdná hodnota ho odstraní."
+        },
+        "other": {
+          "name": "Jiný",
+          "description": "Nahradí veřejné číslo s jiným označením. Prázdná hodnota ho odstraní."
+        },
+        "default_number": {
+          "name": "Výchozí číslo",
+          "description": "Co vytočí samotné jméno. Napište přímo číslo, pokud mají dvě stejný typ."
         }
       }
     },

@@ -326,6 +326,9 @@ async def _async_start_browser_route(call, resolved, *, endpoint_id, browser_end
         if result.disposition is ApplicationDisposition.REFUSED:
             if route.reason is RouteReason.ROUTE_NOT_FOUND:
                 raise _service_error("Number not found", "route_not_found")
+            if result.cause is TerminalReason.AMBIGUOUS_DESTINATION:
+                raise _service_error(f"{resolved.target} matches more than one number",
+                                     "destination_ambiguous", destination=resolved.target)
             raise _service_error(result.detail or result.cause.value,
                 "phone_unavailable", phone=resolved.target)
         return BrowserOriginationResult.from_session(session, endpoint_id)

@@ -456,6 +456,43 @@ class _Changed(_Invalid):
     """A number or account selected in the editor is no longer available."""
 
 
+class _BadEmail(_Invalid):
+    """The email address has its own message in the editor."""
+
+
+def admitted_contact(hass, entry, runtime, raw, previous, *, creating=False):
+    """Every check of the Contacts panel before a manual contact is saved.
+
+    Return the contact, its links and the known accounts. A route that another
+    destination owns raises the conflict from ``check_namespace``.
+    """
+    store = runtime.contacts
+    try:
+        email = normalize_email(raw.get("email", previous.email if previous else ""))
+    except ValueError as err:
+        raise _BadEmail("Enter a valid email address.") from err
+    if "quick_dial" in raw and not isinstance(raw["quick_dial"], bool):
+        raise _Invalid("Invalid quick dial choice")
+    if "ringtone_id" in raw:
+        _require_ringtone(hass, entry, raw["ringtone_id"], previous)
+    accounts = _ports(hass).accounts(entry)
+    links = _links(entry, store, accounts, raw, previous)
+    contact = _incoming_contact({**raw, "email": email}, _region(runtime), previous, links, creating_account=creating)
+    viewers = _viewers(raw.get("visible_to", list(previous.visible_to) if previous else []), accounts)
+    if viewers and contact.share_override != "share":
+        raise _Invalid("Choose who can see this contact")
+    contact = replace(contact, visible_to=viewers)
+    if not contact.id:
+        taken = _taken_ids(hass, entry, runtime)
+        if links or creating:
+            taken.update(key.casefold() for kind, key in _ports(hass).directory_owners(entry) if kind == "phone")
+        contact = replace(contact, id=unique_id(slugify(contact.name) or "contact", taken))
+    _checked(contact, creating_account=creating, previous=previous)
+    if contact.has_route():
+        _check_namespace(hass, entry, [contact], replacing={contact.id})
+    return contact, links, accounts
+
+
 def _links(entry, store, accounts, raw, previous) -> tuple[AccountLink, ...]:
     existing = previous.account_links if previous else ()
     if "account_links" not in raw:
@@ -943,7 +980,6 @@ def _person_changed(hass, msg, previous, person) -> bool:
 async def websocket_save(hass, connection, msg, entry, runtime):
     raw = msg["contact"]
     store = runtime.contacts
-    region = _region(runtime)
     if (
         raw.get("source_id", MANUAL_SOURCE) != MANUAL_SOURCE
         or raw.get("kind", "address_book") != "address_book"
@@ -964,37 +1000,16 @@ async def websocket_save(hass, connection, msg, entry, runtime):
         connection.send_error(msg["id"], "not_address_book", "That id belongs to a read-only contact")
         return
     try:
-        email = normalize_email(raw.get("email", previous.email if previous else ""))
-    except ValueError:
-        connection.send_error(msg["id"], "invalid_email", "Enter a valid email address.")
+        contact, links, accounts = admitted_contact(hass, entry, runtime, raw, previous, creating=creating)
+    except _BadEmail as err:
+        connection.send_error(msg["id"], "invalid_email", str(err))
         return
-    try:
-        if "quick_dial" in raw and not isinstance(raw["quick_dial"], bool):
-            raise _Invalid("Invalid quick dial choice")
-        if "ringtone_id" in raw:
-            _require_ringtone(hass, entry, raw["ringtone_id"], previous)
-        accounts = _ports(hass).accounts(entry)
-        links = _links(entry, store, accounts, raw, previous)
-        contact = _incoming_contact({**raw, "email": email}, region, previous, links, creating_account=creating)
-        viewers = _viewers(raw.get("visible_to", list(previous.visible_to) if previous else []), accounts)
-        if viewers and contact.share_override != "share":
-            raise _Invalid("Choose who can see this contact")
-        contact = replace(contact, visible_to=viewers)
-        if not wanted:
-            taken = _taken_ids(hass, entry, runtime)
-            if links or creating:
-                taken.update(key.casefold() for kind, key in _ports(hass).directory_owners(entry) if kind == "phone")
-            contact = replace(contact, id=unique_id(slugify(contact.name) or "contact", taken))
-        _checked(contact, creating_account=creating, previous=previous)
     except _Changed as err:
         connection.send_error(msg["id"], "contact_changed", str(err))
         return
     except _Invalid as err:
         connection.send_error(msg["id"], "invalid_contact", str(err))
         return
-    try:
-        if contact.has_route():
-            _check_namespace(hass, entry, [contact], replacing={contact.id})
     except ValueError as err:
         details = getattr(err, "placeholders", None)
         if details:

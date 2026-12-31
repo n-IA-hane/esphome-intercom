@@ -607,11 +607,15 @@ class _ForwardAdmission:
             ):
                 raise ValueError("The resolved HA pickup endpoint changed")
         if decision.action is RouteAction.REJECT:
+            cause = route_rejection_cause(decision)
+            if cause is TerminalReason.AMBIGUOUS_DESTINATION:
+                raise _routing_refusal(f"destination {destination} matches more than one number",
+                                       "destination_ambiguous", destination=destination, cause=cause)
             raise _routing_refusal(
                 f"destination {destination} is not a forwardable SIP dial-plan target",
                 "destination_not_forwardable",
                 destination=destination,
-                cause=route_rejection_cause(decision),
+                cause=cause,
             )
 
         from ....pbx.plan.dial_plan import resolve_route_ring_policy

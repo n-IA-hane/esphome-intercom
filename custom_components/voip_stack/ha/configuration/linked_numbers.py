@@ -5,10 +5,8 @@ from collections import Counter
 from typing import NamedTuple
 
 from ...pbx.contacts.numbers import dialable, normalize_number
+from ...pbx.plan.feature_address import PersonRoute
 from .account_records import phone_subentry_by_endpoint_id
-
-# Public words for call results and history. They never carry the digits.
-_KINDS = {"cell": "mobile", "home": "home", "work": "work", "fax": "fax"}
 
 
 class LinkedNumber(NamedTuple):
@@ -35,8 +33,9 @@ def linked_numbers(entry, runtime, subentry_id):
         if (row.number_id and all(c in "0123456789+().- " for c in row.raw)
                 and "+" not in row.raw.strip().removeprefix("+")
                 and normalize_number(row.raw, region)):
+            # The public type is safe in call results and history. It never carries the digits.
             result[row.number_id] = LinkedNumber(
-                row.number_id, dialable(row.raw), _KINDS.get(row.label, "other"), row.raw.strip(), row.private)
+                row.number_id, dialable(row.raw), PersonRoute.of(row.label).value, row.raw.strip(), row.private)
     return result
 
 

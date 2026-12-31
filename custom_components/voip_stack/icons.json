@@ -76,6 +76,12 @@
     "remove_contact": {
       "service": "mdi:card-account-phone-outline"
     },
+    "find_contacts": {
+      "service": "mdi:account-search"
+    },
+    "update_contact": {
+      "service": "mdi:account-edit"
+    },
     "set_contacts": {
       "service": "mdi:card-account-details"
     },

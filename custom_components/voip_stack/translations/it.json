@@ -2388,6 +2388,16 @@
         "voicemail": "Segreteria",
         "number": "Un numero del contatto associato"
       }
+    },
+    "contact_number": {
+      "options": {
+        "extension": "Interno",
+        "mobile": "Cellulare",
+        "home": "Casa",
+        "work": "Ufficio",
+        "fax": "Fax",
+        "other": "Altro"
+      }
     }
   },
   "system_health": {
@@ -2757,6 +2767,18 @@
     "contact_route_conflict": {
       "message": "{field} '{value}' è già in uso da {kind} '{owner}'."
     },
+    "contact_not_found": {
+      "message": "Nessun contatto corrisponde da solo a '{contact}'."
+    },
+    "contact_read_only": {
+      "message": "{contact} arriva da una rubrica sincronizzata. Modificalo lì."
+    },
+    "contact_number_missing": {
+      "message": "{contact} non ha un numero pubblico di tipo {number}."
+    },
+    "contact_number_ambiguous": {
+      "message": "{contact} ha più numeri pubblici di tipo {number}. Modificali nel pannello Contatti."
+    },
     "message_no_sip_client": {
       "message": "Nessun telefono SIP registrato su questo account. Per ricevere messaggi collega un telefono SIP o un softphone."
     },
@@ -2810,6 +2832,9 @@
     },
     "destination_not_forwardable": {
       "message": "La destinazione {destination} non è una destinazione inoltrabile del dial-plan SIP."
+    },
+    "destination_ambiguous": {
+      "message": "'{destination}' corrisponde a più numeri o persone. Scegline uno, per esempio mobile+Nome."
     },
     "destination_not_ha_phone": {
       "message": "La destinazione {destination} non è un account SIP configurato con accesso dal browser."
@@ -4664,6 +4689,62 @@
       "fields": {
         "name": {
           "name": "Nome"
+        }
+      }
+    },
+    "find_contacts": {
+      "name": "Trova contatti",
+      "description": "Cerca nella rubrica condivisa per nome, azienda, categoria o numero. Restituisce ogni numero visibile con il suo tipo.",
+      "fields": {
+        "query": {
+          "name": "Nome o numero",
+          "description": "Basta una parte del nome. I numeri privati e i contatti riservati non vengono mai restituiti."
+        }
+      }
+    },
+    "update_contact": {
+      "name": "Modifica contatto",
+      "description": "Cambia solo alcune parti di un contatto salvato. I campi non indicati restano uguali.",
+      "fields": {
+        "contact": {
+          "name": "Contatto",
+          "description": "Scegli il contatto o il suo account SIP. In YAML puoi anche scrivere il nome esatto."
+        },
+        "name": {
+          "name": "Nome",
+          "description": "Nuovo nome del contatto."
+        },
+        "organization": {
+          "name": "Azienda",
+          "description": "Lascia il campo vuoto per toglierla."
+        },
+        "email": {
+          "name": "Indirizzo email",
+          "description": "Lascia il campo vuoto per toglierlo. Le segreterie collegate che inviano i messaggi usano il nuovo indirizzo."
+        },
+        "mobile": {
+          "name": "Cellulare",
+          "description": "Sostituisce il cellulare pubblico. Un valore vuoto lo toglie."
+        },
+        "home": {
+          "name": "Casa",
+          "description": "Sostituisce il numero di casa pubblico. Un valore vuoto lo toglie."
+        },
+        "work": {
+          "name": "Ufficio",
+          "description": "Sostituisce il numero dell'ufficio pubblico. Un valore vuoto lo toglie."
+        },
+        "fax": {
+          "name": "Fax",
+          "description": "Sostituisce il numero di fax pubblico. Un valore vuoto lo toglie."
+        },
+        "other": {
+          "name": "Altro",
+          "description": "Sostituisce il numero pubblico con un'altra etichetta. Un valore vuoto lo toglie."
+        },
+        "default_number": {
+          "name": "Numero predefinito",
+          "description": "Cosa chiama il solo nome. Scrivi il numero esatto se due hanno lo stesso tipo."
         }
       }
     },

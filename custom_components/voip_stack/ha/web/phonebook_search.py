@@ -12,11 +12,15 @@ from ...pbx.contacts.book import contact_matches, ldap_contact_uid, linked_conta
 from ...pbx.contacts.model import MANUAL_SOURCE, Contact, valid_photo_id
 from ...pbx.contacts.portable import portable_sip_uris
 from ...pbx.plan.roster import parse_roster_json, roster_contacts
+from ...pbx.plan.feature_address import PersonRoute
+from ..configuration.account_records import person_account
 from ..configuration.destination_visibility import viewer_id
 from ..configuration.entry import config_entry
 from ..configuration.quick_contacts import QUICK_CHANGED, choices, prepare_quick, quick_view, save_quick
 from ..contacts.photo_http import photo_path
-from ..contacts.projection import number_labels, publishable_target, remote_dial_target, remote_numbers, remote_roster_entry
+from ..contacts.projection import (
+    number_labels, public_number_choices, publishable_target, remote_dial_target, remote_numbers, remote_roster_entry,
+)
 from ..runtime.entity_identity import shared_entity_ids
 from ..runtime.entry import runtime_data
 from ..presentation.phonebook_references import visible_references
@@ -105,6 +109,43 @@ def directory_page(book, query, offset, limit, viewer="", destinations=(), selec
         items.append({"id": identity, "name": name, "extension": extension,
                       "number": number, "sip_uri": uri, "metadata": metadata})
     return {"items": items, "total": total}
+
+
+def find_contacts(hass, query, *, viewer="", limit=50):
+    """Who matches a name or number and how to reach them, for actions and voice.
+
+    Only what ``viewer`` may see is returned, never a private number. The
+    default is what the name alone calls and is empty when it must be chosen.
+    """
+    directory = getattr(runtime_data(hass), "directory", None)
+    if directory is None or directory.closed or directory.contact_book is None:
+        return None
+    book, entry = directory.contact_book, config_entry(hass)
+    accounts = [row for row in directory.listed_destinations(viewer) if row.addressing.managed_account]
+    selected = set()
+    page = directory_page(book, query, 0, limit, viewer, accounts, selected)
+    if not page["total"] and (listed := book.listed_number(query, viewer)):
+        # The same number written for a national call, matched like a caller ID.
+        page = directory_page(book, listed[1], 0, limit, viewer, accounts, selected)
+    people = {public.id if public.source_id == MANUAL_SOURCE else ldap_contact_uid(public): (owner, public)
+              for owner, public in book.listed_contacts(viewer, selected)}
+    found = []
+    for item in page["items"]:
+        owner, public = people.get(item["id"], (None, None))
+        lines = [*([item] if public is None or item["extension"] else []), *item["metadata"].get("linked_accounts", ())]
+        numbers = [{"type": PersonRoute.EXTENSION.value, "number": line["extension"] or line["id"]} for line in lines]
+        default = PersonRoute.EXTENSION.value if numbers else ""
+        if public is not None:
+            numbers += [{"type": PersonRoute.of(label).value, "number": number}
+                        for number, label, _preferred in public_number_choices(public)]
+            chosen = public.default_number()
+            if chosen is not None and not person_account(entry, owner)[1]:
+                default = PersonRoute.of(chosen.label).value
+        found.append({"name": item["name"], "default": default, "numbers": numbers,
+                      **({"address": item["sip_uri"]} if item["sip_uri"] else {}),
+                      **({"organization": public.organization} if public and public.organization else {}),
+                      **({"email": owner.email} if owner and owner.email else {})})
+    return {"contacts": found, "total": page["total"]}
 
 
 def _viewer(hass, connection, endpoint_id):

@@ -47,10 +47,15 @@ class PersonRoute(StrEnum):
     def address(self, person: str) -> str:
         return f"{self.value}+{person}"
 
-    def includes(self, label: str) -> bool:
-        """Match a stored number label. Custom labels count as other."""
-        known = {"cell": self.MOBILE, "home": self.HOME, "work": self.WORK, "fax": self.FAX}
-        return known.get(label, self.OTHER) is self
+    @property
+    def label(self) -> str:
+        """The stored number label. Address books say cell."""
+        return "cell" if self is PersonRoute.MOBILE else self.value
+
+    @classmethod
+    def of(cls, label: str) -> PersonRoute:
+        """The type of a stored number. Custom labels count as other."""
+        return next((route for route in (cls.MOBILE, cls.HOME, cls.WORK, cls.FAX) if route.label == label), cls.OTHER)
 
 
 def parse_person_route(value: str) -> tuple[PersonRoute, str] | None:

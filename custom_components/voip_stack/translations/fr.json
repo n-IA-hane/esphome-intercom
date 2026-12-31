@@ -2388,6 +2388,16 @@
         "voicemail": "Messagerie vocale",
         "number": "Un numéro du contact associé"
       }
+    },
+    "contact_number": {
+      "options": {
+        "extension": "Extension",
+        "mobile": "Portable",
+        "home": "Domicile",
+        "work": "Travail",
+        "fax": "Fax",
+        "other": "Autre"
+      }
     }
   },
   "system_health": {
@@ -2757,6 +2767,18 @@
     "contact_route_conflict": {
       "message": "{field} « {value} » est déjà utilisé par {kind} « {owner} »."
     },
+    "contact_not_found": {
+      "message": "Aucun contact unique ne correspond à « {contact} »."
+    },
+    "contact_read_only": {
+      "message": "{contact} provient d'un carnet d'adresses synchronisé. Modifiez-le à cet endroit."
+    },
+    "contact_number_missing": {
+      "message": "{contact} n'a pas de numéro public de type {number}."
+    },
+    "contact_number_ambiguous": {
+      "message": "{contact} a plusieurs numéros publics de type {number}. Modifiez-les dans le panneau Contacts."
+    },
     "message_no_sip_client": {
       "message": "Aucun téléphone SIP enregistré sur ce compte. Connectez un téléphone SIP ou un softphone pour recevoir les messages."
     },
@@ -2810,6 +2832,9 @@
     },
     "destination_not_forwardable": {
       "message": "La destination {destination} n'est pas une cible de renvoi valide du plan de numérotation SIP."
+    },
+    "destination_ambiguous": {
+      "message": "« {destination} » correspond à plusieurs numéros ou personnes. Choisissez-en un, par exemple mobile+Nom."
     },
     "destination_not_ha_phone": {
       "message": "La destination {destination} n'est pas un compte SIP configuré avec accès navigateur."
@@ -4664,6 +4689,62 @@
       "fields": {
         "name": {
           "name": "Name"
+        }
+      }
+    },
+    "find_contacts": {
+      "name": "Rechercher des contacts",
+      "description": "Recherche dans le répertoire partagé par nom, organisation, catégorie ou numéro. Renvoie chaque numéro visible avec son type.",
+      "fields": {
+        "query": {
+          "name": "Nom ou numéro",
+          "description": "Une partie du nom suffit. Les numéros privés et les contacts restreints ne sont jamais renvoyés."
+        }
+      }
+    },
+    "update_contact": {
+      "name": "Modifier un contact",
+      "description": "Modifie certaines informations d'un contact enregistré. Les champs absents restent inchangés.",
+      "fields": {
+        "contact": {
+          "name": "Contact",
+          "description": "Choisissez le contact ou son compte SIP. En YAML, vous pouvez aussi écrire le nom exact."
+        },
+        "name": {
+          "name": "Nom",
+          "description": "Nouveau nom du contact."
+        },
+        "organization": {
+          "name": "Organisation",
+          "description": "Laissez le champ vide pour la supprimer."
+        },
+        "email": {
+          "name": "Adresse e-mail",
+          "description": "Laissez le champ vide pour la supprimer. Les messageries liées qui envoient les messages utilisent la nouvelle adresse."
+        },
+        "mobile": {
+          "name": "Portable",
+          "description": "Remplace le numéro de portable public. Une valeur vide le supprime."
+        },
+        "home": {
+          "name": "Domicile",
+          "description": "Remplace le numéro de domicile public. Une valeur vide le supprime."
+        },
+        "work": {
+          "name": "Travail",
+          "description": "Remplace le numéro de bureau public. Une valeur vide le supprime."
+        },
+        "fax": {
+          "name": "Fax",
+          "description": "Remplace le numéro de fax public. Une valeur vide le supprime."
+        },
+        "other": {
+          "name": "Autre",
+          "description": "Remplace le numéro public portant un autre libellé. Une valeur vide le supprime."
+        },
+        "default_number": {
+          "name": "Numéro par défaut",
+          "description": "Ce que le nom seul appelle. Écrivez le numéro exact si deux ont le même type."
         }
       }
     },

@@ -2388,6 +2388,16 @@
         "voicemail": "Voicemail",
         "number": "A number of the linked contact"
       }
+    },
+    "contact_number": {
+      "options": {
+        "extension": "Extension",
+        "mobile": "Mobile",
+        "home": "Home",
+        "work": "Work",
+        "fax": "Fax",
+        "other": "Other"
+      }
     }
   },
   "system_health": {
@@ -2757,6 +2767,18 @@
     "contact_route_conflict": {
       "message": "{field} '{value}' is already used by {kind} '{owner}'."
     },
+    "contact_not_found": {
+      "message": "No single contact matches '{contact}'."
+    },
+    "contact_read_only": {
+      "message": "{contact} comes from a synced address book. Change it there."
+    },
+    "contact_number_missing": {
+      "message": "{contact} has no public number of type {number}."
+    },
+    "contact_number_ambiguous": {
+      "message": "{contact} has several public numbers of type {number}. Change them in the Contacts panel."
+    },
     "message_no_sip_client": {
       "message": "No SIP phone is registered on this account. Connect a SIP phone or softphone to receive messages."
     },
@@ -2810,6 +2832,9 @@
     },
     "destination_not_forwardable": {
       "message": "Destination {destination} is not a forwardable SIP dial-plan target."
+    },
+    "destination_ambiguous": {
+      "message": "'{destination}' matches more than one number or person. Choose one, for example mobile+Name."
     },
     "destination_not_ha_phone": {
       "message": "Destination {destination} is not a configured SIP account with browser access."
@@ -4664,6 +4689,62 @@
       "fields": {
         "name": {
           "name": "Name"
+        }
+      }
+    },
+    "find_contacts": {
+      "name": "Find contacts",
+      "description": "Search the shared phonebook by name, organization, category or number. Returns every visible number with its type.",
+      "fields": {
+        "query": {
+          "name": "Name or number",
+          "description": "Part of a name is enough. Private numbers and restricted contacts are never returned."
+        }
+      }
+    },
+    "update_contact": {
+      "name": "Update contact",
+      "description": "Change parts of a saved contact. Fields left out stay as they are.",
+      "fields": {
+        "contact": {
+          "name": "Contact",
+          "description": "Choose the contact or its SIP account. In YAML you can also write the exact name."
+        },
+        "name": {
+          "name": "Name",
+          "description": "New name of the contact."
+        },
+        "organization": {
+          "name": "Organization",
+          "description": "Leave the field empty to remove it."
+        },
+        "email": {
+          "name": "Email address",
+          "description": "Leave the field empty to remove it. Linked mailboxes that send recordings follow the new address."
+        },
+        "mobile": {
+          "name": "Mobile",
+          "description": "Replaces the public mobile number. An empty value removes it."
+        },
+        "home": {
+          "name": "Home",
+          "description": "Replaces the public home number. An empty value removes it."
+        },
+        "work": {
+          "name": "Work",
+          "description": "Replaces the public office number. An empty value removes it."
+        },
+        "fax": {
+          "name": "Fax",
+          "description": "Replaces the public fax number. An empty value removes it."
+        },
+        "other": {
+          "name": "Other",
+          "description": "Replaces the public number with any other label. An empty value removes it."
+        },
+        "default_number": {
+          "name": "Default number",
+          "description": "What the name alone calls. Write the number itself when two share a type."
         }
       }
     },

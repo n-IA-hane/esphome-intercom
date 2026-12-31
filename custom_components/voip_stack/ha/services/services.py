@@ -19,6 +19,7 @@ from ..web.authorization import async_require_service_admin
 from .service_dispatch import ActionHandlerFactory, ServiceHandlers, bind_service_handlers
 from ..configuration.const import DOMAIN
 from ...pbx.plan.durations import validate_duration
+from ...pbx.plan.feature_address import PersonRoute
 from ...pbx.call.dtmf import DEFAULT_MENU_INPUT
 from ..configuration.mailbox_config import MAILBOX_MAX_SECONDS_LIMITS
 from ...apps.queue.policy import QUEUE_CRITERIA, QUEUE_DURATION_LIMITS, QUEUE_EXCLUSIONS, QUEUE_PROMPTS
@@ -589,12 +590,31 @@ def _register_contact_services(hass: HomeAssistant, handler_for: ActionHandlerFa
     phonebook_remove_schema = vol.Schema(
         {vol.Required("name"): SHORT_TEXT}, extra=vol.PREVENT_EXTRA
     )
+    phonebook_update_schema = vol.Schema(
+        {
+            vol.Required("contact"): IDENTIFIER_TEXT,
+            vol.Optional("name"): SHORT_TEXT,
+            vol.Optional("organization"): SHORT_TEXT,
+            vol.Optional("email"): SHORT_TEXT,
+            **{vol.Optional(route.value): IDENTIFIER_TEXT for route in PersonRoute if route is not PersonRoute.EXTENSION},
+            vol.Optional("default_number"): IDENTIFIER_TEXT,
+        },
+        extra=vol.PREVENT_EXTRA,
+    )
     phonebook_set_schema = vol.Schema(
         {vol.Required("roster_json"): ROSTER_JSON_TEXT}, extra=vol.PREVENT_EXTRA
     )
 
     hass.services.async_register(DOMAIN, "add_contact", handler_for("add_contact"), schema=phonebook_add_schema)
     hass.services.async_register(DOMAIN, "remove_contact", handler_for("remove_contact"), schema=phonebook_remove_schema)
+    hass.services.async_register(DOMAIN, "update_contact", handler_for("update_contact"), schema=phonebook_update_schema)
+    hass.services.async_register(
+        DOMAIN,
+        "find_contacts",
+        handler_for("find_contacts"),
+        schema=vol.Schema({vol.Required("query"): SHORT_TEXT}, extra=vol.PREVENT_EXTRA),
+        supports_response=SupportsResponse.ONLY,
+    )
     hass.services.async_register(DOMAIN, "set_contacts", handler_for("set_contacts"), schema=phonebook_set_schema)
     hass.services.async_register(DOMAIN, "clear_contacts", handler_for("clear_contacts"))
     hass.services.async_register(

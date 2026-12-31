@@ -1407,6 +1407,85 @@ remove_contact:
       required: true
       selector:
         text: null
+find_contacts:
+  name: Find contacts
+  description: Search the shared phonebook by name, organization, category or number. Returns every visible number with its type.
+  fields:
+    query:
+      name: Name or number
+      description: Part of a name is enough. Private numbers and restricted contacts are never returned.
+      required: true
+      selector:
+        text: null
+update_contact:
+  name: Update contact
+  description: Change parts of a saved contact. Fields left out stay as they are.
+  fields:
+    contact:
+      name: Contact
+      description: Choose the contact or its SIP account. In YAML you can also write the exact name.
+      required: true
+      selector:
+        device:
+          filter:
+          - integration: voip_stack
+            model: Phonebook contact
+          - integration: voip_stack
+            model: SIP account
+    name:
+      name: Name
+      description: New name of the contact.
+      selector:
+        text: null
+    organization:
+      name: Organization
+      description: Leave the field empty to remove it.
+      selector:
+        text: null
+    email:
+      name: Email address
+      description: Leave the field empty to remove it. Linked mailboxes that send recordings follow the new address.
+      selector:
+        text: null
+    mobile:
+      name: Mobile
+      description: Replaces the public mobile number. An empty value removes it.
+      selector:
+        text: null
+    home:
+      name: Home
+      description: Replaces the public home number. An empty value removes it.
+      selector:
+        text: null
+    work:
+      name: Work
+      description: Replaces the public office number. An empty value removes it.
+      selector:
+        text: null
+    fax:
+      name: Fax
+      description: Replaces the public fax number. An empty value removes it.
+      selector:
+        text: null
+    other:
+      name: Other
+      description: Replaces the public number with any other label. An empty value removes it.
+      selector:
+        text: null
+    default_number:
+      name: Default number
+      description: What the name alone calls. Write the number itself when two share a type.
+      selector:
+        select:
+          translation_key: contact_number
+          custom_value: true
+          options:
+          - extension
+          - mobile
+          - home
+          - work
+          - fax
+          - other
 set_contacts:
   name: Set Phonebook Contacts
   description: Replace manual contacts through the administrator JSON import. Explicit ring_group fields update

@@ -771,6 +771,63 @@ manual contact's name, stable ID, extension or number.
 contacts cannot be read, they fail with an error and change nothing. Correct or
 remove the invalid contact, or replace everything with `set_contacts`.
 
+### `voip_stack.find_contacts`
+
+Search the shared phonebook by part of a name, an organization, a category or a
+number. The words may be in any order. Use a response variable to read the result.
+
+```yaml
+- action: voip_stack.find_contacts
+  data:
+    query: Alex
+  response_variable: found
+- action: notify.notify
+  data:
+    message: >-
+      {{ found.contacts[0].name }}:
+      {{ found.contacts[0].numbers | map(attribute='number') | join(', ') }}
+```
+
+`total` counts the matches and `contacts` holds the first 50:
+
+| Field | Value |
+| --- | --- |
+| `name` | The name to call |
+| `default` | The type that [the name alone calls](DIALING_CONTACTS.md#what-a-name-calls), empty when several numbers have no preferred one |
+| `numbers` | A list with `type` and `number`. Types are `extension`, `mobile`, `home`, `work`, `fax` and `other` |
+| `address` | The SIP address of a contact without a number |
+| `organization`, `email` | Present only when saved |
+
+Private numbers, hidden contacts and contacts limited to selected accounts are
+never returned. To call a result, write `mobile+Alex` as the destination.
+
+### `voip_stack.update_contact`
+
+Change only the given parts of a saved contact. An administrator or an
+automation can run it.
+
+```yaml
+action: voip_stack.update_contact
+data:
+  contact: Alex
+  mobile: "+12025550114"
+  default_number: mobile
+```
+
+- `contact`: the contact device or its SIP account device. YAML also accepts
+  the exact name.
+- `name`, `organization`, `email`: the new value. An empty organization or email
+  removes it.
+- `mobile`, `home`, `work`, `fax`, `other`: replace, add or remove the public
+  number of that type. An empty value removes it.
+- `default_number`: `extension` or a type. Write the number itself when two
+  share the type.
+
+The same checks as the Contacts panel apply, so a name or number that belongs to
+someone else is refused. Private numbers, photos, accounts and visibility never
+change. Two numbers of one type are changed in the panel. A synced contact is
+changed in its address book.
+
 ### `voip_stack.set_contacts`
 
 For a file from **Contacts > Export**, use the panel's

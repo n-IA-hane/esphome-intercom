@@ -31,7 +31,7 @@ def observe_service_account(identity: str) -> None:
 def account_service_activity(call: ServiceCall) -> Iterator[None]:
     """Capture resolved identities for this invocation, including implicit targets."""
     runtime = runtime_data(call.hass)
-    if runtime is None or call.service.startswith(("get_", "list_")):
+    if runtime is None or call.service.startswith(("get_", "list_", "find_")):
         yield
         return
 

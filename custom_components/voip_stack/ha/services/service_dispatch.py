@@ -38,6 +38,7 @@ ADMIN_SERVICES = frozenset({
     "set_external_call_access",
     "add_contact",
     "remove_contact",
+    "update_contact",
     "set_contacts",
     "clear_contacts",
     "export_phonebook",
@@ -71,7 +72,7 @@ def bind_service_handlers(hass: HomeAssistant, handlers: ServiceHandlers) -> Act
     """Bind dispatch to this integration instance; authorization runs for each call."""
     def handler_for(name: str) -> ActionHandler:
         async def _handle(call: ServiceCall) -> object:
-            if name == "get_phone_state":
+            if name in ("get_phone_state", "find_contacts"):
                 from ..web.authorization import async_require_service_read
                 await async_require_service_read(hass, call)
             elif name in ADMIN_SERVICES:
@@ -134,7 +135,7 @@ def bind_service_handlers(hass: HomeAssistant, handlers: ServiceHandlers) -> Act
                             return await handlers["forward"](call, selection=selection)
                         finally:
                             finish_choice(hass, execution)
-                    if not name.startswith(("get_", "list_")):
+                    if not name.startswith(("get_", "list_", "find_")):
                         finish_choice(hass, execution)
                     return await handlers[name](call)
             except PlanAdmissionError as error:

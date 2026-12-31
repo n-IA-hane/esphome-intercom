@@ -16,11 +16,13 @@ from ..services.service_handlers import PHONE_COMMANDS
 async def register_native_services(hass: HomeAssistant) -> None:
     """Register HA services for SIP phone control."""
     from ..services.account_services import build_account_service_handlers
+    from ..services.contact_services import build_contact_service_handlers
     from ..services.phonebook_services import build_phonebook_service_handlers
     from ..services.services import async_register_services
 
     account_handlers = build_account_service_handlers(async_refresh_directory)
-    phonebook_handlers = build_phonebook_service_handlers(async_refresh_directory)
+    phonebook_handlers = {**build_phonebook_service_handlers(async_refresh_directory),
+                          **build_contact_service_handlers(async_refresh_directory)}
     from ..automation.automation_call import async_play_media, async_tts_say, async_wait_for_dtmf, async_wait_unanswered
     from ..automation.question import async_ask_question
     from ..automation.dtmf_action import async_send_dtmf

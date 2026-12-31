@@ -338,7 +338,7 @@ class ContactBook:
         limit: int = 100,
     ) -> tuple[list[Contact], int]:
         text = (query or "").strip().casefold()
-        digits = _digits(text)
+        digits = _query_digits(text)
         matched: list[Contact] = []
         for c in self._all:
             if source_id is not None and c.source_id != source_id:
@@ -355,7 +355,8 @@ class ContactBook:
 
     @staticmethod
     def _matches(c: Contact, text: str, digits: str) -> bool:
-        if (text in c.display_name().casefold() or text in c.organization.casefold()
+        name = c.display_name().casefold()
+        if (all(word in name for word in text.split()) or text in c.organization.casefold()
                 or text in c.extension.casefold() or text in c.email.casefold()):
             return True
         if any(text in cat.casefold() for cat in c.categories):
@@ -369,9 +370,14 @@ class ContactBook:
         return False
 
 
+def _query_digits(text: str) -> str:
+    """A name such as Studio 2 must not match every number that contains a 2."""
+    return "" if any(ch.isalpha() for ch in text) else _digits(text)
+
+
 def contact_matches(contact: Contact, query: str) -> bool:
     """Apply the same field matching as ``ContactBook.search`` to the supplied view."""
     text = (query or "").strip().casefold()
     if not text:
         return True
-    return ContactBook._matches(contact, text, _digits(text))
+    return ContactBook._matches(contact, text, _query_digits(text))

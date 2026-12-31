@@ -1361,6 +1361,8 @@ In the Home Assistant automation editor, choose **Add action** and search for **
 | Action | YAML ID | What it does |
 | --- | --- | --- |
 | Add Phonebook Contact | `voip_stack.add_contact` | Add a manual contact or replace an existing one. |
+| Find contacts | `voip_stack.find_contacts` | Search by name, organization or number and use the visible numbers in an automation. |
+| Update contact | `voip_stack.update_contact` | Change a name, an email address, one type of number or the default number. |
 | Remove Phonebook Contact | `voip_stack.remove_contact` | Remove one manual contact by name. |
 | Export Phonebook | `voip_stack.export_phonebook` | Get a private JSON export of the phonebook as an administrator. |
 | Set Phonebook Contacts | `voip_stack.set_contacts` | Replace the manual contact list with a JSON import. Ring groups included in the import also update the shared groups. |

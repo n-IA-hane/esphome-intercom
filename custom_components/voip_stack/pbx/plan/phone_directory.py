@@ -206,7 +206,7 @@ class PhoneDirectory:
                     raise RosterError("This person has several numbers and no default")
                 numbers = (default,) if default else ()
             else:
-                numbers = tuple(n for n in contact.numbers if route.includes(n.label))
+                numbers = tuple(n for n in contact.numbers if route.of(n.label) is route)
             for item in numbers:
                 if number := dialable(item.raw):
                     found[item.e164 or number] = RosterEntry(

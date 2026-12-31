@@ -20,6 +20,8 @@ from ..automation.routing_automation import (
 from ...drivers.sip import calls as sip_calls
 
 from ...pbx.call.causes import TerminalReason
+from ...pbx.plan.targets import route_rejection_cause
+from ..runtime.errors import service_error
 
 
 import asyncio
@@ -346,6 +348,8 @@ async def _async_originate_application_call(
         if uri is None and target.lower().startswith(('sip:', 'sips:')):
             from ...core.sip import parse_sip_uri
             uri = parse_sip_uri(target)
+        if uri is None and route_rejection_cause(route) is TerminalReason.AMBIGUOUS_DESTINATION:
+            raise service_error(f"{target} matches more than one number", "destination_ambiguous", destination=target)
         if uri is None or is_local_listener_uri(uri, local_ip=resolver.local_ip, sip_port=resolver.sip_port):
             raise ServiceValidationError("Select a reachable SIP account, ESPHome phone or direct SIP address")
         if not use_trunk and is_trunk_uri(uri, cfg):
