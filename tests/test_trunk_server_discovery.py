@@ -1,6 +1,8 @@
-"""A trunk finds its provider through DNS when no remote port is configured."""
+"""A trunk finds its provider through DNS and recovers when servers change."""
 
 import asyncio
+import ssl
+import subprocess
 
 import pytest
 
@@ -42,25 +44,28 @@ class Provider:
             priority, 0, transport.get_extra_info("sockname")[1], f"{host}."))
         return registrar
 
-    def resolver(self):
+    def resolver(self, transport="udp"):
+        service = {"udp": "_sip._udp", "tcp": "_sip._tcp", "tls": "_sips._tcp"}[transport]
+
         async def dns_query(name, kind):
             self.queries.append((name, kind))
-            return (tuple(self.records) if (name, kind) == ("_sip._udp.provider.example", "SRV") else ()), 0
+            return (tuple(self.records) if (name, kind) == (f"{service}.provider.example", "SRV") else ()), 0
 
         async def address_query(host, _port, _transport):
-            if host not in self.registrars:
+            if host not in self.registrars and host not in self.addresses:
                 raise OSError(f"{host} has no address")
             return (self.addresses.get(host, "127.0.0.1"),)
 
         return sip_resolution.SipServerResolver(dns_query=dns_query, address_query=address_query)
 
-    def trunk(self, **config):
+    def trunk(self, *, tls_context=None, **config):
         return sip_trunk.SipTrunkClient(
             config=sip_trunk.SipTrunkConfig(**{
                 "enabled": True, "transport": "udp", "server": "provider.example", "port": 0, "domain": "",
                 "username": "+4930123456", "auth_username": "", "password": "fixture-only", "expires": 300,
                 "options_interval": 0, **config}),
-            local_ip="127.0.0.1", local_sip_port=5060, target_resolver=self.resolver())
+            local_ip="127.0.0.1", local_sip_port=5060, tls_context=tls_context,
+            target_resolver=self.resolver(config.get("transport", "udp")))
 
     def close(self):
         for registrar in self.registrars.values():
@@ -72,6 +77,155 @@ async def provider():
     peer = Provider()
     yield peer
     peer.close()
+
+
+class StreamRegistrar:
+    """A local SIP server that can drop the connection after a final reply."""
+
+    def __init__(self):
+        self.status = 200
+        self.close_after_reply = False
+        self.requests = []
+        self.arrivals = asyncio.Queue()
+
+    async def accept(self, reader, writer):
+        self.writer = writer
+        try:
+            while raw := await sip_trunk._read_sip_stream_message(reader):
+                request = sip.parse_message(raw)
+                self.requests.append(request)
+                self.arrivals.put_nowait(asyncio.get_running_loop().time())
+                headers = [(key, request.header(key)) for key in ("Via", "From", "To", "Call-ID", "CSeq", "Expires")]
+                writer.write(sip.build_response(self.status, "Fixture", headers))
+                await writer.drain()
+                if self.close_after_reply:
+                    return
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+
+@pytest.fixture(params=["tcp", "tls"])
+async def stream_line(request, provider, tmp_path):
+    server_tls = client_tls = None
+    if request.param == "tls":
+        cert, key = tmp_path / "test.pem", tmp_path / "test.key"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec",
+            "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+            "-subj", "/CN=provider.example", "-addext", "subjectAltName=DNS:provider.example",
+            "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True)
+        server_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_tls.load_cert_chain(cert, key)
+        key.unlink()
+        client_tls = ssl.create_default_context(cafile=str(cert))
+
+    primary, backup = StreamRegistrar(), StreamRegistrar()
+    async with await asyncio.start_server(backup.accept, "127.0.0.2", 0, ssl=server_tls) as backup.server:
+        port = backup.server.sockets[0].getsockname()[1]
+        async with await asyncio.start_server(
+                primary.accept, "127.0.0.1", port, ssl=server_tls, start_serving=False) as primary.server:
+            provider.addresses = {"primary.example": "127.0.0.1", "backup.example": "127.0.0.2",
+                                  "provider.example": "127.0.0.2"}
+            provider.records = [sip_resolution.SrvRecord(10, 0, port, "primary.example."),
+                                sip_resolution.SrvRecord(20, 0, port, "backup.example.")]
+
+            def make_trunk(*, fixed=False):
+                return provider.trunk(transport=request.param, port=port if fixed else 0, tls_context=client_tls)
+
+            yield make_trunk, primary, backup
+
+
+@pytest.mark.parametrize("fixed", [False, True], ids=["recovered-srv-primary", "fixed-port-new-ip"])
+async def test_stream_reconnect_rediscovers_the_provider_after_loss(stream_line, provider, fixed):
+    make_trunk, primary, backup = stream_line
+    trunk = make_trunk(fixed=fixed)
+    try:
+        await trunk.start()
+        assert await trunk.wait_for_registration(timeout=2)
+        assert len(backup.requests) == 1
+        await primary.server.start_serving()
+        provider.addresses["provider.example"] = "127.0.0.1"
+        writer = trunk.writer
+        assert await trunk.register(timeout=1) == "registered"
+        assert trunk.writer is writer
+        assert len(backup.requests) == 2 and not primary.requests
+
+        recovered = asyncio.Event()
+        trunk.on_state_change = lambda: trunk.ready and recovered.set()
+        backup.server.close()
+        backup.writer.close()
+        await asyncio.wait_for(recovered.wait(), 2)
+        assert trunk.active_registrar_target[0] == "127.0.0.1"
+        assert [msg.method for msg in primary.requests] == ["REGISTER"]
+        if fixed:
+            assert provider.queries == []
+    finally:
+        await trunk.stop()
+    assert primary.requests[-1].header("Expires") == "0"
+
+
+async def test_stream_retry_resolves_a_fixed_port_host_after_startup_failure(stream_line, provider, monkeypatch):
+    monkeypatch.setattr(sip_trunk, "_REGISTER_RETRY_INITIAL", 0.1)
+    make_trunk, _, backup = stream_line
+    provider.addresses["provider.example"] = "127.0.0.1"
+    trunk = make_trunk(fixed=True)
+    try:
+        await trunk.start()
+        assert not await trunk.wait_for_registration(timeout=2)
+        recovered = asyncio.Event()
+        trunk.on_state_change = lambda: trunk.ready and recovered.set()
+        provider.addresses["provider.example"] = "127.0.0.2"
+        await asyncio.wait_for(recovered.wait(), 2)
+        assert [msg.method for msg in backup.requests] == ["REGISTER"]
+        assert provider.queries == []
+    finally:
+        await trunk.stop()
+
+
+@pytest.mark.parametrize("close_after_reply", [False, True], ids=["keep-open", "close-after-503"])
+async def test_stream_registration_exhausts_srv_once_then_retries_after_backoff(
+        stream_line, monkeypatch, close_after_reply):
+    monkeypatch.setattr(sip_trunk, "_REGISTER_RETRY_INITIAL", 0.1)
+    make_trunk, primary, backup = stream_line
+    await primary.server.start_serving()
+    primary.status = backup.status = 503
+    primary.close_after_reply = backup.close_after_reply = close_after_reply
+    trunk = make_trunk()
+    try:
+        await trunk.start()
+        assert not await trunk.wait_for_registration(timeout=2)
+        assert trunk.status_code == 503
+        assert len(primary.requests) == len(backup.requests) == 1
+        failed_at = backup.arrivals.get_nowait()
+        primary.status = 200
+        primary.close_after_reply = False
+        recovered = asyncio.Event()
+        trunk.on_state_change = lambda: trunk.ready and recovered.set()
+        await asyncio.wait_for(recovered.wait(), 2)
+        assert len(primary.requests) == 2 and len(backup.requests) == 1
+        primary.arrivals.get_nowait()
+        assert primary.arrivals.get_nowait() - failed_at >= 0.1
+    finally:
+        await trunk.stop()
+
+
+async def test_stream_peer_that_closes_every_registration_cannot_cause_a_retry_loop(stream_line, monkeypatch):
+    monkeypatch.setattr(sip_trunk, "_REGISTER_RETRY_INITIAL", 0.1)
+    make_trunk, _, backup = stream_line
+    backup.close_after_reply = True
+    trunk = make_trunk()
+    writers = set()
+    trunk.on_state_change = lambda: trunk.writer and writers.add(trunk.writer)
+    try:
+        await trunk.start()
+        async with asyncio.timeout(2):
+            first = await backup.arrivals.get()
+            await backup.arrivals.get()
+            third = await backup.arrivals.get()
+        assert third - first >= 0.1
+    finally:
+        await trunk.stop()
+    assert writers and all(writer.is_closing() for writer in writers)
 
 
 @pytest.mark.parametrize("config", [

@@ -225,6 +225,7 @@ class SipTrunkClient:
         self._tcp_connect_lock = asyncio.Lock()
         self._reader_ready = asyncio.Event()
         self._refresh_wakeup = asyncio.Event()
+        self._refreshing = False
         self._request_tasks: set[asyncio.Task[None]] = set()
         self._invite_tasks: set[asyncio.Task[None]] = set()
         self.call_id = sip.make_call_id("trunk-register")
@@ -746,6 +747,8 @@ class SipTrunkClient:
 
     async def _refresh_loop(self) -> None:
         retry_delay = _REGISTER_RETRY_INITIAL
+        loop = asyncio.get_running_loop()
+        next_reconnect = 0.0
         while not self._stopped:
             if self.registered and self.expires_at > 0:
                 delay = _registration_refresh_delay(
@@ -765,13 +768,21 @@ class SipTrunkClient:
             self._refresh_wakeup.clear()
             if self._stopped:
                 return
+            self._refreshing = True
             try:
                 if self.transport_name in {"TCP", "TLS"} and (self.writer is None or self.writer.is_closing()):
+                    # The first loss wakes us immediately. A peer closing
+                    # after each 200 must not cause a tight DNS/REGISTER loop.
+                    if (remaining := next_reconnect - loop.time()) > 0:
+                        await asyncio.sleep(remaining)
+                    next_reconnect = loop.time() + _REGISTER_RETRY_INITIAL
                     await self._connect_tcp()
                 elif self.transport_name not in {"TCP", "TLS"}:
                     await self._connect_udp()
                 self._ensure_receive_task()
                 result = await self.register()
+                if self.registered and self.transport_name in {"TCP", "TLS"} and self.writer is None:
+                    raise ConnectionError("SIP trunk connection closed during registration")
             except asyncio.CancelledError:
                 raise
             except Exception as err:
@@ -787,6 +798,7 @@ class SipTrunkClient:
                 )
                 continue
             finally:
+                self._refreshing = False
                 self._registration_attempted.set()
                 self.notify_state_change()
             if result == "registered":
@@ -794,7 +806,7 @@ class SipTrunkClient:
             else:
                 retry_delay = min(_REGISTER_RETRY_MAX, retry_delay * 2.0)
 
-    async def _connect_tcp(self) -> None:
+    async def _connect_tcp(self, *, candidate: SipServerTarget | None = None) -> None:
         async with self._tcp_connect_lock:
             if self.writer is not None and not self.writer.is_closing():
                 return
@@ -811,7 +823,10 @@ class SipTrunkClient:
             while not self.responses.empty():
                 with contextlib.suppress(asyncio.QueueEmpty):
                     self.responses.get_nowait()
-            candidate = self._registrar_candidate or await self._resolve_registrar()
+            # Only failover within one REGISTER continues an existing list.
+            # A new connection attempt must rediscover even a fixed-port host.
+            if candidate is None:
+                candidate = await self._resolve_registrar()
             while True:
                 host, port = candidate.addresses[0], candidate.port
                 try:
@@ -925,17 +940,20 @@ class SipTrunkClient:
     async def _failover_registrar(self) -> bool:
         """Move one unconfirmed REGISTER transaction to its next server."""
         candidate = await self._next_registrar_candidate()
+        if self.transport_name in {"TCP", "TLS"}:
+            # A failed registrar can keep its socket open after a 503 or
+            # timeout. Retire that flow even when the next try needs to wait.
+            if self.reader is not None:
+                await self._detach_tcp_flow(self.reader)
+            if candidate is None:
+                return False
+            await self._connect_tcp(candidate=candidate)
+            return True
         if candidate is None:
             return False
         while not self.responses.empty():
             with contextlib.suppress(asyncio.QueueEmpty):
                 self.responses.get_nowait()
-        if self.transport_name in {"TCP", "TLS"}:
-            reader = self.reader
-            if reader is not None:
-                await self._detach_tcp_flow(reader, reason="registrar_failover")
-            await self._connect_tcp()
-            return True
         await self._connect_udp(refresh=False)
         return True
 
@@ -1197,7 +1215,7 @@ class SipTrunkClient:
         self,
         reader: asyncio.StreamReader,
         *,
-        reason: str,
+        reason: str | None = None,
     ) -> None:
         """Detach one failed TCP flow without destroying confirmed dialogs."""
 
@@ -1205,24 +1223,31 @@ class SipTrunkClient:
             return
         self.registered = False
         self._static_qualified = False
-        self.status_code = 0
-        self.status_reason = reason
-        self.notify_state_change()
+        # A peer can close immediately after a 503. The REGISTER already in
+        # progress owns failover and backoff, even if cleanup outlasts it.
+        wake_refresh = reason is not None and not self._refreshing
+        if reason is not None:
+            self.status_code = 0
+            self.status_reason = reason
+            self.notify_state_change()
         self._reader_ready.clear()
         writer = self.writer
         tx = self._tcp_writer
         self.reader = None
         self.writer = None
         self._tcp_writer = None
-        if tx is not None:
-            await tx.close()
-        if writer is not None and not writer.is_closing():
-            writer.close()
-            with contextlib.suppress(Exception):
-                await writer.wait_closed()
+        try:
+            if tx is not None:
+                await tx.close()
+        finally:
+            # Stop can cancel this task after it has taken the only writer.
+            if writer is not None and not writer.is_closing():
+                writer.close()
+                with contextlib.suppress(Exception):
+                    await writer.wait_closed()
         await self._cancel_request_tasks()
         await self._close_early_inbound_transactions("transport_closed")
-        if not self._stopped:
+        if wake_refresh and not self._stopped:
             self._refresh_wakeup.set()
 
     async def _cancel_request_tasks(self) -> None:
