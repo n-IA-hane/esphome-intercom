@@ -1137,6 +1137,7 @@ class SipServerDialogs:
                     request,
                 )
                 dialog.answer_sdp = answer_sdp
+                dialog.local_sdp_body = ""
                 dialog.install_invite(updated_invite)
                 dialog.peer_offer_sdp = request.body
                 dialog.local_sdp_session_version = next_sdp_version

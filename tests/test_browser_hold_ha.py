@@ -235,6 +235,9 @@ async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(
             direction = sdp.parse_sdp(request.body)["direction"]
             if direction == "sendonly":
                 direction = hold_answer
+            elif direction == "recvonly":
+                # The caller holds us. Some phones still answer sendrecv.
+                direction = "sendrecv" if hold_answer == "sendrecv" else "sendonly"
             # Our own offer may request feedback, but the PBX's re-INVITE
             # never offered NACK. Its answer cannot introduce that capability.
             answer = self.audio_sdp(self.old_port, 20).replace("a=sendrecv", f"a={direction}")
@@ -328,6 +331,14 @@ async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(
                 await refresh_held_call(lab, peer, listener, session, port)
             else:
                 assert port.can_send and port.can_receive
+        # The caller holds and resumes. Our refresh must follow both changes.
+        for sequence, offered, local in ((20, "sendonly", "recvonly"), (21, "sendrecv", "sendrecv")):
+            _, answer = await peer.offer(listener, sequence, offered)
+            assert answer.status_code == 200
+            refreshed = await owner._send_session_refresh(
+                session.call_id, owner.active_dialogs[session.call_id], "INVITE")
+            assert refreshed.status_code == 200 and session.live
+            assert owner.active_dialogs[session.call_id].invite.local_audio_direction == local
     finally:
         for unsubscribe in stream.subscriptions.values():
             unsubscribe()

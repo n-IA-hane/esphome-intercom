@@ -76,6 +76,8 @@ def local_hold_answer(offer: str, message: sip.SipMessage) -> sip.SipMessage:
             overrides[index] = "inactive"
         elif local["media"] == "audio" and local["direction"] == "sendonly":
             overrides[index] = "recvonly"
+        elif local["media"] == "audio" and local["direction"] == "recvonly":
+            overrides[index] = "sendonly"
     if not overrides:
         return message
     lines = []

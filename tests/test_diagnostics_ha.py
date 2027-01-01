@@ -35,7 +35,7 @@ async def test_download_redacts_the_number_plan_and_receptionist(phone_lab, load
         ("physical_phone", {"keys": [{"label": "private-key", "target": "private-target"}]}),
         ("assist", profile.as_data()),
         ("group", {"fallback": "private-main", "caller_label": "private-label",
-                   "queue_policy": {**dict.fromkeys(("fallback_full", "fallback_timeout", "fallback_no_agents",
+                   "queue_policy": {"agent_levels": [{"phone": "private-agent", "level": 1}], **dict.fromkeys(("fallback_full", "fallback_timeout", "fallback_no_agents",
                                        "fallback_disabled", "fallback_removed", "fallback_join_empty",
                                        "fallback_key"), "+12025550130"),
                                     "announcements": [{"event": "timeout", "text": "private-message"}]}}),

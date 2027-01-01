@@ -825,13 +825,15 @@ class SipTrunkClient:
                     self.responses.get_nowait()
             # Only failover within one REGISTER continues an existing list.
             # A new connection attempt must rediscover even a fixed-port host.
+            # The known server can answer while DNS is down or incomplete.
+            known = self._registrar_candidate if candidate is None else None
             if candidate is None:
                 try:
                     candidate = await self._resolve_registrar()
                 except OSError:
-                    # The known server can answer while DNS is down.
-                    if (candidate := self._registrar_candidate) is None:
+                    if known is None:
                         raise
+                    candidate, known = known, None
             while True:
                 host, port = candidate.addresses[0], candidate.port
                 try:
@@ -848,6 +850,7 @@ class SipTrunkClient:
                                 port,
                                 ssl=tls_context,
                                 server_hostname=self.registrar_host,
+                                ssl_shutdown_timeout=2.0,
                             )
                             if tls
                             else asyncio.open_connection(host, port)
@@ -858,7 +861,10 @@ class SipTrunkClient:
                 except (ConnectionError, OSError, TimeoutError):
                     candidate = await self._next_registrar_candidate()
                     if candidate is None:
-                        raise
+                        if known is None:
+                            raise
+                        candidate = self._registrar_candidate = known
+                        known = None
             if self._stopped:
                 writer.close()
                 with contextlib.suppress(Exception):

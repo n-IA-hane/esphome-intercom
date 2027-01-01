@@ -46,6 +46,7 @@ TO_REDACT = {
     "admin_username",
     "admin_password",
     "address",
+    "agent_levels",
     "advertise_host",
     "api_host",
     "base_url",

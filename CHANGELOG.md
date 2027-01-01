@@ -113,6 +113,10 @@
 - A call placed on hold from the card stays connected when the other phone
   or VoIP Stack renews the session. Audio and video stay on hold until you
   resume.
+- When the other side puts a call on hold and resumes it, a later session
+  renewal no longer removes the audio or ends the call.
+- A TCP or TLS line reconnects to its known server when a DNS lookup fails,
+  and a TLS line with a silent server stops without a long wait.
 - If a local mailbox answers an automation call, asking a question or waiting
   for a digit now returns without a reply. The automation can still leave a
   message or try the next person.

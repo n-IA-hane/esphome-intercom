@@ -185,14 +185,19 @@ async def test_one_failed_refresh_keeps_the_connection_of_a_live_call(stream_lin
         await trunk.stop()
 
 
-async def test_stream_reconnects_to_the_known_server_while_dns_is_down(stream_line, provider, monkeypatch):
+@pytest.mark.parametrize("fixed", [True, False], ids=["dns-down", "srv-lookup-fails"])
+async def test_stream_reconnects_to_the_known_server_while_dns_fails(stream_line, provider, monkeypatch, fixed):
     monkeypatch.setattr(sip_trunk, "_REGISTER_RETRY_INITIAL", 0.1)
     make_trunk, _, backup = stream_line
-    trunk = make_trunk(fixed=True)
+    trunk = make_trunk(fixed=fixed)
     try:
         await trunk.start()
         assert await trunk.wait_for_registration(timeout=2)
         provider.addresses.clear()
+        if not fixed:
+            provider.records.clear()
+            trunk.target_resolver._cache.clear()
+            provider.addresses["provider.example"] = "127.0.0.9"
         recovered = asyncio.Event()
         trunk.on_state_change = lambda: trunk.ready and recovered.set()
         backup.writer.close()
@@ -200,6 +205,19 @@ async def test_stream_reconnects_to_the_known_server_while_dns_is_down(stream_li
         assert [msg.method for msg in backup.requests] == ["REGISTER", "REGISTER"]
     finally:
         await trunk.stop()
+
+
+async def test_stop_does_not_wait_for_a_silent_server(stream_line):
+    make_trunk, _, backup = stream_line
+    trunk = make_trunk(fixed=True)
+    await trunk.start()
+    assert await trunk.wait_for_registration(timeout=2)
+    backup.writer.transport.pause_reading()
+    try:
+        async with asyncio.timeout(8):
+            await trunk.stop()
+    finally:
+        backup.writer.transport.abort()
 
 
 async def test_stream_retry_resolves_a_fixed_port_host_after_startup_failure(stream_line, provider, monkeypatch):
