@@ -146,3 +146,16 @@ def connected_callee_identity(registry: CallRegistry, session: CallSession, call
         return None
     display = connected_display_name(client)
     return (display, client.dialog.remote_uri) if display else None
+
+
+def shown_connected_identity(leg: CallLeg | None, client: SipCallClient, name: str, uri: str) -> tuple[str, str, str]:
+    """Return the party, URI and display name the other side may see.
+
+    The line of a linked contact's number echoes its digits. Show the owner with the
+    anonymous URI of RFC 3323 instead, in events as well as on the caller's phone.
+    """
+    selection = leg.selection if leg is not None else None
+    if selection is not None and selection.number_kind:
+        owner = selection.shown_destination
+        return owner, "sip:anonymous@anonymous.invalid", owner
+    return name, uri, connected_display_name(client)

@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from ...pbx.call.pending_route import PendingRoute
-from ...pbx.call.route_selection import RouteChoice
+from ...pbx.call.route_selection import DestinationSelection, RouteChoice
 
 from ...pbx.plan.directory import DirectoryService
 from ...pbx.plan.plan import PlanStep, StepKind
@@ -405,7 +405,8 @@ async def _async_originate_application_call(
     try:
         session = registry.upsert(
             call_id, state=CallState.CALLING.value if attempt else CallState.RINGING.value, owner='automation',
-            caller=source.display_name, callee=destination, route_kind='automation',
+            caller=source.display_name, route_kind='automation',
+            callee=DestinationSelection.shown_target(attempt.selection if attempt else None, destination),
             origin='automation', source_automation=source.id, direction="outgoing", ingress="extension",
             caller_name=source.display_name, caller_number=source.extension,
             dest_endpoint_id=attempt.endpoint_id if attempt else "",
@@ -459,7 +460,8 @@ async def _async_originate_application_call(
                 attach_leg(candidate)
                 session.configure_policy(application_ringing_owned=owns_ringing(candidate))
                 registry.transition(call_id, state=CallState.CONNECTING.value,
-                                    callee=target, dest_endpoint_id=candidate.endpoint_id,
+                                    callee=DestinationSelection.shown_target(candidate.selection, target),
+                                    dest_endpoint_id=candidate.endpoint_id,
                                     outbound_trunk_id=candidate.trunk_id or line,
                                     expected_generation=session.generation, expected_control=control)
             except BaseException:
@@ -547,7 +549,7 @@ async def _async_originate_application_call(
             fallback = RouteAbortContext(
                 registry, call_id, transition_resume=True, resume_owner='automation',
                 resume_control=session.control,
-                resume_state=CallState.CONNECTING.value, resume_callee=previous_destination,
+                resume_state=CallState.CONNECTING.value, resume_callee=session.callee,
                 resume_route_kind='automation', publish_resume=resume,
             )
             failure_policy = route.on_failure or 'terminate'

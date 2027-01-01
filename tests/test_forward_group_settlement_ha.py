@@ -134,7 +134,7 @@ async def test_superseded_queue_contact_does_not_count_as_missed(application, ma
     operation = SimpleNamespace(
         queue_offer=QueueOfferObserver(manager, ticket),
         runtime=ForwardRuntime(app.hass, {}, "127.0.0.1", None, None, None),
-        plan=SimpleNamespace(destination="1002", decision=RouteDecision(RouteAction.GROUP)),
+        plan=SimpleNamespace(destination="1002", shown_destination="1002", decision=RouteDecision(RouteAction.GROUP)),
     )
     group = ForwardGroup(operation)
     group.dial_attempt = SimpleNamespace(offers=DocumentOffers(current=None))

@@ -34,6 +34,7 @@ class DestinationSelection:
     queue_exit_reason: str = ""
     follow_account_forwarding: bool = True
     number_kind: str = ""
+    number_owner: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "destination", str(self.destination or "").strip())
@@ -44,6 +45,11 @@ class DestinationSelection:
     def history_destination(self) -> str:
         """Keep a linked contact's number out of public route history."""
         return self.number_kind or self.destination
+
+    @property
+    def shown_destination(self) -> str:
+        """Name the person of a linked number. Its digits belong to the dialed line only."""
+        return self.number_owner or self.history_destination
 
     @property
     def from_keypad(self) -> bool:
@@ -64,14 +70,21 @@ class DestinationSelection:
 
     @classmethod
     def configured(cls, destination: str, *, queue_id: str = "", queue_exit_reason: str = "",
-                   number_kind: str = "") -> DestinationSelection:
+                   number_kind: str = "", number_owner: str = "") -> DestinationSelection:
         return cls(destination, DestinationSource.CONFIGURATION, queue_id=queue_id,
-                   queue_exit_reason=queue_exit_reason, number_kind=number_kind)
+                   queue_exit_reason=queue_exit_reason, number_kind=number_kind,
+                   number_owner=number_owner if number_kind else "")
 
     def redirected(self, destination: str) -> DestinationSelection:
         """A remote redirect retains the authority of the original selection."""
-        return replace(self, destination=destination,
-                       number_kind=self.number_kind if destination == self.destination else "")
+        linked = destination == self.destination
+        return replace(self, destination=destination, number_kind=self.number_kind if linked else "",
+                       number_owner=self.number_owner if linked else "")
+
+    @staticmethod
+    def shown_target(selection: DestinationSelection | None, target: str) -> str:
+        """Label a resolved target without publishing the digits of a linked number."""
+        return selection.shown_destination if selection is not None and selection.number_kind else target
 
     def require_destination(self, destination: str) -> DestinationSelection:
         if self.destination != str(destination or "").strip():

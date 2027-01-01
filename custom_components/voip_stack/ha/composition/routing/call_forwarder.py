@@ -663,7 +663,7 @@ class _ForwardAdmission:
         if not self.forward_announced:
             selection = plan.selection
             session.record_activity(CallActivityKind.FORWARDING,
-                destination=plan.destination, source="automation",
+                destination=plan.shown_destination, source="automation",
                 queue_id=selection.queue_id if selection else "",
                 queue_exit_reason=selection.queue_exit_reason if selection else "")
         if plan.decision.trunk_id:

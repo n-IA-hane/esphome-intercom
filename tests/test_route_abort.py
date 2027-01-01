@@ -299,7 +299,7 @@ async def replace_abort_owner(env, session, replacement):
         source = ForwardSource(session, session.legs[session.call_id].driver,
             SimpleNamespace(invite=invite), control)
         entry = RosterEntry("successor-group", name="Successor group")
-        plan = SimpleNamespace(destination=entry.name, account=None, selection=None,
+        plan = SimpleNamespace(destination=entry.name, shown_destination=entry.name, account=None, selection=None,
             decision=RouteDecision(RouteAction.GROUP, entry=entry))
         runtime = SimpleNamespace(hass=env.hass)
         request = ForwardRequest(call_id=session.call_id, selection=DestinationSelection(entry.name),

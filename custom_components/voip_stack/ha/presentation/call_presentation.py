@@ -24,7 +24,9 @@ from ...drivers.ws.browser_media_descriptor import browser_media_descriptor
 from ...pbx.call.activity import CallActivityKind
 from ...core.audio_format import AudioFormat
 from ...core.media.bridge import plan_browser_audio
-from ...drivers.sip.dialog_observations import SipClientObservation, connected_display_name, observed_call_contract
+from ...drivers.sip.dialog_observations import (
+    SipClientObservation, connected_display_name, observed_call_contract, shown_connected_identity,
+)
 from ..runtime.counterpart_display import counterpart_display
 from ...pbx.call.phases import LegKind, LegPhase, SessionPhase
 from ...pbx.call.media import AcceptedLegMedia, MediaDirection
@@ -262,7 +264,8 @@ def media_details(runtime, session, endpoint_id="", *, document_id="", leg_id=""
         signaling = SipClientObservation.capture(client)
         details.update(sip_status_code=signaling.status, sip_transport=signaling.transport)
         if signaling.remote_uri is not None:
-            details["sip_uri"] = signaling.remote_uri
+            leg = sip_calls.client_leg_for(registry, client, call_id=session.call_id)
+            details["sip_uri"] = shown_connected_identity(leg, client, "", signaling.remote_uri)[1]
         elif session.early_media_active:
             details["early_media"] = True
     status = int(details.get("sip_status_code") or 0)

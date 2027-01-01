@@ -100,7 +100,7 @@ class BridgeMediaUpdateBinder:
         self, client, relay, *, source_call_id, source_client, media_callback,
     ) -> tuple[Callable[[str, str], None], Callable[[], None]]:
         """Relay accepted peer identity through the same call and dialog owners."""
-        from .dialog_observations import connected_display_name
+        from .dialog_observations import connected_display_name, shown_connected_identity
 
         registry = self.registry
         session = registry.get_session(source_call_id)
@@ -156,7 +156,8 @@ class BridgeMediaUpdateBinder:
                 uri = str(sip.parse_sip_uri(connected_uri))
             except (TypeError, ValueError, sip.SipError):
                 return
-            name = connected_display_name(client)
+            connected_party, uri, name = shown_connected_identity(
+                sip_calls.client_leg_for(registry, client, call_id=session.call_id), client, connected_party, uri)
             session.update_metadata(connected_party=connected_party, connected_uri=uri,
                                     connected_endpoint_id=(session.participants.dest_endpoint_id
                                                            or session.participants.target_endpoint_id),

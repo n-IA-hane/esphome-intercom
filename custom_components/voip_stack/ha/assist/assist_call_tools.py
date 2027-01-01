@@ -271,7 +271,8 @@ class CurrentCallTool(Tool):
                     route = resolve_ha_router(destination, entries, trunk_ready=False)
                 else:
                     external = trunk
-                    selection = DestinationSelection.configured(destination, number_kind="mobile" if contact.kind == "mobile" else "")
+                    selection = DestinationSelection.configured(
+                        destination, number_kind="mobile" if contact.kind == "mobile" else "", number_owner=contact.name)
             if approved is not None:
                 # The profile controls direct account offers only. Reuse this
                 # exact choice for the tool check and every PBX admission.

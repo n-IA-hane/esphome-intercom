@@ -26,6 +26,7 @@ def linked_number_resolver(hass, inherited=""):
             return RouteDecision(RouteAction.REJECT, refusal=TerminalReason.FORBIDDEN)
         trunk = select_call_trunk(hass, inherited=inherited, endpoint_id=endpoint_id)
         decision = explicit_trunk_route(linked.number, [], trunk.identity, trunk_ready=trunk.available)
-        return replace(decision, selection=DestinationSelection.configured(linked.number, number_kind=linked.kind))
+        return replace(decision, selection=DestinationSelection.configured(
+            linked.number, number_kind=linked.kind, number_owner=linked.owner))
 
     return resolve

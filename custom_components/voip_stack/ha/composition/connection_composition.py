@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from ...core.media.connection import ConnectionMediaPlan
-from ...drivers.sip.dialog_observations import connected_display_name
+from ...drivers.sip.dialog_observations import shown_connected_identity
 from ...core.transactions import on_rollback, preserve
 from ...pbx.call.session import MediaObservation, SessionHandoff
 from ..media.media_connections import PreparedMediaConnection
@@ -37,9 +37,10 @@ def _bind_port_signaling(driver, peer, connection, prepared, side, *, has_docume
         # Identity belongs to the exact accepted PCM token. An obsolete route
         # cannot update a new document or reclaim a released account claim.
         with driver.registry.state_operation():
+            name, uri, display_name = shown_connected_identity(driver.leg, driver.client, name, uri)
             session.update_metadata(connected_party=name, connected_uri=uri,
                 connected_endpoint_id=session.participants.dest_endpoint_id or session.participants.target_endpoint_id,
-                connected_display_name=connected_display_name(driver.client))
+                connected_display_name=display_name)
             previous = peer.leg.media_observation
             preserve(peer.leg, "media_observation")
             peer.leg.media_observation = (replace(previous, method="UPDATE") if previous is not None

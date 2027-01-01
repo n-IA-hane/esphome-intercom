@@ -68,7 +68,7 @@ class ForwardGroup:
         if self.entry is None:
             from ....pbx.plan.roster import RosterEntry
             self.entry = RosterEntry(operation.plan.destination, name=operation.plan.destination)
-        self.callee = operation.plan.destination
+        self.callee = operation.plan.shown_destination
         if operation.plan.decision.action is RouteAction.GROUP and operation.plan.decision.account is None:
             self.callee = self.entry.display_name
         self.candidates = GroupCandidates()

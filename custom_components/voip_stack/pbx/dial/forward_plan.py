@@ -46,6 +46,11 @@ class ForwardPlan:
     selection: DestinationSelection | None = None
 
     @property
+    def shown_destination(self) -> str:
+        """The label for events, entities and phones, never a linked contact's number."""
+        return self.selection.shown_destination if self.selection is not None else self.destination
+
+    @property
     def policy_endpoint_id(self) -> str:
         """Identify the account whose forwarding rules may handle a failed offer."""
         if self.selection is not None and not self.selection.follow_account_forwarding:
@@ -140,7 +145,8 @@ class ForwardAdmission[Membership = object]:
         """Translate an ordinary forward command and return the accepted Call-owned task."""
         destination = destination.strip()
         if configured_number and (selection is None
-                or selection != DestinationSelection.configured(destination, number_kind=selection.number_kind)
+                or selection != DestinationSelection.configured(
+                    destination, number_kind=selection.number_kind, number_owner=selection.number_owner)
                 or not destination.removeprefix("+").isascii() or not destination.removeprefix("+").isdigit()):
             raise ValueError("A configured external number must be a literal number")
         request: ForwardRequest[Membership] = ForwardRequest(

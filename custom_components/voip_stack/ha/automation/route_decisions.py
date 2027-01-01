@@ -318,7 +318,7 @@ def set_pending_route_decision(hass: HomeAssistant, data: dict, *, selection=Non
             registry.transition(
                 call_id,
                 state=CallState.CONNECTING.value,
-                callee=destination,
+                callee=DestinationSelection.shown_target(choice.selection, destination),
                 expected_revision=session.revision,
                 expected_control=session.control,
             )

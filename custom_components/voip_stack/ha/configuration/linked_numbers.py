@@ -16,6 +16,7 @@ class LinkedNumber(NamedTuple):
     kind: str
     raw: str
     private: bool
+    owner: str
 
 
 def linked_numbers(entry, runtime, subentry_id):
@@ -36,7 +37,8 @@ def linked_numbers(entry, runtime, subentry_id):
                 and normalize_number(row.raw, region)):
             # The public type is safe in call results and history. It never carries the digits.
             result[row.number_id] = LinkedNumber(
-                row.number_id, dialable(row.raw), PersonRoute.of(row.label).value, row.raw.strip(), row.private)
+                row.number_id, dialable(row.raw), PersonRoute.of(row.label).value, row.raw.strip(), row.private,
+                owner.display_name())
     return result
 
 

@@ -7,6 +7,7 @@ import socket
 from types import SimpleNamespace
 
 import pytest
+from homeassistant.const import MATCH_ALL
 from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
@@ -244,7 +245,7 @@ async def test_external_group_winner_is_not_a_local_account(trunks):
         await finish(trunks, context, result)
 
 
-@pytest.mark.parametrize("slot", ["unavailable", "no_answer"])
+@pytest.mark.parametrize("slot", ["always", "unavailable", "no_answer"])
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_mobile_diversion_omits_the_private_number(trunks, book_lab, slot):
     lab = book_lab
@@ -262,10 +263,15 @@ async def test_mobile_diversion_omits_the_private_number(trunks, book_lab, slot)
         }))
     lab.phones[1].auto_answer = False
     context = Context()
+    published = []
+    lab.hass.bus.async_listen(MATCH_ALL, lambda event: published.append((event.event_type, repr(event.data))))
     result = await asyncio.wait_for(dial(lab, context, destination="bedroom1", return_result=True), 6)
     assert (result["status"], result["answer_type"]) == ("answered", "mobile")
     assert result["answered_by"] == ""
     assert "3331234567" not in str(result)
+    await lab.hass.async_block_till_done()
+    assert lab.calls.get_session(result["call_id"]).callee == "Sample"
+    assert not [name for name, data in published if "3331234567" in data]
     assert len(lab.phones[1].invites) == int(slot == "no_answer")
     assert sip.parse_sip_uri(lab.phones[0].invites[-1].uri).user == "+393331234567"
     await finish(lab, context, result)

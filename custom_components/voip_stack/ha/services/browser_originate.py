@@ -279,11 +279,13 @@ async def _async_start_browser_route(call, resolved, *, endpoint_id, browser_end
     registry, route = _call_registry(hass), resolved.route
     session = registry.upsert(resolved.routing_call_id or make_call_id("ha"),
         state=CallState.CONNECTING, owner="router", caller=resolved.local_name,
-        callee=route.entry.display_name if route.entry is not None else resolved.target,
+        callee=route.entry.display_name if route.entry is not None
+            else DestinationSelection.shown_target(route.selection, resolved.target),
         route_kind=route.action.value, endpoint_id=endpoint_id, source_endpoint_id=endpoint_id,
         session_device_id=resolved.source_device_id, caller_name=resolved.local_name,
         caller_number=browser_endpoint.extension or browser_endpoint.username,
-        called_number=resolved.target, direction="outgoing", dialed_target=resolved.dialed_target,
+        called_number=DestinationSelection.shown_target(route.selection, resolved.target),
+        direction="outgoing", dialed_target=resolved.dialed_target,
         outbound_trunk_id=resolved.trunk_selection.identity)
     session.set_routing(
         origin=CallOrigin(

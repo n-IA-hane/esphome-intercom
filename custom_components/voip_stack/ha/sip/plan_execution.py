@@ -122,7 +122,8 @@ async def execute_sip_route(
     answered = bool(preanswered and preanswered.get("final_response_sent"))
     session = registry.upsert(invite.call_id,
         state="in_call" if answered else "ringing", owner="router",
-        caller=invite.caller, callee=decision.entry.display_name if decision.entry else decision.target,
+        caller=invite.caller, callee=decision.entry.display_name if decision.entry
+            else DestinationSelection.shown_target(selection, decision.target),
         route_kind=decision.action.value,
         source_endpoint_id=source_id)
     session.set_routing(origin=origin, permissions=permissions)

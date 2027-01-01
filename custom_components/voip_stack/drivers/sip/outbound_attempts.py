@@ -80,8 +80,9 @@ class OutboundLeg:
         leg = client_leg_for(dial.session.state_runtime, self.client, call_id=dial.session.call_id)
         if leg is None or leg.driver is None:
             return None
-        name = self.member
-        if present is not None:
+        # The line echoes the digits of a linked number. Its owner is the public name.
+        name = DestinationSelection.shown_target(leg.selection, self.member)
+        if present is not None and name == self.member:
             name = present(self.client.connected_party, fallback=self.member,
                            display_name=connected_display_name(self.client))
 
