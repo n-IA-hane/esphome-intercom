@@ -32,8 +32,8 @@
           "assist_endpoint_enabled": "Adiciona uma extensão SIP atendida diretamente por uma pipeline do Home Assistant Assist. Não é necessária outra integração VoIP nem outro listener SIP.",
           "experimental_sip_video": "Permite vídeo opcional para dispositivos e rotas compatíveis. H.264, VP8 e JPEG no navegador exigem um contexto seguro e um navegador compatível. No ESP, o suporte depende do dispositivo e do perfil de codec configurados: perfis S3 com tela compatíveis recebem JPEG; perfis P4 podem usar JPEG ou H.264. Perfis somente de áudio ou somente de câmera mantêm seus respectivos limites.",
           "sip_registrar_enabled": "Aceita REGISTER de endpoints SIP locais, como telefones VoIP, Zoiper, Linphone ou baresip, usando contas gerenciadas pelos serviços do VoIP Stack.",
-          "default_ringing_timeout": "Seconds for future calls that inherit the PBX policy. Initially filled with 120 and stored as ordinary configuration. Zero means unlimited. Account and per-call overrides take precedence; active calls keep their current deadline.",
-          "trunk_enabled": "Show provider/PBX trunk settings. When disabled, no trunk registration or external route starts.",
+          "default_ringing_timeout": "Tempo de toque, em segundos, para novas chamadas que herdam a configuração do PBX. O valor inicial é 120. Zero significa sem limite. Os tempos definidos na conta ou na chamada têm prioridade. As chamadas ativas mantêm o prazo atual.",
+          "trunk_enabled": "Mostra as configurações do tronco do provedor ou PBX. Quando a opção está desativada, o tronco não é registrado e as chamadas externas não passam por ele.",
           "assist_max_calls": "Total de 1 a 16 para todas as recepcionistas. O VoIP Stack não limita as chamadas para assistentes internos."
         },
         "sections": {
@@ -55,21 +55,21 @@
               "voicemail_menu_setup_timeout": "Preparação do menu da caixa postal",
               "voicemail_greeting_timeout": "Preparação e saudação da caixa postal",
               "conference_sip_ringing_timeout": "Toque dos participantes SIP da conferência",
-              "registrar_auth_failure_threshold": "Failed authentication attempts before blocking",
-              "registrar_auth_failure_window": "Authentication observation window (seconds)",
-              "registrar_auth_block_duration": "Authentication block duration (seconds)",
-              "registrar_min_expires": "Minimum registration lifetime (seconds)",
-              "registrar_max_expires": "Maximum registration lifetime (seconds)",
-              "registrar_contact_limit": "Maximum registered Contacts per account",
+              "registrar_auth_failure_threshold": "Falhas de autenticação antes do bloqueio",
+              "registrar_auth_failure_window": "Janela de falhas de autenticação (segundos)",
+              "registrar_auth_block_duration": "Duração do bloqueio de autenticação (segundos)",
+              "registrar_min_expires": "Validade mínima do registro (segundos)",
+              "registrar_max_expires": "Validade máxima do registro (segundos)",
+              "registrar_contact_limit": "Máximo de contatos registrados por conta",
               "sip_public_host": "Endereço público para telefones SIP externos",
               "sip_public_dns": "Servidor DNS para o endereço público",
               "sip_ipv6_address": "Endereço IPv6 local para SIP (experimental)",
               "sip_local_networks": "Redes locais adicionais para telefones SIP",
-              "audio_rtcp_min_interval": "Minimum audio RTCP interval",
-              "local_redirect_max_hops": "Maximum local redirect hops"
+              "audio_rtcp_min_interval": "Intervalo mínimo de RTCP de áudio",
+              "local_redirect_max_hops": "Número máximo de redirecionamentos locais"
             },
             "data_description": {
-              "conference_sip_ringing_timeout": "0 removes the member answer deadline; SIP protocol timers remain active.",
+              "conference_sip_ringing_timeout": "0 remove o prazo de atendimento dos participantes. Os temporizadores do protocolo SIP continuam ativos.",
               "sip_invite_timeout": "Tempo em segundos até que o telefone sinalize o toque ou o andamento da chamada (1 a 32, padrão 8). Vale para contas e grupos. O limite mais curto tem prioridade. Quando o telefone começa a tocar, valem os limites da chamada e da etapa atual.",
               "contact_step_timeout": "Tempo para cada prioridade de registro SIP antes de tentar a próxima. O limite total de toque continua valendo.",
               "media_timeout": "Duração máxima de uma ação de reprodução ou fala quando seu tempo limite é omitido.",
@@ -88,7 +88,7 @@
               "sip_public_dns": "Se o DNS local retornar um endereço da rede interna para o nome de host DDNS, informe o endereço IPv4/IPv6 de um servidor DNS que retorne o endereço público. Deixe em branco para usar o DNS do sistema.",
               "sip_ipv6_address": "Informe um endereço IPv6 estável do Home Assistant. Deixe em branco para usar apenas IPv4. No firewall IPv6 permita chamadas e mídia somente das redes desejadas.",
               "sip_local_networks": "Os telefones nessas redes usam o endereço local do Home Assistant. Adicione uma rede IPv4/IPv6 por entrada no formato CIDR, por exemplo 10.20.0.0/16. Esta configuração não concede acesso.",
-              "local_redirect_max_hops": "Limit redirects to verified local accounts. Remote trunk redirects remain rejected."
+              "local_redirect_max_hops": "Limita o número de redirecionamentos para contas locais verificadas. Os redirecionamentos vindos do lado remoto dos troncos continuam sendo recusados."
             }
           },
           "network": {
@@ -104,7 +104,7 @@
               "sip_port": "Porta de escuta do endpoint SIP do Home Assistant. O Home Assistant aceita sinalização SIP por UDP e TCP nessa porta.",
               "rtp_port": "Porta UDP base de RTP para mídia e retransmissões do Home Assistant.",
               "advertise_host": "Substituição opcional publicada nas agendas telefônicas dos ESPs. Use quando o Home Assistant estiver atrás de roteamento, NAT, LXC, VPN ou múltiplas sub-redes e o endereço anunciado automaticamente não puder ser alcançado pelos ESPs.",
-              "max_dialog_subscription_expires": "Maximum dialog/BLF lease, from 60 to 3600 seconds. The initial value remains 60. Longer leases reduce periodic renewals; state changes still notify immediately. A shorter phone request is honored. SIP registration expiry is separate."
+              "max_dialog_subscription_expires": "Duração máxima da assinatura de diálogo/BLF, de 60 a 3600 segundos. O valor inicial é 60. Durações maiores reduzem as renovações periódicas. As mudanças de estado continuam sendo notificadas imediatamente. Se o telefone solicitar uma duração menor, ela será respeitada. A validade do registro SIP é independente."
             }
           },
           "diagnostics": {
@@ -334,8 +334,8 @@
           "inherit_ringing_timeout": "Herdar o tempo de toque do PBX"
         },
         "data_description": {
-          "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-          "return_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently. An explicit return value overrides the destination account and PBX, including 0 for unlimited; inheritance uses those parent settings.",
+          "inherit_ringing_timeout": "Usa o valor do PBX quando a chamada não tem um tempo próprio. Desative a herança para definir uma duração, inclusive 0 para toque sem limite.",
+          "return_timeout": "Segundos até a ação de chamada não atendida quando a herança está desativada. Zero significa sem limite. O destino por falta de resposta pode ser configurado separadamente. Um valor definido aqui tem prioridade sobre a conta de destino e o PBX, inclusive 0 para toque sem limite. Com a herança, valem as configurações deles.",
           "timeout": "Zero significa sem limite."
         }
       },
@@ -350,7 +350,7 @@
           "voicemail_transcription": "Transcrição do correio de voz",
           "phone_services": "Diretório LDAP",
           "phone_provisioning": "Descoberta e provisionamento de telefones",
-          "esphome_enrollment": "Re-enroll an ESPHome phone"
+          "esphome_enrollment": "Associar novamente um telefone ESPHome"
         }
       },
       "phone_services": {
@@ -372,24 +372,24 @@
         "description": "A descoberta mostra os telefones no Home Assistant. Ative o provisionamento separadamente para baixar perfis e configurar os telefones que escolher gerenciar.",
         "data": {
           "discovery_enabled": "Descobrir telefones SIP na rede local",
-          "enabled": "Enable physical phone provisioning",
-          "base_url": "Home Assistant URL for phones",
-          "allow_insecure_http": "Allow HTTP on a trusted local network"
+          "enabled": "Ativar provisionamento de telefones físicos",
+          "base_url": "URL do Home Assistant para os telefones",
+          "allow_insecure_http": "Permitir HTTP em uma rede local confiável"
         },
         "data_description": {
-          "base_url": "Optional. Leave blank to use the configured Home Assistant URL. Use HTTPS unless the phones require local HTTP."
+          "base_url": "Opcional. Deixe em branco para usar a URL configurada no Home Assistant. Use HTTPS, a menos que os telefones exijam HTTP local."
         }
       },
       "phone_discovered": {
-        "title": "Discovered phone: {name}",
+        "title": "Telefone descoberto: {name}",
         "description": "O Home Assistant detectou este telefone em {host} (MAC {mac}). Você pode ignorá-lo ou deixá-lo aqui. Para configurá-lo automaticamente, ative o provisionamento e escolha o modelo exato. Se o modelo não aparecer, configure a conta SIP no próprio telefone."
       },
       "phone_user": {
-        "title": "Physical phone",
+        "title": "Telefone físico",
         "description": "Escolha o modelo do telefone. Você pode vincular a primeira conta SIP agora ou depois.",
         "data": {
-          "name": "Name",
-          "mac": "MAC address",
+          "name": "Nome",
+          "mac": "Endereço MAC",
           "profile_id": "Modelo do telefone",
           "yealink_check_sync": "Solicitar atualização do Yealink ao salvar",
           "update_profile": "Atualizar as instruções de configuração deste modelo",
@@ -404,18 +404,18 @@
         },
         "sections": {
           "advanced": {
-            "name": "Administration and preferences",
+            "name": "Administração e preferências",
             "data": {
               "host": "Nome de host ou endereço IP fixo (opcional)",
-              "area_id": "Area",
-              "follow_ha_language": "Follow Home Assistant language",
-              "enabled": "Enabled",
+              "area_id": "Área",
+              "follow_ha_language": "Seguir o idioma do Home Assistant",
+              "enabled": "Ativado",
               "admin_username": "Usuário da interface web do fabricante (opcional)",
               "admin_password": "Senha da interface web do fabricante"
             },
             "data_description": {
               "host": "Nome de host ou endereço IP fixo opcional deste telefone. Deixe em branco se o endereço for atribuído por DHCP.",
-              "follow_ha_language": "Only language values supported by this profile are generated. Unmanaged phone settings are preserved.",
+              "follow_ha_language": "São gerados somente os valores de idioma compatíveis com este perfil. As configurações não gerenciadas do telefone são preservadas.",
               "admin_username": "Nome de usuário da interface web do fabricante, usado apenas para enviar atualizações de configuração em modelos compatíveis. A descoberta não exige credenciais. Apague o nome de usuário para remover as credenciais salvas.",
               "admin_password": "Senha da interface web do fabricante, usada apenas para enviar atualizações de configuração em modelos compatíveis. Deixe em branco para manter a senha salva. Essas credenciais não são necessárias para a descoberta e nunca são incluídas no arquivo de configuração do telefone."
             }
@@ -423,10 +423,10 @@
         }
       },
       "phone_language": {
-        "title": "Phone language override",
-        "description": "Choose a language supported by the selected profile. This explicit override stops following the Home Assistant language.",
+        "title": "Idioma alternativo do telefone",
+        "description": "Escolha um idioma compatível com o perfil selecionado. Com esta escolha, o telefone deixa de seguir o idioma do Home Assistant.",
         "data": {
-          "language": "Supported language"
+          "language": "Idioma compatível"
         }
       },
       "phone_quick_preview": {
@@ -437,11 +437,11 @@
         }
       },
       "phone_bindings": {
-        "title": "Lines and programmable keys",
+        "title": "Linhas e teclas programáveis",
         "description": "Linhas SIP disponíveis ({max_lines}) e teclas programáveis ({max_keys}) para este perfil.",
         "data": {
-          "lines": "SIP lines",
-          "keys": "Programmable keys"
+          "lines": "Linhas SIP",
+          "keys": "Teclas programáveis"
         },
         "sections": {
           "line": {
@@ -472,7 +472,7 @@
       },
       "phone_account": {
         "title": "Conta SIP",
-        "description": "Use the existing PBX account editor. The new account stays in this draft until the complete physical phone configuration is confirmed.",
+        "description": "Use o editor de contas do PBX. A nova conta permanece neste rascunho até que a configuração completa do telefone físico seja confirmada.",
         "data": {
           "name": "Nome da linha",
           "extension": "Ramal",
@@ -589,10 +589,10 @@
         }
       },
       "esphome_enrollment": {
-        "title": "Re-enroll an ESPHome phone",
-        "description": "Choose the ESPHome device whose managed SIP account was removed. VoIP Stack creates a new account from its native name and associates it with the existing hardware device.",
+        "title": "Associar novamente um telefone ESPHome",
+        "description": "Escolha o dispositivo ESPHome cuja conta SIP gerenciada foi removida. O VoIP Stack cria uma nova conta com o nome do dispositivo definido no ESPHome e a associa ao mesmo hardware.",
         "data": {
-          "device_id": "ESPHome phone"
+          "device_id": "Telefone ESPHome"
         }
       },
       "did_preview": {
@@ -636,38 +636,38 @@
       "phone_service_base_dn_invalid": "Informe um DN base LDAP válido.",
       "phone_service_certificate_required": "Forneça o certificado e a chave privada para TLS.",
       "phone_service_configuration": "Configuração LDAP inválida.",
-      "trunk_media_nat_invalid": "Choose auto, direct or manual.",
-      "trunk_did_invalid": "Invalid called-number source or prefix rules.",
-      "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
+      "trunk_media_nat_invalid": "Escolha Automático, Direto ou Manual.",
+      "trunk_did_invalid": "Origem do número chamado ou regras de prefixo inválidas.",
+      "phone_catalog_unavailable": "O catálogo verificado de perfis de telefone está indisponível. Tente novamente mais tarde.",
       "phone_provisioning_url_invalid": "Insira uma URL HTTP ou HTTPS válida, sem credenciais incorporadas, parâmetros de consulta ou fragmento. HTTP exige consentimento explícito para uso na rede local.",
       "phone_provisioning_url_unavailable": "Nenhuma URL automática de provisionamento está disponível. Configure uma URL HTTPS do Home Assistant, insira uma URL HTTPS acessível pelo telefone ou permita explicitamente HTTP na rede local.",
-      "phone_name_required": "A phone name is required.",
+      "phone_name_required": "O nome do telefone é obrigatório.",
       "phone_username_invalid": "Insira um nome de usuário SIP sem quebras de linha ou caracteres de controle. Espaços são permitidos.",
-      "phone_password_required": "A SIP password is required.",
+      "phone_password_required": "A senha SIP é obrigatória.",
       "phone_forward_target_required": "Selecione um destino para esta regra.",
-      "phone_alias_conflict": "The name, extension or username is already used by another phone.",
-      "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
-      "invalid_phone_mac": "Enter twelve hexadecimal MAC digits, with optional colons or hyphens.",
-      "invalid_phone_profile": "Choose a supported phone profile and enter a name.",
-      "invalid_phone_host": "Enter only a hostname or IP address.",
-      "invalid_phone_person": "Select a person entity.",
-      "invalid_phone_bindings": "Check the line and key positions and their references.",
-      "invalid_phone_line": "Each line needs a unique position and an existing SIP account.",
-      "invalid_phone_key": "Each key needs a unique position and an included line.",
+      "phone_alias_conflict": "O nome, o ramal ou o nome de usuário já é usado por outro telefone.",
+      "mailbox_removal_failed": "Não foi possível excluir a caixa postal. Restaure o acesso à pasta de mídia e tente novamente.",
+      "invalid_phone_mac": "Informe os doze dígitos hexadecimais do MAC, com dois-pontos ou hifens opcionais.",
+      "invalid_phone_profile": "Escolha um perfil de telefone compatível e informe um nome.",
+      "invalid_phone_host": "Informe somente um nome de host ou endereço IP.",
+      "invalid_phone_person": "Selecione uma entidade de pessoa.",
+      "invalid_phone_bindings": "Verifique as posições das linhas e teclas e suas referências.",
+      "invalid_phone_line": "Cada linha precisa de uma posição única e de uma conta SIP existente.",
+      "invalid_phone_key": "Cada tecla precisa de uma posição única e de uma das linhas adicionadas.",
       "phone_key_line_required": "Configure uma conta SIP neste telefone antes de adicionar uma tecla. Se houver várias contas configuradas, escolha qual delas a tecla deve usar.",
-      "invalid_phone_transport": "Choose UDP, TCP or TLS.",
-      "phone_mac_exists": "This MAC address already belongs to a configured physical phone.",
-      "phone_profile_not_ready": "This profile is not ready for provisioning. Choose another profile.",
-      "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
-      "phone_line_unsupported": "The line position exceeds this profile projection or is duplicated.",
-      "phone_sip_account_required": "Bind each line to an existing SIP account.",
-      "phone_key_unsupported": "This position or key function is unsupported by the selected profile.",
-      "phone_queue_membership_required": "The selected line must belong to that queue.",
+      "invalid_phone_transport": "Escolha UDP, TCP ou TLS.",
+      "phone_mac_exists": "Este endereço MAC já pertence a um telefone físico configurado.",
+      "phone_profile_not_ready": "Este perfil não está pronto para o provisionamento. Escolha outro perfil.",
+      "phone_language_unsupported": "O idioma solicitado não é compatível. Escolha um idioma alternativo compatível.",
+      "phone_line_unsupported": "A posição da linha excede o limite deste perfil ou está duplicada.",
+      "phone_sip_account_required": "Associe cada linha a uma conta SIP existente.",
+      "phone_key_unsupported": "Esta posição ou função de tecla não é compatível com o perfil selecionado.",
+      "phone_queue_membership_required": "A linha selecionada deve pertencer a essa fila.",
       "invalid_phone_key_target": "Para discagem rápida, escolha um destino da agenda que possa receber chamadas ou digite um número compatível. Para monitorar o estado do telefone (BLF), escolha um telefone. Para teclas de fila ou estacionamento de chamadas, selecione a função correspondente.",
-      "invalid_parking_target": "Enter a valid parking destination.",
-      "phone_key_target_too_long": "No complete dial target fits this key. Choose a shorter extension.",
-      "phone_key_label_too_long": "The key label exceeds the profile byte limit. Shorten it.",
-      "invalid_phone_configuration": "Check the phone configuration and selected references.",
+      "invalid_parking_target": "Informe um destino de estacionamento válido.",
+      "phone_key_target_too_long": "O destino completo a discar não cabe nesta tecla. Escolha um ramal mais curto.",
+      "phone_key_label_too_long": "O rótulo da tecla excede o limite de bytes do perfil. Use um rótulo mais curto.",
+      "invalid_phone_configuration": "Verifique a configuração do telefone e as referências selecionadas.",
       "phone_clear_keys_unsupported": "Este perfil não tem um comando verificado para remover as teclas gerenciadas. A alteração não foi salva. Atualize o perfil quando o suporte estiver disponível.",
       "phone_disable_lines_unsupported": "Este perfil não tem um comando verificado para desativar as linhas gerenciadas. A alteração não foi salva. Atualize o perfil quando o suporte estiver disponível.",
       "phone_owned_mac_change_unsupported": "Este telefone já tem posições gerenciadas. Para um endereço MAC diferente, adicione outro telefone físico.",
@@ -676,18 +676,18 @@
       "phone_line_occupied": "Esta linha física já está atribuída a outra conta.",
       "phone_line_has_keys": "Reatribua ou remova as teclas que usam esta linha antes de remover a associação.",
       "phone_ldap_mode_unsupported": "Este perfil de telefone não oferece suporte ao modo de conexão LDAP configurado.",
-      "invalid_phone_key_order": "Choose each existing key exactly once.",
-      "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone.",
+      "invalid_phone_key_order": "Escolha cada tecla existente exatamente uma vez.",
+      "invalid_phone_admin_credentials": "Informe credenciais administrativas válidas para este telefone.",
       "phone_provisioning_disabled": "O provisionamento está desativado. Ative-o em VoIP Stack > Reconfigurar > Descoberta e provisionamento de telefones e volte aqui.",
-      "managed_esphome_missing": "Select a connected ESPHome phone whose managed SIP account was removed.",
-      "phone_policy_invalid": "Choose a ringing time from 0 to 3600 seconds. Zero means unlimited.",
-      "subscription_expiry_invalid": "Choose a whole number from 60 to 3600 seconds for the BLF lease.",
+      "managed_esphome_missing": "Selecione um telefone ESPHome conectado cuja conta SIP gerenciada foi removida.",
+      "phone_policy_invalid": "Escolha um tempo de toque de 0 a 3600 segundos. Zero significa sem limite.",
+      "subscription_expiry_invalid": "Escolha um número inteiro de 60 a 3600 segundos para a duração da assinatura BLF.",
       "trunk_caller_id_invalid": "Escolha uma política suportada e um número ou usuário SIP sem endereço nem caracteres de controle.",
       "trunk_inbound_account_invalid": "Selecione uma conta SIP local existente e habilitada.",
       "trunk_inbound_account_in_use": "Esta conta já está vinculada a outro tronco habilitado.",
       "duration_invalid": "Informe uma duração dentro do intervalo indicado.",
-      "trunk_destination_invalid": "Select a current VoIP Stack destination.",
-      "advanced_policy_invalid": "Correct the advanced policy values.",
+      "trunk_destination_invalid": "Selecione um destino existente do VoIP Stack.",
+      "advanced_policy_invalid": "Corrija os valores das configurações avançadas.",
       "trunk_section_invalid": "Verifique os campos desta seção.",
       "trunk_local_port_invalid": "Insira um número inteiro de 1 a 65535 ou 0 para a seleção automática.",
       "trunk_local_port_unsupported": "Uma porta local fixa exige registro por UDP sem uma conta SIP associada às chamadas recebidas. Para outras conexões, use 0.",
@@ -717,14 +717,14 @@
       "phone_quick_changed": "O telefone ou os favoritos da conta mudaram. Confira as posições novamente.",
       "reconfigure_successful": "VoIP Stack reconfigurado com sucesso.",
       "already_configured": "O VoIP Stack já está configurado.",
-      "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
-      "phone_discovery_expired": "This discovery is no longer current. Wait for a new announcement or add the phone manually.",
-      "invalid_phone_discovery": "The phone announcement is invalid.",
-      "continue_phone_setup": "Continue in the physical phone editor.",
-      "phone_provisioning_disabled": "Physical phone provisioning is disabled.",
-      "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
-      "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
-      "single_instance_allowed": "Only one VoIP Stack PBX can be configured.",
+      "configure_pbx_first": "Primeiro configure o PBX e ative o provisionamento de telefones físicos.",
+      "phone_discovery_expired": "Esta descoberta não é mais válida. Aguarde até que o telefone se anuncie novamente na rede ou adicione-o manualmente.",
+      "invalid_phone_discovery": "O anúncio enviado pelo telefone na rede é inválido.",
+      "continue_phone_setup": "Continue no editor do telefone físico.",
+      "phone_provisioning_disabled": "O provisionamento de telefones físicos está desativado.",
+      "phone_catalog_unavailable": "O catálogo verificado de perfis de telefone está indisponível. Tente novamente mais tarde.",
+      "phone_language_unsupported": "O idioma solicitado não é compatível. Escolha um idioma alternativo compatível.",
+      "single_instance_allowed": "Só é possível configurar um PBX VoIP Stack.",
       "phone_configured": "Telefone salvo. Se o telefone já solicitou a configuração nesta rede local, o VoIP Stack pode enviar o endereço imediatamente. Caso contrário, aguarda a próxima solicitação SIP Plug and Play.\n\n[Configuração manual]({provisioning_panel_url})",
       "contacts_no_settings": "Esta entrada não tem configurações. Edite os contatos no painel Contatos."
     }
@@ -1005,10 +1005,10 @@
         "phone_not_found": "O telefone físico não existe mais.",
         "phone_line_occupied": "Esta linha física já está atribuída a outra conta.",
         "phone_line_has_keys": "Reatribua ou remova as teclas que usam esta linha antes de remover a associação.",
-        "invalid_phone_configuration": "Check the phone configuration and selected references.",
-        "phone_groups_invalid": "Selecione grupos existentes. Para criar um grupo, use Adicionar grupo nas configurações do VoIP Stack.",
-        "phone_policy_invalid": "Choose a valid action and ringing time.",
-        "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
+        "invalid_phone_configuration": "Verifique a configuração do telefone e as referências selecionadas.",
+        "phone_groups_invalid": "Selecione grupos existentes. Para criar um grupo, use Adicionar grupo de toque ou fila nas configurações do VoIP Stack.",
+        "phone_policy_invalid": "Escolha uma ação e um tempo de toque válidos.",
+        "phone_forward_loop": "Escolha um destino fora da cadeia de encaminhamento desta conta.",
         "phone_mailbox_required": "Escolha uma conta com correio de voz ativado.",
         "invalid_external_number": "Insira um número por linha com dígitos e um + inicial opcional.",
         "phone_transcription_requires_voicemail": "Ative o correio de voz antes de ativar a transcrição.",
@@ -1261,13 +1261,13 @@
         "trunk_codecs_invalid": "Selecione codecs suportados e mantenha pelo menos um codec de áudio.",
         "trunk_target_required": "Selecione um telefone de destino ou informe um destino do plano de discagem.",
         "trunk_media_address_invalid": "Informe um endereço IPv4/IPv6 unicast acessível ou deixe vazio.",
-        "trunk_media_nat_invalid": "Choose auto, direct or manual.",
-        "trunk_did_invalid": "Invalid called-number source or prefix rules.",
+        "trunk_media_nat_invalid": "Escolha Automático, Direto ou Manual.",
+        "trunk_did_invalid": "Origem do número chamado ou regras de prefixo inválidas.",
         "trunk_caller_id_invalid": "Escolha uma política suportada e um número ou usuário SIP sem endereço nem caracteres de controle.",
         "trunk_inbound_account_invalid": "Selecione uma conta SIP local existente e habilitada.",
         "trunk_inbound_account_in_use": "Esta conta já está vinculada a outro tronco habilitado.",
-        "advanced_policy_invalid": "Correct the advanced policy values.",
-        "trunk_destination_invalid": "Select a current VoIP Stack destination.",
+        "advanced_policy_invalid": "Corrija os valores das configurações avançadas.",
+        "trunk_destination_invalid": "Selecione um destino existente do VoIP Stack.",
         "trunk_section_invalid": "Verifique os campos desta seção.",
         "trunk_local_port_invalid": "Insira um número inteiro de 1 a 65535 ou 0 para a seleção automática.",
         "trunk_local_port_unsupported": "Uma porta local fixa exige registro por UDP sem uma conta SIP associada às chamadas recebidas. Para outras conexões, use 0.",
@@ -1282,13 +1282,13 @@
     "group": {
       "entry_type": "Configuração do grupo de toque ou fila",
       "initiate_flow": {
-        "user": "Add ring group or queue",
+        "user": "Adicionar grupo de toque ou fila",
         "reconfigure": "Editar grupo de toque ou fila"
       },
-      "title": "Ring group or queue",
+      "title": "Grupo de toque ou fila",
       "step": {
         "user": {
-          "title": "Group type",
+          "title": "Tipo de grupo",
           "data": {
             "kind": "Tipo de grupo"
           },
@@ -1297,7 +1297,7 @@
           }
         },
         "group": {
-          "title": "Configure group",
+          "title": "Configurar grupo",
           "description": "Add members to one list and drag them into order. Phone settings display membership from this group.",
           "data": {
             "name": "Nome",
@@ -1434,119 +1434,119 @@
         }
       },
       "error": {
-        "invalid_group": "The name or extension conflicts, or the selected phones or settings are invalid.",
+        "invalid_group": "O nome ou ramal está em conflito, ou os telefones ou as configurações selecionados são inválidos.",
         "duplicate_member": "A linha {row} repete o destino da linha {first}. Remova uma delas.",
         "choose_member": "Escolha uma conta ou um destino na linha {row}.",
         "invalid_extension": "Use até 32 dígitos no ramal."
       },
       "abort": {
-        "reconfigure_successful": "Group updated"
+        "reconfigure_successful": "Grupo atualizado"
       }
     },
     "paging": {
       "entry_type": "Configuração do grupo de anúncios",
       "initiate_flow": {
-        "user": "Add paging group",
-        "reconfigure": "Edit paging group"
+        "user": "Adicionar grupo de anúncios",
+        "reconfigure": "Editar grupo de anúncios"
       },
-      "title": "Paging group",
+      "title": "Grupo de anúncios",
       "step": {
         "user": {
-          "title": "Paging group",
+          "title": "Grupo de anúncios",
           "data": {
             "physical_phones": "Somente telefones físicos",
             "two_way": "Áudio bidirecional (interfone)",
-            "name": "Name",
-            "extension": "Extension",
-            "members": "Ordered receivers",
-            "answer_timeout": "Answer window (seconds)",
-            "timeout": "Maximum duration (seconds)",
+            "name": "Nome",
+            "extension": "Ramal",
+            "members": "Destinatários em ordem",
+            "answer_timeout": "Prazo para atender (segundos)",
+            "timeout": "Duração máxima (segundos)",
             "inherit_ringing_timeout": "Herdar o tempo de toque do PBX"
           },
-          "description": "Select account devices, then drag receivers into order. Saved unavailable receivers remain editable. Disabling the group preserves its membership.",
+          "description": "Selecione os dispositivos das contas e arraste os destinatários para a ordem desejada. Os destinatários salvos que estão indisponíveis continuam editáveis. Ao desativar o grupo, seus participantes são mantidos.",
           "data_description": {
             "physical_phones": "Para avisos unidirecionais, deixe a lista de contas vazia e selecione os telefones gerenciados. Cada um usa a primeira linha atribuída. Telefones não verificados, aplicativos e outros clientes ficam em silêncio.",
             "two_way": "Em chamadas ao vivo, cada destinatário precisa atender. Só quem liga ouve as respostas. Os anúncios gravados ou com síntese de voz continuam unidirecionais.",
-            "inherit_ringing_timeout": "Use each destination account and the stored PBX ringing setting. Turn off inheritance to store an explicit answer window, including 0 for unlimited.",
-            "answer_timeout": "Per-recipient answer window when inheritance is disabled. Zero is unlimited; the separate maximum announcement duration still applies."
+            "inherit_ringing_timeout": "Usa o tempo de toque de cada conta de destino ou o definido no PBX. Desative a herança para definir um prazo para atender, inclusive 0 para sem limite.",
+            "answer_timeout": "Prazo para cada destinatário atender quando a herança está desativada. Zero significa sem limite. A duração máxima do anúncio, definida separadamente, continua valendo."
           }
         }
       },
       "error": {
-        "invalid_paging_group": "Invalid paging group or conflicting destination.",
+        "invalid_paging_group": "Grupo de anúncios inválido ou destino em conflito.",
         "duplicate_member": "A linha {row} repete o destino da linha {first}. Remova uma delas.",
         "choose_member": "Escolha uma conta ou um destino na linha {row}.",
         "invalid_extension": "Use até 32 dígitos no ramal."
       },
       "abort": {
-        "reconfigure_successful": "Paging group updated"
+        "reconfigure_successful": "Grupo de anúncios atualizado"
       }
     },
     "address_book": {
-      "entry_type": "Address book",
+      "entry_type": "Agenda",
       "initiate_flow": {
-        "user": "Add address book",
-        "reconfigure": "Edit address book"
+        "user": "Adicionar agenda",
+        "reconfigure": "Editar agenda"
       },
-      "title": "Address book",
+      "title": "Agenda",
       "step": {
         "user": {
-          "title": "Address book connection",
-          "description": "Copy contacts one way from a CardDAV server. The server stays the master copy. Synced contacts name callers and can be dialed; they never create phones, devices or entities.",
+          "title": "Conexão da agenda",
+          "description": "Copia os contatos de um servidor CardDAV em um único sentido. A cópia principal permanece no servidor. Os contatos sincronizados identificam quem liga e podem ser chamados, mas nunca criam telefones, dispositivos ou entidades.",
           "data": {
-            "url": "Server or address book URL",
-            "username": "Username",
-            "password": "Password",
-            "verify_tls": "Verify the server certificate",
-            "allow_http": "Allow unencrypted HTTP"
+            "url": "URL do servidor ou da agenda",
+            "username": "Nome de usuário",
+            "password": "Senha",
+            "verify_tls": "Verificar o certificado do servidor",
+            "allow_http": "Permitir HTTP sem criptografia"
           },
           "data_description": {
-            "url": "A server address finds the address books for you. A direct address book URL is also accepted. Do not put the username or password in the URL.",
-            "password": "Leave empty when editing to keep the saved password.",
-            "verify_tls": "Turn this off only for a server with a self-signed certificate.",
-            "allow_http": "Required for an http:// address. Credentials are then sent without encryption."
+            "url": "Com o endereço do servidor, as agendas são encontradas automaticamente. Também é possível usar a URL direta de uma agenda. Não inclua o nome de usuário nem a senha na URL.",
+            "password": "Ao editar, deixe em branco para manter a senha salva.",
+            "verify_tls": "Desative somente se o servidor usar um certificado autoassinado.",
+            "allow_http": "Necessário quando o endereço usa http:// e, nesse caso, as credenciais são enviadas sem criptografia."
           }
         },
         "collections": {
-          "title": "Choose address books",
-          "description": "This server has more than one address book. Select the ones to sync.",
+          "title": "Escolher agendas",
+          "description": "Este servidor tem mais de uma agenda. Selecione as que deseja sincronizar.",
           "data": {
-            "collections": "Address books"
+            "collections": "Agendas"
           }
         },
         "options": {
-          "title": "Sync options",
+          "title": "Opções de sincronização",
           "data": {
-            "interval_minutes": "Sync interval (minutes)",
-            "share_mode": "Share with phones",
-            "share_categories": "Shared categories",
-            "enabled": "Enabled"
+            "interval_minutes": "Intervalo de sincronização (minutos)",
+            "share_mode": "Compartilhar com os telefones",
+            "share_categories": "Categorias compartilhadas",
+            "enabled": "Ativado"
           },
           "data_description": {
-            "interval_minutes": "From 5 minutes to 24 hours (1440 minutes).",
-            "share_mode": "Caller ID only keeps these contacts off phone screens. They still name callers.",
-            "share_categories": "Used only when sharing by category. Contacts in any listed category are shared.",
-            "enabled": "Turning this off removes the synced contacts until it is turned on again."
+            "interval_minutes": "De 5 minutos a 24 horas (1440 minutos).",
+            "share_mode": "Com \"Só identificar quem liga\", estes contatos não aparecem na tela dos telefones, mas continuam identificando quem liga.",
+            "share_categories": "Usado somente no compartilhamento por categoria. São compartilhados os contatos que pertencem a qualquer uma das categorias listadas.",
+            "enabled": "Ao desativar, os contatos sincronizados são removidos até que a opção seja ativada novamente."
           }
         }
       },
       "error": {
-        "cannot_connect": "Could not read an address book from this address. Check the address and that the server is reachable.",
-        "invalid_auth": "The server rejected the username or password.",
-        "tls_error": "The secure connection failed. Check the certificate, or turn off certificate verification for a self-signed server.",
-        "http_not_allowed": "An http:// address needs Allow unencrypted HTTP turned on.",
-        "password_required": "Enter the password again. A saved password is only kept for the same server and username.",
-        "no_collection_selected": "Select at least one address book."
+        "cannot_connect": "Não foi possível ler uma agenda neste endereço. Verifique o endereço e se o servidor está acessível.",
+        "invalid_auth": "O servidor recusou o nome de usuário ou a senha.",
+        "tls_error": "A conexão segura falhou. Verifique o certificado ou desative a verificação se o servidor usar um certificado autoassinado.",
+        "http_not_allowed": "Endereços http:// exigem que \"Permitir HTTP sem criptografia\" esteja ativado.",
+        "password_required": "Informe a senha novamente. A senha salva só é mantida para o mesmo servidor e nome de usuário.",
+        "no_collection_selected": "Selecione pelo menos uma agenda."
       },
       "abort": {
-        "reconfigure_successful": "Address book updated",
-        "already_configured": "This address book is already configured for this username."
+        "reconfigure_successful": "Agenda atualizada",
+        "already_configured": "Esta agenda já está configurada para este nome de usuário."
       }
     },
     "physical_phone": {
       "entry_type": "Telefone SIP físico",
       "initiate_flow": {
-        "user": "Add physical phone",
+        "user": "Adicionar telefone físico",
         "reconfigure": "Configurar telefone físico"
       },
       "title": "Telefone SIP físico",
@@ -1555,8 +1555,8 @@
           "title": "Telefone SIP físico",
           "description": "Escolha o modelo do telefone. Você pode vincular a primeira conta SIP agora ou depois.",
           "data": {
-            "name": "Name",
-            "mac": "MAC address",
+            "name": "Nome",
+            "mac": "Endereço MAC",
             "profile_id": "Modelo do telefone",
             "yealink_check_sync": "Solicitar atualização do Yealink ao salvar",
             "update_profile": "Atualizar as instruções de configuração deste modelo",
@@ -1571,18 +1571,18 @@
           },
           "sections": {
             "advanced": {
-              "name": "Administration and preferences",
+              "name": "Administração e preferências",
               "data": {
                 "host": "Nome de host ou endereço IP fixo (opcional)",
-                "area_id": "Area",
-                "follow_ha_language": "Follow Home Assistant language",
-                "enabled": "Enabled",
+                "area_id": "Área",
+                "follow_ha_language": "Seguir o idioma do Home Assistant",
+                "enabled": "Ativado",
                 "admin_username": "Usuário da interface web do fabricante (opcional)",
                 "admin_password": "Senha da interface web do fabricante"
               },
               "data_description": {
                 "host": "Nome de host ou endereço IP fixo opcional deste telefone. Deixe em branco se o endereço for atribuído por DHCP.",
-                "follow_ha_language": "Only language values supported by this profile are generated. Unmanaged phone settings are preserved.",
+                "follow_ha_language": "São gerados somente os valores de idioma compatíveis com este perfil. As configurações não gerenciadas do telefone são preservadas.",
                 "admin_username": "Nome de usuário da interface web do fabricante, usado apenas para enviar atualizações de configuração em modelos compatíveis. A descoberta não exige credenciais. Apague o nome de usuário para remover as credenciais salvas.",
                 "admin_password": "Senha da interface web do fabricante, usada apenas para enviar atualizações de configuração em modelos compatíveis. Deixe em branco para manter a senha salva. Essas credenciais não são necessárias para a descoberta e nunca são incluídas no arquivo de configuração do telefone."
               }
@@ -1590,17 +1590,17 @@
           }
         },
         "language": {
-          "title": "Phone language override",
-          "description": "Choose a language supported by the selected profile. This explicit override stops following the Home Assistant language.",
+          "title": "Idioma alternativo do telefone",
+          "description": "Escolha um idioma compatível com o perfil selecionado. Com esta escolha, o telefone deixa de seguir o idioma do Home Assistant.",
           "data": {
-            "language": "Supported language"
+            "language": "Idioma compatível"
           }
         },
         "bindings": {
           "title": "Linhas, favoritos e teclas",
           "description": "Linhas SIP disponíveis ({max_lines}) e teclas programáveis ({max_keys}) para este perfil.",
           "data": {
-            "lines": "SIP lines",
+            "lines": "Linhas SIP",
             "keys": "Teclas programáveis",
             "inherit_favorites": "Usar os favoritos da conta",
             "reset_favorites": "Restaurar os favoritos da conta",
@@ -1640,7 +1640,7 @@
         },
         "account": {
           "title": "Conta SIP",
-          "description": "Use the existing PBX account editor. The new account stays in this draft until the complete physical phone configuration is confirmed.",
+          "description": "Use o editor de contas do PBX. A nova conta permanece neste rascunho até que a configuração completa do telefone físico seja confirmada.",
           "data": {
             "name": "Nome da linha",
             "extension": "Ramal",
@@ -1773,34 +1773,34 @@
         }
       },
       "error": {
-        "phone_name_required": "A phone name is required.",
+        "phone_name_required": "O nome do telefone é obrigatório.",
         "phone_username_invalid": "Insira um nome de usuário SIP sem quebras de linha ou caracteres de controle. Espaços são permitidos.",
-        "phone_password_required": "A SIP password is required.",
+        "phone_password_required": "A senha SIP é obrigatória.",
         "phone_forward_target_required": "Selecione um destino para esta regra.",
-        "phone_alias_conflict": "The name, extension or username is already used by another phone.",
-        "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
-        "invalid_phone_mac": "Enter twelve hexadecimal MAC digits, with optional colons or hyphens.",
-        "invalid_phone_profile": "Choose a supported phone profile and enter a name.",
-        "invalid_phone_host": "Enter only a hostname or IP address.",
-        "invalid_phone_person": "Select a person entity.",
-        "invalid_phone_bindings": "Check the line and key positions and their references.",
-        "invalid_phone_line": "Each line needs a unique position and an existing SIP account.",
-        "invalid_phone_key": "Each key needs a unique position and an included line.",
+        "phone_alias_conflict": "O nome, o ramal ou o nome de usuário já é usado por outro telefone.",
+        "mailbox_removal_failed": "Não foi possível excluir a caixa postal. Restaure o acesso à pasta de mídia e tente novamente.",
+        "invalid_phone_mac": "Informe os doze dígitos hexadecimais do MAC, com dois-pontos ou hifens opcionais.",
+        "invalid_phone_profile": "Escolha um perfil de telefone compatível e informe um nome.",
+        "invalid_phone_host": "Informe somente um nome de host ou endereço IP.",
+        "invalid_phone_person": "Selecione uma entidade de pessoa.",
+        "invalid_phone_bindings": "Verifique as posições das linhas e teclas e suas referências.",
+        "invalid_phone_line": "Cada linha precisa de uma posição única e de uma conta SIP existente.",
+        "invalid_phone_key": "Cada tecla precisa de uma posição única e de uma das linhas adicionadas.",
         "phone_key_line_required": "Configure uma conta SIP neste telefone antes de adicionar uma tecla. Se houver várias contas configuradas, escolha qual delas a tecla deve usar.",
-        "invalid_phone_transport": "Choose UDP, TCP or TLS.",
-        "phone_mac_exists": "This MAC address already belongs to a configured physical phone.",
-        "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
-        "phone_profile_not_ready": "This profile is not ready for provisioning. Choose another profile.",
-        "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
-        "phone_line_unsupported": "The line position exceeds this profile projection or is duplicated.",
-        "phone_sip_account_required": "Bind each line to an existing SIP account.",
-        "phone_key_unsupported": "This position or key function is unsupported by the selected profile.",
-        "phone_queue_membership_required": "The selected line must belong to that queue.",
+        "invalid_phone_transport": "Escolha UDP, TCP ou TLS.",
+        "phone_mac_exists": "Este endereço MAC já pertence a um telefone físico configurado.",
+        "phone_catalog_unavailable": "O catálogo verificado de perfis de telefone está indisponível. Tente novamente mais tarde.",
+        "phone_profile_not_ready": "Este perfil não está pronto para o provisionamento. Escolha outro perfil.",
+        "phone_language_unsupported": "O idioma solicitado não é compatível. Escolha um idioma alternativo compatível.",
+        "phone_line_unsupported": "A posição da linha excede o limite deste perfil ou está duplicada.",
+        "phone_sip_account_required": "Associe cada linha a uma conta SIP existente.",
+        "phone_key_unsupported": "Esta posição ou função de tecla não é compatível com o perfil selecionado.",
+        "phone_queue_membership_required": "A linha selecionada deve pertencer a essa fila.",
         "invalid_phone_key_target": "Para discagem rápida, escolha um destino da agenda que possa receber chamadas ou digite um número compatível. Para monitorar o estado do telefone (BLF), escolha um telefone. Para teclas de fila ou estacionamento de chamadas, selecione a função correspondente.",
-        "invalid_parking_target": "Enter a valid parking destination.",
-        "phone_key_target_too_long": "No complete dial target fits this key. Choose a shorter extension.",
-        "phone_key_label_too_long": "The key label exceeds the profile byte limit. Shorten it.",
-        "invalid_phone_configuration": "Check the phone configuration and selected references.",
+        "invalid_parking_target": "Informe um destino de estacionamento válido.",
+        "phone_key_target_too_long": "O destino completo a discar não cabe nesta tecla. Escolha um ramal mais curto.",
+        "phone_key_label_too_long": "O rótulo da tecla excede o limite de bytes do perfil. Use um rótulo mais curto.",
+        "invalid_phone_configuration": "Verifique a configuração do telefone e as referências selecionadas.",
         "phone_clear_keys_unsupported": "Este perfil não tem um comando verificado para remover as teclas gerenciadas. A alteração não foi salva. Atualize o perfil quando o suporte estiver disponível.",
         "phone_disable_lines_unsupported": "Este perfil não tem um comando verificado para desativar as linhas gerenciadas. A alteração não foi salva. Atualize o perfil quando o suporte estiver disponível.",
         "phone_owned_mac_change_unsupported": "Este telefone já tem posições gerenciadas. Para um endereço MAC diferente, adicione outro telefone físico.",
@@ -1809,8 +1809,8 @@
         "phone_line_occupied": "Esta linha física já está atribuída a outra conta.",
         "phone_line_has_keys": "Reatribua ou remova as teclas que usam esta linha antes de remover a associação.",
         "phone_ldap_mode_unsupported": "Este perfil de telefone não oferece suporte ao modo de conexão LDAP configurado.",
-        "invalid_phone_key_order": "Choose each existing key exactly once.",
-        "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone.",
+        "invalid_phone_key_order": "Escolha cada tecla existente exatamente uma vez.",
+        "invalid_phone_admin_credentials": "Informe credenciais administrativas válidas para este telefone.",
         "invalid_external_number": "Insira um número por linha com dígitos e um + inicial opcional.",
         "phone_transcription_requires_voicemail": "Ative o correio de voz antes de ativar a transcrição.",
         "phone_transcription_unavailable": "Escolha um serviço e idioma compatíveis em Reconfigurar > Transcrição do correio de voz ou verifique as configurações desta caixa.",
@@ -1827,13 +1827,13 @@
         "phone_mail_pin": "Use de 4 a 10 dígitos. Para remover o PIN, deixe o campo em branco e selecione Remover o PIN da caixa postal."
       },
       "abort": {
-        "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
-        "phone_discovery_expired": "This discovery is no longer current. Wait for a new announcement or add the phone manually.",
-        "invalid_phone_discovery": "The phone announcement is invalid.",
-        "continue_phone_setup": "Continue in the physical phone editor.",
-        "phone_provisioning_disabled": "Physical phone provisioning is disabled.",
-        "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
-        "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
+        "configure_pbx_first": "Primeiro configure o PBX e ative o provisionamento de telefones físicos.",
+        "phone_discovery_expired": "Esta descoberta não é mais válida. Aguarde até que o telefone se anuncie novamente na rede ou adicione-o manualmente.",
+        "invalid_phone_discovery": "O anúncio enviado pelo telefone na rede é inválido.",
+        "continue_phone_setup": "Continue no editor do telefone físico.",
+        "phone_provisioning_disabled": "O provisionamento de telefones físicos está desativado.",
+        "phone_catalog_unavailable": "O catálogo verificado de perfis de telefone está indisponível. Tente novamente mais tarde.",
+        "phone_language_unsupported": "O idioma solicitado não é compatível. Escolha um idioma alternativo compatível.",
         "reconfigure_successful": "Telefone físico atualizado.\n\n[Abra o provisionamento]({provisioning_panel_url}) para copiar a URL deste telefone.",
         "phone_configured": "Telefone salvo. Se o telefone já solicitou a configuração nesta rede local, o VoIP Stack pode enviar o endereço imediatamente. Caso contrário, aguarda a próxima solicitação SIP Plug and Play.\n\n[Configuração manual]({provisioning_panel_url})"
       }
@@ -1969,7 +1969,7 @@
     },
     "sip_profile": {
       "options": {
-        "auto": "Auto",
+        "auto": "Automático",
         "dahua": "Dahua"
       }
     },
@@ -1987,8 +1987,8 @@
         "G722": "G.722",
         "PCMA": "G.711 A-law (PCMA)",
         "PCMU": "G.711 µ-law (PCMU)",
-        "L16": "Linear PCM 16-bit (L16)",
-        "L24": "Linear PCM 24-bit (L24)",
+        "L16": "PCM linear de 16 bits (L16)",
+        "L24": "PCM linear de 24 bits (L24)",
         "PCM": "PCM (Dahua)"
       }
     },
@@ -2014,15 +2014,15 @@
     },
     "trunk_media_nat": {
       "options": {
-        "auto": "Automatic",
-        "direct": "Direct",
+        "auto": "Automático",
+        "direct": "Direto",
         "manual": "Manual"
       }
     },
     "group_kind": {
       "options": {
-        "ring": "Ring group",
-        "queue": "Call queue",
+        "ring": "Grupo de toque",
+        "queue": "Fila de chamadas",
         "conference": "Grupo de conferência"
       }
     },
@@ -2031,8 +2031,8 @@
         "request_uri": "Request-URI",
         "to": "To",
         "p_called_party_id": "P-Called-Party-ID",
-        "custom_header": "Custom header",
-        "fixed": "Fixed number"
+        "custom_header": "Cabeçalho personalizado",
+        "fixed": "Número fixo"
       }
     },
     "queue_strategy": {
@@ -2046,8 +2046,8 @@
     "physical_phone_lines": {
       "fields": {
         "slot": {
-          "name": "Line position",
-          "overview_label": "Line {value}"
+          "name": "Posição da linha",
+          "overview_label": "Linha {value}"
         },
         "endpoint_id": {
           "name": "Criar ou usar outra conta",
@@ -2064,8 +2064,8 @@
     "physical_phone_keys": {
       "fields": {
         "slot": {
-          "name": "Key position",
-          "overview_label": "Key {value}"
+          "name": "Posição da tecla",
+          "overview_label": "Tecla {value}"
         },
         "function": {
           "name": "Função",
@@ -2120,10 +2120,10 @@
     "group_members": {
       "fields": {
         "device": {
-          "name": "Account device"
+          "name": "Dispositivo da conta"
         },
         "destination": {
-          "name": "Directory or manual destination"
+          "name": "Destino da agenda ou manual"
         },
         "level": {
           "name": "Nível"
@@ -2132,16 +2132,16 @@
     },
     "ring_strategy": {
       "options": {
-        "parallel": "Parallel",
-        "sequential": "Sequential"
+        "parallel": "Todos ao mesmo tempo",
+        "sequential": "Um de cada vez"
       }
     },
     "call_match": {
       "options": {
-        "exact": "Exact value",
-        "prefix": "Starts with",
-        "range": "Numeric range",
-        "pattern": "Regular expression"
+        "exact": "Valor exato",
+        "prefix": "Começa com",
+        "range": "Intervalo numérico",
+        "pattern": "Expressão regular"
       }
     },
     "trunk_caller_id_policy": {
@@ -2193,9 +2193,9 @@
     },
     "address_book_share_mode": {
       "options": {
-        "caller_id_only": "Caller ID only",
-        "all": "All contacts",
-        "categories": "Selected categories"
+        "caller_id_only": "Só identificar quem liga",
+        "all": "Todos os contatos",
+        "categories": "Categorias selecionadas"
       }
     },
     "queue_criteria": {
@@ -2694,7 +2694,7 @@
               "trunk_options_interval": "0 desativa as verificações OPTIONS periódicas. Este ajuste verifica a acessibilidade, não a autenticação das chamadas recebidas.",
               "registrar_auth_failure_threshold": "0 desativa a contagem de falhas que aciona o bloqueio temporário.",
               "registrar_auth_block_duration": "0 desativa o bloqueio temporário.",
-              "ivr_interdigit_timeout": "Intervalo entre dígitos nos menus da caixa postal. Não é o tempo limite total da ação de automação que aguarda DTMF.",
+              "ivr_interdigit_timeout": "Intervalo entre dígitos nos menus da caixa postal. Não é o tempo limite total da ação de automação Aguardar entrada pelo teclado.",
               "return_timeout": "0 significa toque sem limite. Um valor herdado não é alterado por este reparo.",
               "overall_timeout": "0 significa toque total sem limite. A etapa deve continuar positiva.",
               "ring_timeout": "0 significa toque sem limite.",
@@ -3067,7 +3067,7 @@
         }
       },
       "physical_phone_provisioning": {
-        "name": "Provisioning",
+        "name": "Provisionamento",
         "state": {
           "pending": "Pendente",
           "waiting_idle": "Aguardando o fim da chamada",
@@ -3091,10 +3091,10 @@
         }
       },
       "pbx_active_calls": {
-        "name": "Active calls"
+        "name": "Chamadas ativas"
       },
       "pbx_registered_contacts": {
-        "name": "Registered SIP contacts"
+        "name": "Contatos SIP registrados"
       },
       "queue_waiting": {
         "name": "Chamadores em espera"
@@ -3155,7 +3155,7 @@
         "name": "Atendimento automático"
       },
       "service_enabled": {
-        "name": "Enabled"
+        "name": "Ativado"
       },
       "phone_endpoint_allow_external_calls": {
         "name": "Pode ligar para números externos"
@@ -3171,11 +3171,11 @@
     },
     "select": {
       "queue_agent_state": {
-        "name": "{phone} queue state",
+        "name": "Estado de {phone} na fila",
         "state": {
-          "available": "Available",
-          "paused": "Paused",
-          "logged_out": "Logged out of queue"
+          "available": "Disponível",
+          "paused": "Em pausa",
+          "logged_out": "Desconectado da fila"
         }
       },
       "contact_default": {
@@ -3213,7 +3213,7 @@
         "name": "Configurar telefone"
       },
       "physical_phone_rotate": {
-        "name": "Rotate provisioning credential"
+        "name": "Trocar credencial de provisionamento"
       }
     },
     "image": {
@@ -3228,20 +3228,20 @@
       "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Nome ou alias do chamador",
+          "description": "Filtra por nome, número ou ramal do chamador. Por padrão, a correspondência é exata."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Nome ou alias do destino",
+          "description": "Filtra por nome, número ou ramal do destino. Por padrão, a correspondência é exata."
         },
         "ingress": {
           "name": "Origem da chamada",
           "description": "Filtro opcional."
         },
         "trunk": {
-          "name": "SIP trunk",
-          "description": "Match this stable line even after it is renamed."
+          "name": "Tronco SIP",
+          "description": "Filtra por este tronco, mesmo depois de ele ser renomeado."
         },
         "inbound_trunk_id": {
           "name": "Trunk receptor",
@@ -3252,48 +3252,48 @@
           "description": "Trunk usado para originar a chamada. Deixe vazio para todas."
         },
         "called_number": {
-          "name": "Called number",
-          "description": "The called number extracted and normalized at ingress."
+          "name": "Número chamado",
+          "description": "O número chamado, extraído e normalizado na entrada da chamada."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Conta do chamador",
           "description": "Selecione a conta SIP que inicia a chamada."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Conta que recebe a chamada",
           "description": "Selecione a conta SIP que recebe a chamada."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Número de telefone do chamador",
+          "description": "Filtra pelo número do chamador. Deixe em branco para aceitar qualquer número de telefone."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Ramal do chamador",
+          "description": "Filtra pelo ramal configurado na conta que faz a chamada."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Número de telefone de destino",
           "description": "Compara o número de telefone chamado após a reescrita do tronco de entrada, quando configurada."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Ramal de destino",
           "description": "Compara o ramal de destino configurado ou o endereço originalmente chamado preservado pelo tronco de entrada."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Tipo de correspondência do chamador",
+          "description": "Vale para os filtros de número, ramal ou nome do chamador. Ao selecionar uma conta, a correspondência é sempre exata."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Tipo de correspondência do destino",
+          "description": "Vale para os filtros de número, ramal ou nome do destino. Ao selecionar uma conta, a correspondência é sempre exata."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Último número do chamador no intervalo",
+          "description": "Limite superior do intervalo numérico (inclusive). Informe o primeiro valor no campo de número ou ramal."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Último número de destino no intervalo",
+          "description": "Limite superior do intervalo numérico (inclusive). Informe o primeiro valor no campo de número ou ramal."
         }
       }
     },
@@ -3302,20 +3302,20 @@
       "description": "Para uma saudação ou um menu de teclas, selecione um único contato de automação e deixe os outros filtros vazios. As ações usam automaticamente a chamada recebida.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Nome ou alias do chamador",
+          "description": "Filtra por nome, número ou ramal do chamador. Por padrão, a correspondência é exata."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Nome ou alias do destino",
+          "description": "Filtra por nome, número ou ramal do destino. Por padrão, a correspondência é exata."
         },
         "ingress": {
           "name": "Origem da chamada",
           "description": "Filtro opcional."
         },
         "trunk": {
-          "name": "SIP trunk",
-          "description": "Match this stable line even after it is renamed."
+          "name": "Tronco SIP",
+          "description": "Filtra por este tronco, mesmo depois de ele ser renomeado."
         },
         "inbound_trunk_id": {
           "name": "Trunk receptor",
@@ -3326,56 +3326,56 @@
           "description": "Trunk usado para originar a chamada. Deixe vazio para todas."
         },
         "called_number": {
-          "name": "Called number",
-          "description": "The called number extracted and normalized at ingress."
+          "name": "Número chamado",
+          "description": "O número chamado, extraído e normalizado na entrada da chamada."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Conta do chamador",
           "description": "Selecione a conta SIP que inicia a chamada."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Conta que recebe a chamada",
           "description": "Selecione a conta SIP que recebe a chamada."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Número de telefone do chamador",
+          "description": "Filtra pelo número do chamador. Deixe em branco para aceitar qualquer número de telefone."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Ramal do chamador",
+          "description": "Filtra pelo ramal configurado na conta que faz a chamada."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Número de telefone de destino",
           "description": "Compara o número de telefone chamado após a reescrita do tronco de entrada, quando configurada."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Ramal de destino",
           "description": "Compara o ramal de destino configurado ou o endereço originalmente chamado preservado pelo tronco de entrada."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Tipo de correspondência do chamador",
+          "description": "Vale para os filtros de número, ramal ou nome do chamador. Ao selecionar uma conta, a correspondência é sempre exata."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Tipo de correspondência do destino",
+          "description": "Vale para os filtros de número, ramal ou nome do destino. Ao selecionar uma conta, a correspondência é sempre exata."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Último número do chamador no intervalo",
+          "description": "Limite superior do intervalo numérico (inclusive). Informe o primeiro valor no campo de número ou ramal."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Último número de destino no intervalo",
+          "description": "Limite superior do intervalo numérico (inclusive). Informe o primeiro valor no campo de número ou ramal."
         },
         "destination_device": {
           "name": "Dispositivo do contato de automação",
-          "description": "Choose an existing Automation contact. Use one destination filter; actions control the same call."
+          "description": "Escolha um contato de automação existente. Use apenas um filtro de destino. As ações controlam a mesma chamada."
         },
         "destination_entity": {
-          "name": "Automation contact call event",
-          "description": "Select the Automation contact call event entity instead of a destination device or name."
+          "name": "Evento de chamada do contato de automação",
+          "description": "Selecione a entidade de evento de chamada do contato de automação em vez de um dispositivo ou nome de destino."
         },
         "original_caller_account": {
           "name": "Conta SIP autenticada na origem",
@@ -3392,20 +3392,20 @@
       "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Nome ou alias do chamador",
+          "description": "Filtra por nome, número ou ramal do chamador. Por padrão, a correspondência é exata."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Nome ou alias do destino",
+          "description": "Filtra por nome, número ou ramal do destino. Por padrão, a correspondência é exata."
         },
         "ingress": {
           "name": "Origem da chamada",
           "description": "Filtro opcional."
         },
         "trunk": {
-          "name": "SIP trunk",
-          "description": "Match this stable line even after it is renamed."
+          "name": "Tronco SIP",
+          "description": "Filtra por este tronco, mesmo depois de ele ser renomeado."
         },
         "inbound_trunk_id": {
           "name": "Trunk receptor",
@@ -3416,48 +3416,48 @@
           "description": "Trunk usado para originar a chamada. Deixe vazio para todas."
         },
         "called_number": {
-          "name": "Called number",
-          "description": "The called number extracted and normalized at ingress."
+          "name": "Número chamado",
+          "description": "O número chamado, extraído e normalizado na entrada da chamada."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Conta do chamador",
           "description": "Selecione a conta SIP que inicia a chamada."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Conta que recebe a chamada",
           "description": "Selecione a conta SIP que recebe a chamada."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Número de telefone do chamador",
+          "description": "Filtra pelo número do chamador. Deixe em branco para aceitar qualquer número de telefone."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Ramal do chamador",
+          "description": "Filtra pelo ramal configurado na conta que faz a chamada."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Número de telefone de destino",
           "description": "Compara o número de telefone chamado após a reescrita do tronco de entrada, quando configurada."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Ramal de destino",
           "description": "Compara o ramal de destino configurado ou o endereço originalmente chamado preservado pelo tronco de entrada."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Tipo de correspondência do chamador",
+          "description": "Vale para os filtros de número, ramal ou nome do chamador. Ao selecionar uma conta, a correspondência é sempre exata."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Tipo de correspondência do destino",
+          "description": "Vale para os filtros de número, ramal ou nome do destino. Ao selecionar uma conta, a correspondência é sempre exata."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Último número do chamador no intervalo",
+          "description": "Limite superior do intervalo numérico (inclusive). Informe o primeiro valor no campo de número ou ramal."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Último número de destino no intervalo",
+          "description": "Limite superior do intervalo numérico (inclusive). Informe o primeiro valor no campo de número ou ramal."
         },
         "priority": {
           "name": "Prioridade de roteamento",
@@ -3470,20 +3470,20 @@
       "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Nome ou alias do chamador",
+          "description": "Filtra por nome, número ou ramal do chamador. Por padrão, a correspondência é exata."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Nome ou alias do destino",
+          "description": "Filtra por nome, número ou ramal do destino. Por padrão, a correspondência é exata."
         },
         "ingress": {
           "name": "Origem da chamada",
           "description": "Filtro opcional."
         },
         "trunk": {
-          "name": "SIP trunk",
-          "description": "Match this stable line even after it is renamed."
+          "name": "Tronco SIP",
+          "description": "Filtra por este tronco, mesmo depois de ele ser renomeado."
         },
         "inbound_trunk_id": {
           "name": "Trunk receptor",
@@ -3494,48 +3494,48 @@
           "description": "Trunk usado para originar a chamada. Deixe vazio para todas."
         },
         "called_number": {
-          "name": "Called number",
-          "description": "The called number extracted and normalized at ingress."
+          "name": "Número chamado",
+          "description": "O número chamado, extraído e normalizado na entrada da chamada."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Conta do chamador",
           "description": "Selecione a conta SIP que inicia a chamada."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Conta que recebe a chamada",
           "description": "Selecione a conta SIP que recebe a chamada."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Número de telefone do chamador",
+          "description": "Filtra pelo número do chamador. Deixe em branco para aceitar qualquer número de telefone."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Ramal do chamador",
+          "description": "Filtra pelo ramal configurado na conta que faz a chamada."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Número de telefone de destino",
           "description": "Compara o número de telefone chamado após a reescrita do tronco de entrada, quando configurada."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Ramal de destino",
           "description": "Compara o ramal de destino configurado ou o endereço originalmente chamado preservado pelo tronco de entrada."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Tipo de correspondência do chamador",
+          "description": "Vale para os filtros de número, ramal ou nome do chamador. Ao selecionar uma conta, a correspondência é sempre exata."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Tipo de correspondência do destino",
+          "description": "Vale para os filtros de número, ramal ou nome do destino. Ao selecionar uma conta, a correspondência é sempre exata."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Último número do chamador no intervalo",
+          "description": "Limite superior do intervalo numérico (inclusive). Informe o primeiro valor no campo de número ou ramal."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Último número de destino no intervalo",
+          "description": "Limite superior do intervalo numérico (inclusive). Informe o primeiro valor no campo de número ou ramal."
         }
       }
     },
@@ -3544,12 +3544,12 @@
       "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Nome ou alias do chamador",
+          "description": "Filtra por nome, número ou ramal do chamador. Por padrão, a correspondência é exata."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Nome ou alias do destino",
+          "description": "Filtra por nome, número ou ramal do destino. Por padrão, a correspondência é exata."
         },
         "ingress": {
           "name": "Origem da chamada",
@@ -3564,8 +3564,8 @@
           "description": "Encerrada, perdida ou falhou. Vazio inclui todos os resultados."
         },
         "trunk": {
-          "name": "SIP trunk",
-          "description": "Match this stable line even after it is renamed."
+          "name": "Tronco SIP",
+          "description": "Filtra por este tronco, mesmo depois de ele ser renomeado."
         },
         "inbound_trunk_id": {
           "name": "Trunk receptor",
@@ -3576,48 +3576,48 @@
           "description": "Trunk usado para originar a chamada. Deixe vazio para todas."
         },
         "called_number": {
-          "name": "Called number",
-          "description": "The called number extracted and normalized at ingress."
+          "name": "Número chamado",
+          "description": "O número chamado, extraído e normalizado na entrada da chamada."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Conta do chamador",
           "description": "Selecione a conta SIP que inicia a chamada."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Conta que recebe a chamada",
           "description": "Selecione a conta SIP que recebe a chamada."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Número de telefone do chamador",
+          "description": "Filtra pelo número do chamador. Deixe em branco para aceitar qualquer número de telefone."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Ramal do chamador",
+          "description": "Filtra pelo ramal configurado na conta que faz a chamada."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Número de telefone de destino",
           "description": "Compara o número de telefone chamado após a reescrita do tronco de entrada, quando configurada."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Ramal de destino",
           "description": "Compara o ramal de destino configurado ou o endereço originalmente chamado preservado pelo tronco de entrada."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Tipo de correspondência do chamador",
+          "description": "Vale para os filtros de número, ramal ou nome do chamador. Ao selecionar uma conta, a correspondência é sempre exata."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Tipo de correspondência do destino",
+          "description": "Vale para os filtros de número, ramal ou nome do destino. Ao selecionar uma conta, a correspondência é sempre exata."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Último número do chamador no intervalo",
+          "description": "Limite superior do intervalo numérico (inclusive). Informe o primeiro valor no campo de número ou ramal."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Último número de destino no intervalo",
+          "description": "Limite superior do intervalo numérico (inclusive). Informe o primeiro valor no campo de número ou ramal."
         }
       }
     },
@@ -3626,12 +3626,12 @@
       "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Nome ou alias do chamador",
+          "description": "Filtra por nome, número ou ramal do chamador. Por padrão, a correspondência é exata."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Nome ou alias do destino",
+          "description": "Filtra por nome, número ou ramal do destino. Por padrão, a correspondência é exata."
         },
         "ingress": {
           "name": "Origem da chamada",
@@ -3646,8 +3646,8 @@
           "description": "Filtro opcional."
         },
         "trunk": {
-          "name": "SIP trunk",
-          "description": "Match this stable line even after it is renamed."
+          "name": "Tronco SIP",
+          "description": "Filtra por este tronco, mesmo depois de ele ser renomeado."
         },
         "inbound_trunk_id": {
           "name": "Trunk receptor",
@@ -3658,48 +3658,48 @@
           "description": "Trunk usado para originar a chamada. Deixe vazio para todas."
         },
         "called_number": {
-          "name": "Called number",
-          "description": "The called number extracted and normalized at ingress."
+          "name": "Número chamado",
+          "description": "O número chamado, extraído e normalizado na entrada da chamada."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Conta do chamador",
           "description": "Selecione a conta SIP que inicia a chamada."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Conta que recebe a chamada",
           "description": "Selecione a conta SIP que recebe a chamada."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Número de telefone do chamador",
+          "description": "Filtra pelo número do chamador. Deixe em branco para aceitar qualquer número de telefone."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Ramal do chamador",
+          "description": "Filtra pelo ramal configurado na conta que faz a chamada."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Número de telefone de destino",
           "description": "Compara o número de telefone chamado após a reescrita do tronco de entrada, quando configurada."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Ramal de destino",
           "description": "Compara o ramal de destino configurado ou o endereço originalmente chamado preservado pelo tronco de entrada."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Tipo de correspondência do chamador",
+          "description": "Vale para os filtros de número, ramal ou nome do chamador. Ao selecionar uma conta, a correspondência é sempre exata."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Tipo de correspondência do destino",
+          "description": "Vale para os filtros de número, ramal ou nome do destino. Ao selecionar uma conta, a correspondência é sempre exata."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Último número do chamador no intervalo",
+          "description": "Limite superior do intervalo numérico (inclusive). Informe o primeiro valor no campo de número ou ramal."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Último número de destino no intervalo",
+          "description": "Limite superior do intervalo numérico (inclusive). Informe o primeiro valor no campo de número ou ramal."
         }
       }
     },
@@ -3708,12 +3708,12 @@
       "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Nome ou alias do chamador",
+          "description": "Filtra por nome, número ou ramal do chamador. Por padrão, a correspondência é exata."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Nome ou alias do destino",
+          "description": "Filtra por nome, número ou ramal do destino. Por padrão, a correspondência é exata."
         },
         "ingress": {
           "name": "Origem da chamada",
@@ -3724,8 +3724,8 @@
           "description": "Contado a partir do início do toque neste destino."
         },
         "trunk": {
-          "name": "SIP trunk",
-          "description": "Match this stable line even after it is renamed."
+          "name": "Tronco SIP",
+          "description": "Filtra por este tronco, mesmo depois de ele ser renomeado."
         },
         "inbound_trunk_id": {
           "name": "Trunk receptor",
@@ -3736,48 +3736,48 @@
           "description": "Trunk usado para originar a chamada. Deixe vazio para todas."
         },
         "called_number": {
-          "name": "Called number",
-          "description": "The called number extracted and normalized at ingress."
+          "name": "Número chamado",
+          "description": "O número chamado, extraído e normalizado na entrada da chamada."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Conta do chamador",
           "description": "Selecione a conta SIP que inicia a chamada."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Conta que recebe a chamada",
           "description": "Selecione a conta SIP que recebe a chamada."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Número de telefone do chamador",
+          "description": "Filtra pelo número do chamador. Deixe em branco para aceitar qualquer número de telefone."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Ramal do chamador",
+          "description": "Filtra pelo ramal configurado na conta que faz a chamada."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Número de telefone de destino",
           "description": "Compara o número de telefone chamado após a reescrita do tronco de entrada, quando configurada."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Ramal de destino",
           "description": "Compara o ramal de destino configurado ou o endereço originalmente chamado preservado pelo tronco de entrada."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Tipo de correspondência do chamador",
+          "description": "Vale para os filtros de número, ramal ou nome do chamador. Ao selecionar uma conta, a correspondência é sempre exata."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Tipo de correspondência do destino",
+          "description": "Vale para os filtros de número, ramal ou nome do destino. Ao selecionar uma conta, a correspondência é sempre exata."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Último número do chamador no intervalo",
+          "description": "Limite superior do intervalo numérico (inclusive). Informe o primeiro valor no campo de número ou ramal."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Último número de destino no intervalo",
+          "description": "Limite superior do intervalo numérico (inclusive). Informe o primeiro valor no campo de número ou ramal."
         }
       }
     },
@@ -3817,52 +3817,52 @@
       "name": "Chamada capturada",
       "fields": {
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Nome ou alias do destino",
+          "description": "Filtra por nome, número ou ramal do destino. Por padrão, a correspondência é exata."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Conta do chamador",
           "description": "Selecione a conta SIP que inicia a chamada."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Conta que recebe a chamada",
           "description": "Selecione a conta SIP que recebe a chamada."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Número de telefone do chamador",
+          "description": "Filtra pelo número do chamador. Deixe em branco para aceitar qualquer número de telefone."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Ramal do chamador",
+          "description": "Filtra pelo ramal configurado na conta que faz a chamada."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Número de telefone de destino",
           "description": "Compara o número de telefone chamado após a reescrita do tronco de entrada, quando configurada."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Ramal de destino",
           "description": "Compara o ramal de destino configurado ou o endereço originalmente chamado preservado pelo tronco de entrada."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Tipo de correspondência do chamador",
+          "description": "Vale para os filtros de número, ramal ou nome do chamador. Ao selecionar uma conta, a correspondência é sempre exata."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Tipo de correspondência do destino",
+          "description": "Vale para os filtros de número, ramal ou nome do destino. Ao selecionar uma conta, a correspondência é sempre exata."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Último número do chamador no intervalo",
+          "description": "Limite superior do intervalo numérico (inclusive). Informe o primeiro valor no campo de número ou ramal."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Último número de destino no intervalo",
+          "description": "Limite superior do intervalo numérico (inclusive). Informe o primeiro valor no campo de número ou ramal."
         },
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Nome ou alias do chamador",
+          "description": "Filtra por nome, número ou ramal do chamador. Por padrão, a correspondência é exata."
         },
         "inbound_trunk_id": {
           "name": "Trunk receptor",
@@ -3977,7 +3977,7 @@
         },
         "value": {
           "name": "Grupos",
-          "description": "Selecione grupos existentes. Para criar um grupo, use Adicionar grupo nas configurações do VoIP Stack."
+          "description": "Selecione grupos existentes. Para criar um grupo, use Adicionar grupo de toque ou fila nas configurações do VoIP Stack."
         }
       }
     },
@@ -4378,7 +4378,7 @@
           "name": "Forçar roteamento pelo HA"
         },
         "receive_video": {
-          "name": "Receber video",
+          "name": "Receber vídeo",
           "description": "Permite receber video independentemente da camera local."
         },
         "return_result": {

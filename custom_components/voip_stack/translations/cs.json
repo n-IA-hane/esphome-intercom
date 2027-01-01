@@ -32,8 +32,8 @@
           "assist_endpoint_enabled": "Přidat SIP klapku propojenou přímo s konverzačním asistentem Home Assistant Assist. Není vyžadována žádná samostatná VoIP integrace ani SIP posluchač.",
           "experimental_sip_video": "Povolí volitelné video pro kompatibilní zařízení a trasy. H.264, VP8 a JPEG v prohlížeči vyžadují zabezpečený kontext a kompatibilní prohlížeč. U ESP závisí podpora na nastaveném zařízení a profilu kodeku: podporované profily S3 s displejem přijímají JPEG; profily P4 mohou používat JPEG nebo H.264. Profily pouze pro zvuk a pouze pro kameru si zachovávají svá omezení.",
           "sip_registrar_enabled": "Přijímat REGISTER z lokálních SIP koncových bodů, jako jsou VoIP telefony, Zoiper, Linphone nebo baresip, pomocí účtů spravovaných službami VoIP Stack.",
-          "default_ringing_timeout": "Seconds for future calls that inherit the PBX policy. Initially filled with 120 and stored as ordinary configuration. Zero means unlimited. Account and per-call overrides take precedence; active calls keep their current deadline.",
-          "trunk_enabled": "Show provider/PBX trunk settings. When disabled, no trunk registration or external route starts.",
+          "default_ringing_timeout": "Doba vyzvánění v sekundách pro nové hovory, které přebírají nastavení ústředny. Výchozí hodnota je 120 a ukládá se jako běžné nastavení. Nula znamená bez omezení. Přednost mají hodnoty nastavené pro účet nebo jednotlivý hovor; u aktivních hovorů zůstává jejich současný limit.",
+          "trunk_enabled": "Zobrazí nastavení trunku poskytovatele nebo ústředny. Je-li volba vypnutá, trunk se neregistruje a externí hovory přes něj neprocházejí.",
           "assist_max_calls": "Celkem 1 až 16 hovorů pro všechny recepční. VoIP Stack neomezuje hovory s interními asistenty."
         },
         "sections": {
@@ -55,21 +55,21 @@
               "voicemail_menu_setup_timeout": "Příprava nabídky schránky",
               "voicemail_greeting_timeout": "Příprava a uvítání schránky",
               "conference_sip_ringing_timeout": "Vyzvánění SIP účastníků konference",
-              "registrar_auth_failure_threshold": "Failed authentication attempts before blocking",
-              "registrar_auth_failure_window": "Authentication observation window (seconds)",
-              "registrar_auth_block_duration": "Authentication block duration (seconds)",
-              "registrar_min_expires": "Minimum registration lifetime (seconds)",
-              "registrar_max_expires": "Maximum registration lifetime (seconds)",
-              "registrar_contact_limit": "Maximum registered Contacts per account",
+              "registrar_auth_failure_threshold": "Počet neúspěšných ověření před zablokováním",
+              "registrar_auth_failure_window": "Časové okno chyb ověření (sekundy)",
+              "registrar_auth_block_duration": "Doba blokování ověření (sekundy)",
+              "registrar_min_expires": "Minimální platnost registrace (sekundy)",
+              "registrar_max_expires": "Maximální platnost registrace (sekundy)",
+              "registrar_contact_limit": "Maximální počet registrovaných kontaktů na účet",
               "sip_public_host": "Veřejná adresa pro externí telefony SIP",
               "sip_public_dns": "Server DNS pro veřejnou adresu",
               "sip_ipv6_address": "Místní adresa IPv6 pro SIP (experimentální)",
               "sip_local_networks": "Další místní sítě pro telefony SIP",
-              "audio_rtcp_min_interval": "Minimum audio RTCP interval",
-              "local_redirect_max_hops": "Maximum local redirect hops"
+              "audio_rtcp_min_interval": "Minimální interval zvukového RTCP",
+              "local_redirect_max_hops": "Maximální počet místních přesměrování"
             },
             "data_description": {
-              "conference_sip_ringing_timeout": "0 removes the member answer deadline; SIP protocol timers remain active.",
+              "conference_sip_ringing_timeout": "0 zruší časový limit pro přijetí hovoru účastníkem; časovače protokolu SIP zůstanou aktivní.",
               "sip_invite_timeout": "Kolik sekund čekat, než telefon oznámí vyzvánění nebo průběh hovoru (1 až 32, výchozí hodnota 8). Platí pro účty a skupiny. Kratší limit má přednost. Po zahájení vyzvánění platí limity hovoru a aktuálního kroku.",
               "contact_step_timeout": "Doba pro každou prioritu registrace SIP před vyzkoušením další. Celkový limit vyzvánění stále platí.",
               "media_timeout": "Maximální doba jedné akce přehrávání nebo řeči, pokud není uveden její časový limit.",
@@ -88,23 +88,23 @@
               "sip_public_dns": "Pokud místní server DNS vrací pro název hostitele DDNS adresu z místní sítě, zadejte adresu IPv4/IPv6 serveru DNS, který vrací veřejnou adresu. Ponecháte-li pole prázdné, použije se systémový server DNS.",
               "sip_ipv6_address": "Zadejte stabilní adresu IPv6 systému Home Assistant. Pro samotné IPv4 ponechte prázdné. Ve firewallu IPv6 povolte hovory a média pouze z požadovaných sítí.",
               "sip_local_networks": "Telefony v těchto sítích používají místní adresu Home Assistantu. Do každé položky zadejte jednu síť IPv4/IPv6 ve formátu CIDR, například 10.20.0.0/16. Toto nastavení neuděluje přístup.",
-              "local_redirect_max_hops": "Limit redirects to verified local accounts. Remote trunk redirects remain rejected."
+              "local_redirect_max_hops": "Omezuje počet přesměrování na ověřené místní účty. Přesměrování od vzdálené strany trunku se nadále odmítají."
             }
           },
           "network": {
             "name": "Síť SIP a médií",
             "description": "Nastavte porty, adresu oznamovanou telefonům a maximální dobu odběru BLF.",
             "data": {
-              "sip_port": "SIP port",
-              "rtp_port": "RTP port",
+              "sip_port": "Port SIP",
+              "rtp_port": "Port RTP",
               "advertise_host": "Inzerovaný HA hostitel/IP",
-              "max_dialog_subscription_expires": "Maximální platnost předplatného BLF"
+              "max_dialog_subscription_expires": "Maximální platnost odběru BLF"
             },
             "data_description": {
               "sip_port": "Naslouchací port pro SIP koncový bod HA. HA na tomto portu automaticky přijímá SIP signalizaci přes UDP i TCP.",
               "rtp_port": "Základní RTP UDP port pro média a přenosy HA.",
               "advertise_host": "Volitelné přepsání adresy zveřejňované v telefonních seznamech ESP. Použijte v případě, že se HA nachází za směrovačem, NAT, LXC, VPN nebo ve více podsítích a automaticky oznámená adresa není pro zařízení ESP dostupná.",
-              "max_dialog_subscription_expires": "Maximum dialog/BLF lease, from 60 to 3600 seconds. The initial value remains 60. Longer leases reduce periodic renewals; state changes still notify immediately. A shorter phone request is honored. SIP registration expiry is separate."
+              "max_dialog_subscription_expires": "Maximální platnost odběru dialogů/BLF od 60 do 3600 sekund. Výchozí hodnota je 60. Delší platnost snižuje počet pravidelných obnovení; změny stavu se stále oznamují okamžitě. Pokud telefon požádá o kratší dobu, použije se. Platnost registrace SIP se řídí samostatně."
             }
           },
           "diagnostics": {
@@ -334,8 +334,8 @@
           "inherit_ringing_timeout": "Dědit dobu vyzvánění z ústředny"
         },
         "data_description": {
-          "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-          "return_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently. An explicit return value overrides the destination account and PBX, including 0 for unlimited; inheritance uses those parent settings.",
+          "inherit_ringing_timeout": "Použije hodnotu ústředny, pokud hovor nemá vlastní nastavení. Vypnutím dědění můžete uložit vlastní dobu, včetně 0 pro neomezené vyzvánění.",
+          "return_timeout": "Počet sekund do provedení akce při nepřijetí, když je dědění vypnuté. Nula znamená bez omezení. Cíl při nepřijetí lze nastavit samostatně. Zadaná hodnota má při návratu přednost před nastavením cílového účtu i ústředny, včetně 0 pro neomezenou dobu; při dědění se použijí tato nadřazená nastavení.",
           "timeout": "Nula znamená bez omezení."
         }
       },
@@ -350,7 +350,7 @@
           "voicemail_transcription": "Přepis hlasových zpráv",
           "phone_services": "Adresář LDAP",
           "phone_provisioning": "Vyhledávání a zřizování telefonů",
-          "esphome_enrollment": "Re-enroll an ESPHome phone"
+          "esphome_enrollment": "Znovu přidat telefon ESPHome"
         }
       },
       "phone_services": {
@@ -372,24 +372,24 @@
         "description": "Vyhledávání zobrazí telefony v Home Assistant. Pro stažení profilů a nastavení vybraných telefonů zapněte zřizování zvlášť.",
         "data": {
           "discovery_enabled": "Vyhledávat SIP telefony v místní síti",
-          "enabled": "Enable physical phone provisioning",
-          "base_url": "Home Assistant URL for phones",
-          "allow_insecure_http": "Allow HTTP on a trusted local network"
+          "enabled": "Povolit zřizování fyzických telefonů",
+          "base_url": "Adresa URL Home Assistantu pro telefony",
+          "allow_insecure_http": "Povolit HTTP v důvěryhodné místní síti"
         },
         "data_description": {
-          "base_url": "Optional. Leave blank to use the configured Home Assistant URL. Use HTTPS unless the phones require local HTTP."
+          "base_url": "Volitelné. Ponechte prázdné, chcete-li použít nastavenou adresu URL Home Assistantu. Používejte HTTPS, pokud telefony nevyžadují místní HTTP."
         }
       },
       "phone_discovered": {
-        "title": "Discovered phone: {name}",
+        "title": "Nalezený telefon: {name}",
         "description": "Home Assistant naposledy zjistil tento telefon na adrese {host} (MAC {mac}). Můžete jej ignorovat nebo ponechat zde. Pro automatické nastavení povolte zřizování a vyberte přesný model. Pokud model chybí, nastavte účet SIP přímo na telefonu."
       },
       "phone_user": {
-        "title": "Physical phone",
+        "title": "Fyzický telefon",
         "description": "Vyberte model telefonu. První účet SIP můžete přiřadit nyní nebo později.",
         "data": {
-          "name": "Name",
-          "mac": "MAC address",
+          "name": "Název",
+          "mac": "MAC adresa",
           "profile_id": "Model telefonu",
           "yealink_check_sync": "Při uložení požádat telefon Yealink o aktualizaci",
           "update_profile": "Aktualizovat pokyny k nastavení tohoto modelu",
@@ -404,18 +404,18 @@
         },
         "sections": {
           "advanced": {
-            "name": "Administration and preferences",
+            "name": "Správa a předvolby",
             "data": {
               "host": "Pevný název hostitele nebo IP adresa (volitelné)",
-              "area_id": "Area",
-              "follow_ha_language": "Follow Home Assistant language",
-              "enabled": "Enabled",
+              "area_id": "Oblast",
+              "follow_ha_language": "Používat jazyk Home Assistantu",
+              "enabled": "Povoleno",
               "admin_username": "Uživatelské jméno webového rozhraní výrobce (volitelné)",
               "admin_password": "Heslo webového rozhraní výrobce"
             },
             "data_description": {
               "host": "Volitelný pevný název hostitele nebo IP adresa tohoto telefonu. Pokud je adresa přidělována přes DHCP, ponechte pole prázdné.",
-              "follow_ha_language": "Only language values supported by this profile are generated. Unmanaged phone settings are preserved.",
+              "follow_ha_language": "Generují se pouze hodnoty jazyka podporované tímto profilem. Nespravovaná nastavení telefonu zůstanou zachována.",
               "admin_username": "Uživatelské jméno webového rozhraní výrobce, které se používá pouze k odesílání aktualizací konfigurace u podporovaných modelů. Zjišťování telefonů nevyžaduje přihlašovací údaje. Vymazáním uživatelského jména odstraníte uložené přihlašovací údaje.",
               "admin_password": "Heslo webového rozhraní výrobce, které se používá pouze k odesílání aktualizací konfigurace u podporovaných modelů. Ponechte pole prázdné, chcete-li zachovat uložené heslo. Tyto přihlašovací údaje nejsou pro zjišťování telefonů potřeba a nikdy se nezahrnují do konfiguračního souboru telefonu."
             }
@@ -423,10 +423,10 @@
         }
       },
       "phone_language": {
-        "title": "Phone language override",
-        "description": "Choose a language supported by the selected profile. This explicit override stops following the Home Assistant language.",
+        "title": "Vlastní jazyk telefonu",
+        "description": "Vyberte jazyk podporovaný zvoleným profilem. Telefon pak přestane používat jazyk Home Assistantu.",
         "data": {
-          "language": "Supported language"
+          "language": "Podporovaný jazyk"
         }
       },
       "phone_quick_preview": {
@@ -437,11 +437,11 @@
         }
       },
       "phone_bindings": {
-        "title": "Lines and programmable keys",
+        "title": "Linky a programovatelná tlačítka",
         "description": "Dostupné linky SIP ({max_lines}) a programovatelná tlačítka ({max_keys}) pro tento profil.",
         "data": {
-          "lines": "SIP lines",
-          "keys": "Programmable keys"
+          "lines": "Linky SIP",
+          "keys": "Programovatelná tlačítka"
         },
         "sections": {
           "line": {
@@ -472,7 +472,7 @@
       },
       "phone_account": {
         "title": "SIP účet",
-        "description": "Use the existing PBX account editor. The new account stays in this draft until the complete physical phone configuration is confirmed.",
+        "description": "Použijte stávající editor účtů ústředny. Nový účet zůstane v tomto konceptu, dokud nepotvrdíte úplnou konfiguraci fyzického telefonu.",
         "data": {
           "name": "Název linky",
           "extension": "Klapka",
@@ -589,10 +589,10 @@
         }
       },
       "esphome_enrollment": {
-        "title": "Re-enroll an ESPHome phone",
-        "description": "Choose the ESPHome device whose managed SIP account was removed. VoIP Stack creates a new account from its native name and associates it with the existing hardware device.",
+        "title": "Znovu přidat telefon ESPHome",
+        "description": "Vyberte zařízení ESPHome, jehož spravovaný účet SIP byl odebrán. VoIP Stack vytvoří nový účet s názvem zařízení nastaveným v ESPHome a přiřadí ho ke stávajícímu hardwarovému zařízení.",
         "data": {
-          "device_id": "ESPHome phone"
+          "device_id": "Telefon ESPHome"
         }
       },
       "did_preview": {
@@ -636,38 +636,38 @@
       "phone_service_base_dn_invalid": "Zadejte platné základní DN pro LDAP.",
       "phone_service_certificate_required": "Pro TLS zadejte certifikát i soukromý klíč.",
       "phone_service_configuration": "Neplatná konfigurace LDAP.",
-      "trunk_media_nat_invalid": "Choose auto, direct or manual.",
-      "trunk_did_invalid": "Invalid called-number source or prefix rules.",
-      "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
+      "trunk_media_nat_invalid": "Vyberte Automaticky, Přímo nebo Ručně.",
+      "trunk_did_invalid": "Neplatný zdroj volaného čísla nebo neplatná pravidla předvoleb.",
+      "phone_catalog_unavailable": "Katalog ověřených profilů telefonů není k dispozici. Zkuste to znovu později.",
       "phone_provisioning_url_invalid": "Zadejte platnou adresu URL HTTP nebo HTTPS bez vložených přihlašovacích údajů, parametrů dotazu a fragmentu. HTTP vyžaduje výslovný souhlas s použitím v místní síti.",
       "phone_provisioning_url_unavailable": "Automatická adresa URL pro konfiguraci telefonu není k dispozici. Nastavte adresu URL HTTPS v Home Assistant, zadejte adresu URL HTTPS dostupnou z telefonu nebo výslovně povolte HTTP v místní síti.",
-      "phone_name_required": "A phone name is required.",
+      "phone_name_required": "Je vyžadován název telefonu.",
       "phone_username_invalid": "Zadejte uživatelské jméno SIP bez zalomení řádku a řídicích znaků. Mezery jsou povoleny.",
-      "phone_password_required": "A SIP password is required.",
+      "phone_password_required": "Je vyžadováno SIP heslo.",
       "phone_forward_target_required": "Vyberte cíl pro toto pravidlo.",
-      "phone_alias_conflict": "The name, extension or username is already used by another phone.",
-      "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
-      "invalid_phone_mac": "Enter twelve hexadecimal MAC digits, with optional colons or hyphens.",
-      "invalid_phone_profile": "Choose a supported phone profile and enter a name.",
-      "invalid_phone_host": "Enter only a hostname or IP address.",
-      "invalid_phone_person": "Select a person entity.",
-      "invalid_phone_bindings": "Check the line and key positions and their references.",
-      "invalid_phone_line": "Each line needs a unique position and an existing SIP account.",
-      "invalid_phone_key": "Each key needs a unique position and an included line.",
+      "phone_alias_conflict": "Název, klapku nebo uživatelské jméno již používá jiný telefon.",
+      "mailbox_removal_failed": "Hlasovou schránku se nepodařilo smazat. Obnovte přístup k adresáři médií a zkuste to znovu.",
+      "invalid_phone_mac": "Zadejte dvanáct šestnáctkových číslic MAC adresy, případně oddělených dvojtečkami nebo spojovníky.",
+      "invalid_phone_profile": "Vyberte podporovaný profil telefonu a zadejte název.",
+      "invalid_phone_host": "Zadejte pouze název hostitele nebo IP adresu.",
+      "invalid_phone_person": "Vyberte entitu osoby.",
+      "invalid_phone_bindings": "Zkontrolujte pozice linek a tlačítek a jejich přiřazení.",
+      "invalid_phone_line": "Každá linka potřebuje jedinečnou pozici a existující účet SIP.",
+      "invalid_phone_key": "Každé tlačítko potřebuje jedinečnou pozici a některou z přidaných linek.",
       "phone_key_line_required": "Před přidáním tlačítka nastavte v telefonu účet SIP. Pokud je účtů více, vyberte ten, který má tlačítko používat.",
-      "invalid_phone_transport": "Choose UDP, TCP or TLS.",
-      "phone_mac_exists": "This MAC address already belongs to a configured physical phone.",
-      "phone_profile_not_ready": "This profile is not ready for provisioning. Choose another profile.",
-      "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
-      "phone_line_unsupported": "The line position exceeds this profile projection or is duplicated.",
-      "phone_sip_account_required": "Bind each line to an existing SIP account.",
-      "phone_key_unsupported": "This position or key function is unsupported by the selected profile.",
-      "phone_queue_membership_required": "The selected line must belong to that queue.",
+      "invalid_phone_transport": "Vyberte UDP, TCP nebo TLS.",
+      "phone_mac_exists": "Tato MAC adresa již patří nastavenému fyzickému telefonu.",
+      "phone_profile_not_ready": "Tento profil není připraven ke zřizování. Vyberte jiný profil.",
+      "phone_language_unsupported": "Požadovaný jazyk není podporován. Vyberte některý z podporovaných jazyků.",
+      "phone_line_unsupported": "Pozice linky překračuje možnosti tohoto profilu nebo je duplicitní.",
+      "phone_sip_account_required": "Přiřaďte každou linku k existujícímu účtu SIP.",
+      "phone_key_unsupported": "Zvolený profil tuto pozici nebo funkci tlačítka nepodporuje.",
+      "phone_queue_membership_required": "Vybraná linka musí patřit do této fronty.",
       "invalid_phone_key_target": "Pro rychlou volbu vyberte cíl z telefonního seznamu, na který lze volat, nebo zadejte podporované číslo. Pro sledování stavu telefonu (BLF) vyberte telefon. Pro tlačítka fronty nebo parkování hovorů vyberte příslušnou funkci.",
-      "invalid_parking_target": "Enter a valid parking destination.",
-      "phone_key_target_too_long": "No complete dial target fits this key. Choose a shorter extension.",
-      "phone_key_label_too_long": "The key label exceeds the profile byte limit. Shorten it.",
-      "invalid_phone_configuration": "Check the phone configuration and selected references.",
+      "invalid_parking_target": "Zadejte platný cíl parkování.",
+      "phone_key_target_too_long": "Úplný cíl volání se do tohoto tlačítka nevejde. Zvolte kratší klapku.",
+      "phone_key_label_too_long": "Popisek tlačítka překračuje počet bajtů povolený profilem. Zkraťte ho.",
+      "invalid_phone_configuration": "Zkontrolujte konfiguraci telefonu a vybrané položky.",
       "phone_clear_keys_unsupported": "Tento profil nemá ověřený příkaz pro odstranění spravovaných tlačítek. Změna nebyla uložena. Jakmile bude podpora dostupná, aktualizujte profil.",
       "phone_disable_lines_unsupported": "Tento profil nemá ověřený příkaz pro deaktivaci spravovaných linek. Změna nebyla uložena. Jakmile bude podpora dostupná, aktualizujte profil.",
       "phone_owned_mac_change_unsupported": "Tento telefon již má spravované pozice. Pro jinou adresu MAC přidejte samostatný fyzický telefon.",
@@ -676,18 +676,18 @@
       "phone_line_occupied": "Tato fyzická linka je již přiřazena jinému účtu.",
       "phone_line_has_keys": "Před odebráním přiřazení změňte nebo odstraňte tlačítka používající tuto linku.",
       "phone_ldap_mode_unsupported": "Tento profil telefonu nepodporuje nastavený režim připojení LDAP.",
-      "invalid_phone_key_order": "Choose each existing key exactly once.",
-      "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone.",
+      "invalid_phone_key_order": "Vyberte každé existující tlačítko právě jednou.",
+      "invalid_phone_admin_credentials": "Zadejte platné přihlašovací údaje správce tohoto telefonu.",
       "phone_provisioning_disabled": "Zřizování je vypnuté. Zapněte je v nastavení integrace VoIP Stack a poté se vraťte sem.",
-      "managed_esphome_missing": "Select a connected ESPHome phone whose managed SIP account was removed.",
-      "phone_policy_invalid": "Choose a ringing time from 0 to 3600 seconds. Zero means unlimited.",
-      "subscription_expiry_invalid": "Choose a whole number from 60 to 3600 seconds for the BLF lease.",
+      "managed_esphome_missing": "Vyberte připojený telefon ESPHome, jehož spravovaný účet SIP byl odebrán.",
+      "phone_policy_invalid": "Zvolte dobu vyzvánění od 0 do 3600 sekund. Nula znamená bez omezení.",
+      "subscription_expiry_invalid": "Zadejte platnost odběru BLF jako celé číslo od 60 do 3600 sekund.",
       "trunk_caller_id_invalid": "Vyberte podporovanou politiku a číslo nebo uživatelské jméno SIP bez adresy a řídicích znaků.",
       "trunk_inbound_account_invalid": "Vyberte existující povolený místní účet SIP.",
       "trunk_inbound_account_in_use": "Tento účet je již přiřazen jinému povolenému trunku.",
       "duration_invalid": "Zadejte dobu v uvedeném rozsahu.",
-      "trunk_destination_invalid": "Select a current VoIP Stack destination.",
-      "advanced_policy_invalid": "Correct the advanced policy values.",
+      "trunk_destination_invalid": "Vyberte existující cíl VoIP Stack.",
+      "advanced_policy_invalid": "Opravte hodnoty pokročilých nastavení.",
       "trunk_section_invalid": "Zkontrolujte pole v této části.",
       "trunk_local_port_invalid": "Zadejte celé číslo od 1 do 65535 nebo 0 pro automatickou volbu.",
       "trunk_local_port_unsupported": "Pevný místní port vyžaduje registraci přes UDP bez přiřazeného účtu SIP pro příchozí hovory. Pro ostatní připojení zadejte 0.",
@@ -717,14 +717,14 @@
       "phone_quick_changed": "Telefon nebo oblíbené účtu se změnily. Znovu zkontrolujte pozice.",
       "reconfigure_successful": "VoIP Stack byl úspěšně překonfigurován.",
       "already_configured": "VoIP Stack je již nakonfigurován.",
-      "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
-      "phone_discovery_expired": "This discovery is no longer current. Wait for a new announcement or add the phone manually.",
-      "invalid_phone_discovery": "The phone announcement is invalid.",
-      "continue_phone_setup": "Continue in the physical phone editor.",
-      "phone_provisioning_disabled": "Physical phone provisioning is disabled.",
-      "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
-      "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
-      "single_instance_allowed": "Only one VoIP Stack PBX can be configured.",
+      "configure_pbx_first": "Nejprve nastavte ústřednu a povolte zřizování fyzických telefonů.",
+      "phone_discovery_expired": "Toto nalezení telefonu již není aktuální. Počkejte na nové oznámení nebo telefon přidejte ručně.",
+      "invalid_phone_discovery": "Oznámení telefonu je neplatné.",
+      "continue_phone_setup": "Pokračujte v editoru fyzického telefonu.",
+      "phone_provisioning_disabled": "Zřizování fyzických telefonů je vypnuté.",
+      "phone_catalog_unavailable": "Katalog ověřených profilů telefonů není k dispozici. Zkuste to znovu později.",
+      "phone_language_unsupported": "Požadovaný jazyk není podporován. Vyberte některý z podporovaných jazyků.",
+      "single_instance_allowed": "Lze nastavit pouze jednu ústřednu VoIP Stack.",
       "phone_configured": "Telefon uložen. Pokud již požádal o konfiguraci v místní síti, může VoIP Stack adresu odeslat ihned. Jinak počká na další požadavek SIP Plug and Play.\n\n[Ruční nastavení]({provisioning_panel_url})",
       "contacts_no_settings": "Tato položka nemá žádná nastavení. Kontakty upravte v panelu Kontakty."
     }
@@ -1005,10 +1005,10 @@
         "phone_not_found": "Fyzický telefon již neexistuje.",
         "phone_line_occupied": "Tato fyzická linka je již přiřazena jinému účtu.",
         "phone_line_has_keys": "Před odebráním přiřazení změňte nebo odstraňte tlačítka používající tuto linku.",
-        "invalid_phone_configuration": "Check the phone configuration and selected references.",
-        "phone_groups_invalid": "Vyberte existující skupiny. Novou skupinu vytvořte přes Přidat skupinu v nastavení VoIP Stack.",
-        "phone_policy_invalid": "Choose a valid action and ringing time.",
-        "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
+        "invalid_phone_configuration": "Zkontrolujte konfiguraci telefonu a vybrané položky.",
+        "phone_groups_invalid": "Vyberte existující skupiny. Novou skupinu vytvořte přes Přidat vyzváněcí skupinu nebo frontu v nastavení VoIP Stack.",
+        "phone_policy_invalid": "Vyberte platnou akci a dobu vyzvánění.",
+        "phone_forward_loop": "Vyberte cíl mimo řetězec přesměrování tohoto účtu.",
         "phone_mailbox_required": "Vyberte účet se zapnutou hlasovou schránkou.",
         "invalid_external_number": "Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku.",
         "phone_transcription_requires_voicemail": "Nejdříve zapněte hlasovou schránku.",
@@ -1261,13 +1261,13 @@
         "trunk_codecs_invalid": "Vyberte podporované kodeky a ponechte alespoň jeden zvukový kodek.",
         "trunk_target_required": "Vyberte přijímající telefon nebo zadejte cíl vytáčecího plánu.",
         "trunk_media_address_invalid": "Zadejte dostupnou unicast IPv4/IPv6 adresu, nebo ponechte pole prázdné.",
-        "trunk_media_nat_invalid": "Choose auto, direct or manual.",
-        "trunk_did_invalid": "Invalid called-number source or prefix rules.",
+        "trunk_media_nat_invalid": "Vyberte Automaticky, Přímo nebo Ručně.",
+        "trunk_did_invalid": "Neplatný zdroj volaného čísla nebo neplatná pravidla předvoleb.",
         "trunk_caller_id_invalid": "Vyberte podporovanou politiku a číslo nebo uživatelské jméno SIP bez adresy a řídicích znaků.",
         "trunk_inbound_account_invalid": "Vyberte existující povolený místní účet SIP.",
         "trunk_inbound_account_in_use": "Tento účet je již přiřazen jinému povolenému trunku.",
-        "advanced_policy_invalid": "Correct the advanced policy values.",
-        "trunk_destination_invalid": "Select a current VoIP Stack destination.",
+        "advanced_policy_invalid": "Opravte hodnoty pokročilých nastavení.",
+        "trunk_destination_invalid": "Vyberte existující cíl VoIP Stack.",
         "trunk_section_invalid": "Zkontrolujte pole v této části.",
         "trunk_local_port_invalid": "Zadejte celé číslo od 1 do 65535 nebo 0 pro automatickou volbu.",
         "trunk_local_port_unsupported": "Pevný místní port vyžaduje registraci přes UDP bez přiřazeného účtu SIP pro příchozí hovory. Pro ostatní připojení zadejte 0.",
@@ -1282,13 +1282,13 @@
     "group": {
       "entry_type": "Konfigurace vyzváněcí skupiny nebo fronty",
       "initiate_flow": {
-        "user": "Add ring group or queue",
+        "user": "Přidat vyzváněcí skupinu nebo frontu",
         "reconfigure": "Upravit vyzváněcí skupinu nebo frontu"
       },
-      "title": "Ring group or queue",
+      "title": "Vyzváněcí skupina nebo fronta",
       "step": {
         "user": {
-          "title": "Group type",
+          "title": "Typ skupiny",
           "data": {
             "kind": "Typ skupiny"
           },
@@ -1297,7 +1297,7 @@
           }
         },
         "group": {
-          "title": "Configure group",
+          "title": "Nastavit skupinu",
           "description": "Add members to one list and drag them into order. Phone settings display membership from this group.",
           "data": {
             "name": "Název",
@@ -1434,119 +1434,119 @@
         }
       },
       "error": {
-        "invalid_group": "The name or extension conflicts, or the selected phones or settings are invalid.",
+        "invalid_group": "Název nebo klapka jsou v konfliktu, nebo jsou vybrané telefony či nastavení neplatné.",
         "duplicate_member": "Řádek {row} opakuje cíl z řádku {first}. Jeden z nich odstraňte.",
         "choose_member": "Na řádku {row} vyberte právě jeden účet nebo cíl.",
         "invalid_extension": "Klapka může obsahovat nejvýše 32 číslic."
       },
       "abort": {
-        "reconfigure_successful": "Group updated"
+        "reconfigure_successful": "Skupina byla aktualizována"
       }
     },
     "paging": {
       "entry_type": "Konfigurace skupiny hlášení",
       "initiate_flow": {
-        "user": "Add paging group",
-        "reconfigure": "Edit paging group"
+        "user": "Přidat skupinu hlášení",
+        "reconfigure": "Upravit skupinu hlášení"
       },
-      "title": "Paging group",
+      "title": "Skupina hlášení",
       "step": {
         "user": {
-          "title": "Paging group",
+          "title": "Skupina hlášení",
           "data": {
             "physical_phones": "Pouze fyzické telefony",
             "two_way": "Obousměrný zvuk (interkom)",
-            "name": "Name",
-            "extension": "Extension",
-            "members": "Ordered receivers",
-            "answer_timeout": "Answer window (seconds)",
-            "timeout": "Maximum duration (seconds)",
+            "name": "Název",
+            "extension": "Klapka",
+            "members": "Příjemci v pořadí",
+            "answer_timeout": "Doba na přijetí (sekundy)",
+            "timeout": "Maximální doba trvání (sekundy)",
             "inherit_ringing_timeout": "Dědit dobu vyzvánění z ústředny"
           },
-          "description": "Select account devices, then drag receivers into order. Saved unavailable receivers remain editable. Disabling the group preserves its membership.",
+          "description": "Vyberte zařízení účtů a přetažením seřaďte příjemce. Uložené nedostupné příjemce lze nadále upravovat. Při vypnutí skupiny zůstanou její členové zachováni.",
           "data_description": {
             "physical_phones": "Pro jednosměrná hlášení ponechte seznam účtů prázdný a vyberte spravované telefony. Každý používá první přidělenou linku. Neověřené telefony, aplikace a ostatní klienti zůstanou zticha.",
             "two_way": "Při živém hovoru musí příjemce hovor přijmout. Odpovědi slyší pouze volající. Nahraná hlášení a syntetická řeč zůstávají jednosměrné.",
-            "inherit_ringing_timeout": "Use each destination account and the stored PBX ringing setting. Turn off inheritance to store an explicit answer window, including 0 for unlimited.",
-            "answer_timeout": "Per-recipient answer window when inheritance is disabled. Zero is unlimited; the separate maximum announcement duration still applies."
+            "inherit_ringing_timeout": "Použije nastavení vyzvánění jednotlivých cílových účtů nebo ústředny. Vypnutím dědění můžete uložit vlastní dobu na přijetí, včetně 0 pro neomezenou dobu.",
+            "answer_timeout": "Doba na přijetí pro každého příjemce, když je dědění vypnuté. Nula znamená bez omezení; samostatný limit délky hlášení platí i nadále."
           }
         }
       },
       "error": {
-        "invalid_paging_group": "Invalid paging group or conflicting destination.",
+        "invalid_paging_group": "Neplatná skupina hlášení nebo konfliktní cíl.",
         "duplicate_member": "Řádek {row} opakuje cíl z řádku {first}. Jeden z nich odstraňte.",
         "choose_member": "Na řádku {row} vyberte právě jeden účet nebo cíl.",
         "invalid_extension": "Klapka může obsahovat nejvýše 32 číslic."
       },
       "abort": {
-        "reconfigure_successful": "Paging group updated"
+        "reconfigure_successful": "Skupina hlášení byla aktualizována"
       }
     },
     "address_book": {
-      "entry_type": "Address book",
+      "entry_type": "Adresář",
       "initiate_flow": {
-        "user": "Add address book",
-        "reconfigure": "Edit address book"
+        "user": "Přidat adresář",
+        "reconfigure": "Upravit adresář"
       },
-      "title": "Address book",
+      "title": "Adresář",
       "step": {
         "user": {
-          "title": "Address book connection",
-          "description": "Copy contacts one way from a CardDAV server. The server stays the master copy. Synced contacts name callers and can be dialed; they never create phones, devices or entities.",
+          "title": "Připojení k adresáři",
+          "description": "Jednosměrně kopíruje kontakty ze serveru CardDAV. Hlavní kopie zůstává na serveru. Synchronizované kontakty slouží k rozpoznání volajících a lze na ně volat; nikdy nevytvářejí telefony, zařízení ani entity.",
           "data": {
-            "url": "Server or address book URL",
-            "username": "Username",
-            "password": "Password",
-            "verify_tls": "Verify the server certificate",
-            "allow_http": "Allow unencrypted HTTP"
+            "url": "Adresa URL serveru nebo adresáře",
+            "username": "Uživatelské jméno",
+            "password": "Heslo",
+            "verify_tls": "Ověřovat certifikát serveru",
+            "allow_http": "Povolit nešifrované HTTP"
           },
           "data_description": {
-            "url": "A server address finds the address books for you. A direct address book URL is also accepted. Do not put the username or password in the URL.",
-            "password": "Leave empty when editing to keep the saved password.",
-            "verify_tls": "Turn this off only for a server with a self-signed certificate.",
-            "allow_http": "Required for an http:// address. Credentials are then sent without encryption."
+            "url": "Podle adresy serveru se adresáře vyhledají automaticky. Můžete zadat i přímou adresu URL adresáře. Nevkládejte do ní uživatelské jméno ani heslo.",
+            "password": "Chcete-li při úpravách zachovat uložené heslo, ponechte pole prázdné.",
+            "verify_tls": "Vypněte pouze u serveru s certifikátem podepsaným sebou samým.",
+            "allow_http": "Pro adresu http:// je tato volba nutná. Přihlašovací údaje se pak odesílají bez šifrování."
           }
         },
         "collections": {
-          "title": "Choose address books",
-          "description": "This server has more than one address book. Select the ones to sync.",
+          "title": "Vybrat adresáře",
+          "description": "Tento server má více adresářů. Vyberte ty, které chcete synchronizovat.",
           "data": {
-            "collections": "Address books"
+            "collections": "Adresáře"
           }
         },
         "options": {
-          "title": "Sync options",
+          "title": "Možnosti synchronizace",
           "data": {
-            "interval_minutes": "Sync interval (minutes)",
-            "share_mode": "Share with phones",
-            "share_categories": "Shared categories",
-            "enabled": "Enabled"
+            "interval_minutes": "Interval synchronizace (minuty)",
+            "share_mode": "Sdílet s telefony",
+            "share_categories": "Sdílené kategorie",
+            "enabled": "Povoleno"
           },
           "data_description": {
-            "interval_minutes": "From 5 minutes to 24 hours (1440 minutes).",
-            "share_mode": "Caller ID only keeps these contacts off phone screens. They still name callers.",
-            "share_categories": "Used only when sharing by category. Contacts in any listed category are shared.",
-            "enabled": "Turning this off removes the synced contacts until it is turned on again."
+            "interval_minutes": "Od 5 minut do 24 hodin (1440 minut).",
+            "share_mode": "Při volbě „Pouze identifikace volajícího“ se tyto kontakty nezobrazí na telefonech. Jména volajících se podle nich určují i nadále.",
+            "share_categories": "Používá se pouze při sdílení podle kategorií. Sdílejí se kontakty z kterékoli uvedené kategorie.",
+            "enabled": "Vypnutím se synchronizované kontakty odeberou, dokud volbu znovu nezapnete."
           }
         }
       },
       "error": {
-        "cannot_connect": "Could not read an address book from this address. Check the address and that the server is reachable.",
-        "invalid_auth": "The server rejected the username or password.",
-        "tls_error": "The secure connection failed. Check the certificate, or turn off certificate verification for a self-signed server.",
-        "http_not_allowed": "An http:// address needs Allow unencrypted HTTP turned on.",
-        "password_required": "Enter the password again. A saved password is only kept for the same server and username.",
-        "no_collection_selected": "Select at least one address book."
+        "cannot_connect": "Z této adresy se nepodařilo načíst adresář. Zkontrolujte adresu a dostupnost serveru.",
+        "invalid_auth": "Server odmítl uživatelské jméno nebo heslo.",
+        "tls_error": "Zabezpečené připojení selhalo. Zkontrolujte certifikát, nebo u serveru s certifikátem podepsaným sebou samým vypněte ověřování certifikátu.",
+        "http_not_allowed": "Pro adresu http:// je nutné zapnout volbu „Povolit nešifrované HTTP“.",
+        "password_required": "Zadejte heslo znovu. Uložené heslo se zachová pouze pro stejný server a uživatelské jméno.",
+        "no_collection_selected": "Vyberte alespoň jeden adresář."
       },
       "abort": {
-        "reconfigure_successful": "Address book updated",
-        "already_configured": "This address book is already configured for this username."
+        "reconfigure_successful": "Adresář byl aktualizován",
+        "already_configured": "Tento adresář je již pro toto uživatelské jméno nastaven."
       }
     },
     "physical_phone": {
       "entry_type": "Fyzický SIP telefon",
       "initiate_flow": {
-        "user": "Add physical phone",
+        "user": "Přidat fyzický telefon",
         "reconfigure": "Nastavit fyzický telefon"
       },
       "title": "Fyzický SIP telefon",
@@ -1555,8 +1555,8 @@
           "title": "Fyzický SIP telefon",
           "description": "Vyberte model telefonu. První účet SIP můžete přiřadit nyní nebo později.",
           "data": {
-            "name": "Name",
-            "mac": "MAC address",
+            "name": "Název",
+            "mac": "MAC adresa",
             "profile_id": "Model telefonu",
             "yealink_check_sync": "Při uložení požádat telefon Yealink o aktualizaci",
             "update_profile": "Aktualizovat pokyny k nastavení tohoto modelu",
@@ -1571,18 +1571,18 @@
           },
           "sections": {
             "advanced": {
-              "name": "Administration and preferences",
+              "name": "Správa a předvolby",
               "data": {
                 "host": "Pevný název hostitele nebo IP adresa (volitelné)",
-                "area_id": "Area",
-                "follow_ha_language": "Follow Home Assistant language",
-                "enabled": "Enabled",
+                "area_id": "Oblast",
+                "follow_ha_language": "Používat jazyk Home Assistantu",
+                "enabled": "Povoleno",
                 "admin_username": "Uživatelské jméno webového rozhraní výrobce (volitelné)",
                 "admin_password": "Heslo webového rozhraní výrobce"
               },
               "data_description": {
                 "host": "Volitelný pevný název hostitele nebo IP adresa tohoto telefonu. Pokud je adresa přidělována přes DHCP, ponechte pole prázdné.",
-                "follow_ha_language": "Only language values supported by this profile are generated. Unmanaged phone settings are preserved.",
+                "follow_ha_language": "Generují se pouze hodnoty jazyka podporované tímto profilem. Nespravovaná nastavení telefonu zůstanou zachována.",
                 "admin_username": "Uživatelské jméno webového rozhraní výrobce, které se používá pouze k odesílání aktualizací konfigurace u podporovaných modelů. Zjišťování telefonů nevyžaduje přihlašovací údaje. Vymazáním uživatelského jména odstraníte uložené přihlašovací údaje.",
                 "admin_password": "Heslo webového rozhraní výrobce, které se používá pouze k odesílání aktualizací konfigurace u podporovaných modelů. Ponechte pole prázdné, chcete-li zachovat uložené heslo. Tyto přihlašovací údaje nejsou pro zjišťování telefonů potřeba a nikdy se nezahrnují do konfiguračního souboru telefonu."
               }
@@ -1590,17 +1590,17 @@
           }
         },
         "language": {
-          "title": "Phone language override",
-          "description": "Choose a language supported by the selected profile. This explicit override stops following the Home Assistant language.",
+          "title": "Vlastní jazyk telefonu",
+          "description": "Vyberte jazyk podporovaný zvoleným profilem. Telefon pak přestane používat jazyk Home Assistantu.",
           "data": {
-            "language": "Supported language"
+            "language": "Podporovaný jazyk"
           }
         },
         "bindings": {
           "title": "Linky, oblíbené a tlačítka",
           "description": "Dostupné linky SIP ({max_lines}) a programovatelná tlačítka ({max_keys}) pro tento profil.",
           "data": {
-            "lines": "SIP lines",
+            "lines": "Linky SIP",
             "keys": "Programovatelná tlačítka",
             "inherit_favorites": "Použít oblíbené z účtu",
             "reset_favorites": "Obnovit oblíbené z účtu",
@@ -1640,7 +1640,7 @@
         },
         "account": {
           "title": "SIP účet",
-          "description": "Use the existing PBX account editor. The new account stays in this draft until the complete physical phone configuration is confirmed.",
+          "description": "Použijte stávající editor účtů ústředny. Nový účet zůstane v tomto konceptu, dokud nepotvrdíte úplnou konfiguraci fyzického telefonu.",
           "data": {
             "name": "Název linky",
             "extension": "Klapka",
@@ -1773,34 +1773,34 @@
         }
       },
       "error": {
-        "phone_name_required": "A phone name is required.",
+        "phone_name_required": "Je vyžadován název telefonu.",
         "phone_username_invalid": "Zadejte uživatelské jméno SIP bez zalomení řádku a řídicích znaků. Mezery jsou povoleny.",
-        "phone_password_required": "A SIP password is required.",
+        "phone_password_required": "Je vyžadováno SIP heslo.",
         "phone_forward_target_required": "Vyberte cíl pro toto pravidlo.",
-        "phone_alias_conflict": "The name, extension or username is already used by another phone.",
-        "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
-        "invalid_phone_mac": "Enter twelve hexadecimal MAC digits, with optional colons or hyphens.",
-        "invalid_phone_profile": "Choose a supported phone profile and enter a name.",
-        "invalid_phone_host": "Enter only a hostname or IP address.",
-        "invalid_phone_person": "Select a person entity.",
-        "invalid_phone_bindings": "Check the line and key positions and their references.",
-        "invalid_phone_line": "Each line needs a unique position and an existing SIP account.",
-        "invalid_phone_key": "Each key needs a unique position and an included line.",
+        "phone_alias_conflict": "Název, klapku nebo uživatelské jméno již používá jiný telefon.",
+        "mailbox_removal_failed": "Hlasovou schránku se nepodařilo smazat. Obnovte přístup k adresáři médií a zkuste to znovu.",
+        "invalid_phone_mac": "Zadejte dvanáct šestnáctkových číslic MAC adresy, případně oddělených dvojtečkami nebo spojovníky.",
+        "invalid_phone_profile": "Vyberte podporovaný profil telefonu a zadejte název.",
+        "invalid_phone_host": "Zadejte pouze název hostitele nebo IP adresu.",
+        "invalid_phone_person": "Vyberte entitu osoby.",
+        "invalid_phone_bindings": "Zkontrolujte pozice linek a tlačítek a jejich přiřazení.",
+        "invalid_phone_line": "Každá linka potřebuje jedinečnou pozici a existující účet SIP.",
+        "invalid_phone_key": "Každé tlačítko potřebuje jedinečnou pozici a některou z přidaných linek.",
         "phone_key_line_required": "Před přidáním tlačítka nastavte v telefonu účet SIP. Pokud je účtů více, vyberte ten, který má tlačítko používat.",
-        "invalid_phone_transport": "Choose UDP, TCP or TLS.",
-        "phone_mac_exists": "This MAC address already belongs to a configured physical phone.",
-        "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
-        "phone_profile_not_ready": "This profile is not ready for provisioning. Choose another profile.",
-        "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
-        "phone_line_unsupported": "The line position exceeds this profile projection or is duplicated.",
-        "phone_sip_account_required": "Bind each line to an existing SIP account.",
-        "phone_key_unsupported": "This position or key function is unsupported by the selected profile.",
-        "phone_queue_membership_required": "The selected line must belong to that queue.",
+        "invalid_phone_transport": "Vyberte UDP, TCP nebo TLS.",
+        "phone_mac_exists": "Tato MAC adresa již patří nastavenému fyzickému telefonu.",
+        "phone_catalog_unavailable": "Katalog ověřených profilů telefonů není k dispozici. Zkuste to znovu později.",
+        "phone_profile_not_ready": "Tento profil není připraven ke zřizování. Vyberte jiný profil.",
+        "phone_language_unsupported": "Požadovaný jazyk není podporován. Vyberte některý z podporovaných jazyků.",
+        "phone_line_unsupported": "Pozice linky překračuje možnosti tohoto profilu nebo je duplicitní.",
+        "phone_sip_account_required": "Přiřaďte každou linku k existujícímu účtu SIP.",
+        "phone_key_unsupported": "Zvolený profil tuto pozici nebo funkci tlačítka nepodporuje.",
+        "phone_queue_membership_required": "Vybraná linka musí patřit do této fronty.",
         "invalid_phone_key_target": "Pro rychlou volbu vyberte cíl z telefonního seznamu, na který lze volat, nebo zadejte podporované číslo. Pro sledování stavu telefonu (BLF) vyberte telefon. Pro tlačítka fronty nebo parkování hovorů vyberte příslušnou funkci.",
-        "invalid_parking_target": "Enter a valid parking destination.",
-        "phone_key_target_too_long": "No complete dial target fits this key. Choose a shorter extension.",
-        "phone_key_label_too_long": "The key label exceeds the profile byte limit. Shorten it.",
-        "invalid_phone_configuration": "Check the phone configuration and selected references.",
+        "invalid_parking_target": "Zadejte platný cíl parkování.",
+        "phone_key_target_too_long": "Úplný cíl volání se do tohoto tlačítka nevejde. Zvolte kratší klapku.",
+        "phone_key_label_too_long": "Popisek tlačítka překračuje počet bajtů povolený profilem. Zkraťte ho.",
+        "invalid_phone_configuration": "Zkontrolujte konfiguraci telefonu a vybrané položky.",
         "phone_clear_keys_unsupported": "Tento profil nemá ověřený příkaz pro odstranění spravovaných tlačítek. Změna nebyla uložena. Jakmile bude podpora dostupná, aktualizujte profil.",
         "phone_disable_lines_unsupported": "Tento profil nemá ověřený příkaz pro deaktivaci spravovaných linek. Změna nebyla uložena. Jakmile bude podpora dostupná, aktualizujte profil.",
         "phone_owned_mac_change_unsupported": "Tento telefon již má spravované pozice. Pro jinou adresu MAC přidejte samostatný fyzický telefon.",
@@ -1809,8 +1809,8 @@
         "phone_line_occupied": "Tato fyzická linka je již přiřazena jinému účtu.",
         "phone_line_has_keys": "Před odebráním přiřazení změňte nebo odstraňte tlačítka používající tuto linku.",
         "phone_ldap_mode_unsupported": "Tento profil telefonu nepodporuje nastavený režim připojení LDAP.",
-        "invalid_phone_key_order": "Choose each existing key exactly once.",
-        "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone.",
+        "invalid_phone_key_order": "Vyberte každé existující tlačítko právě jednou.",
+        "invalid_phone_admin_credentials": "Zadejte platné přihlašovací údaje správce tohoto telefonu.",
         "invalid_external_number": "Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku.",
         "phone_transcription_requires_voicemail": "Nejdříve zapněte hlasovou schránku.",
         "phone_transcription_unavailable": "Vyberte podporovanou službu a jazyk v nabídce Překonfigurovat > Přepis hlasových zpráv nebo zkontrolujte nastavení schránky.",
@@ -1827,13 +1827,13 @@
         "phone_mail_pin": "Použijte 4 až 10 číslic. Pro odebrání PIN ponechte pole prázdné a vyberte Odebrat PIN schránky."
       },
       "abort": {
-        "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
-        "phone_discovery_expired": "This discovery is no longer current. Wait for a new announcement or add the phone manually.",
-        "invalid_phone_discovery": "The phone announcement is invalid.",
-        "continue_phone_setup": "Continue in the physical phone editor.",
-        "phone_provisioning_disabled": "Physical phone provisioning is disabled.",
-        "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
-        "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
+        "configure_pbx_first": "Nejprve nastavte ústřednu a povolte zřizování fyzických telefonů.",
+        "phone_discovery_expired": "Toto nalezení telefonu již není aktuální. Počkejte na nové oznámení nebo telefon přidejte ručně.",
+        "invalid_phone_discovery": "Oznámení telefonu je neplatné.",
+        "continue_phone_setup": "Pokračujte v editoru fyzického telefonu.",
+        "phone_provisioning_disabled": "Zřizování fyzických telefonů je vypnuté.",
+        "phone_catalog_unavailable": "Katalog ověřených profilů telefonů není k dispozici. Zkuste to znovu později.",
+        "phone_language_unsupported": "Požadovaný jazyk není podporován. Vyberte některý z podporovaných jazyků.",
         "reconfigure_successful": "Nastavení fyzického telefonu bylo aktualizováno.\n\n[Otevřete nastavení telefonu]({provisioning_panel_url}) a zkopírujte adresu URL pro tento telefon.",
         "phone_configured": "Telefon uložen. Pokud již požádal o konfiguraci v místní síti, může VoIP Stack adresu odeslat ihned. Jinak počká na další požadavek SIP Plug and Play.\n\n[Ruční nastavení]({provisioning_panel_url})"
       }
@@ -2014,15 +2014,15 @@
     },
     "trunk_media_nat": {
       "options": {
-        "auto": "Automatic",
-        "direct": "Direct",
-        "manual": "Manual"
+        "auto": "Automaticky",
+        "direct": "Přímo",
+        "manual": "Ručně"
       }
     },
     "group_kind": {
       "options": {
-        "ring": "Ring group",
-        "queue": "Call queue",
+        "ring": "Vyzváněcí skupina",
+        "queue": "Fronta hovorů",
         "conference": "Konferenční skupina"
       }
     },
@@ -2031,8 +2031,8 @@
         "request_uri": "Request-URI",
         "to": "To",
         "p_called_party_id": "P-Called-Party-ID",
-        "custom_header": "Custom header",
-        "fixed": "Fixed number"
+        "custom_header": "Vlastní hlavička",
+        "fixed": "Pevné číslo"
       }
     },
     "queue_strategy": {
@@ -2046,8 +2046,8 @@
     "physical_phone_lines": {
       "fields": {
         "slot": {
-          "name": "Line position",
-          "overview_label": "Line {value}"
+          "name": "Pozice linky",
+          "overview_label": "Linka {value}"
         },
         "endpoint_id": {
           "name": "Vytvořit nebo použít jiný účet",
@@ -2064,8 +2064,8 @@
     "physical_phone_keys": {
       "fields": {
         "slot": {
-          "name": "Key position",
-          "overview_label": "Key {value}"
+          "name": "Pozice tlačítka",
+          "overview_label": "Tlačítko {value}"
         },
         "function": {
           "name": "Funkce",
@@ -2120,10 +2120,10 @@
     "group_members": {
       "fields": {
         "device": {
-          "name": "Account device"
+          "name": "Zařízení účtu"
         },
         "destination": {
-          "name": "Directory or manual destination"
+          "name": "Cíl z telefonního seznamu nebo ručně zadaný cíl"
         },
         "level": {
           "name": "Úroveň"
@@ -2132,16 +2132,16 @@
     },
     "ring_strategy": {
       "options": {
-        "parallel": "Parallel",
-        "sequential": "Sequential"
+        "parallel": "Současně",
+        "sequential": "Postupně"
       }
     },
     "call_match": {
       "options": {
-        "exact": "Exact value",
-        "prefix": "Starts with",
-        "range": "Numeric range",
-        "pattern": "Regular expression"
+        "exact": "Přesná hodnota",
+        "prefix": "Začíná na",
+        "range": "Číselný rozsah",
+        "pattern": "Regulární výraz"
       }
     },
     "trunk_caller_id_policy": {
@@ -2193,9 +2193,9 @@
     },
     "address_book_share_mode": {
       "options": {
-        "caller_id_only": "Caller ID only",
-        "all": "All contacts",
-        "categories": "Selected categories"
+        "caller_id_only": "Pouze identifikace volajícího",
+        "all": "Všechny kontakty",
+        "categories": "Vybrané kategorie"
       }
     },
     "queue_criteria": {
@@ -2210,7 +2210,7 @@
     "queue_exclusions": {
       "options": {
         "paused": "Přestávka",
-        "offline": "Offline",
+        "offline": "Nepřipojeno",
         "busy": "Obsazeno",
         "dnd": "Nerušit",
         "ringing": "Vyzvání",
@@ -2279,7 +2279,7 @@
         "test": "Znovu ověřit",
         "edit": "Upravit",
         "unassigned": "Nepřiděleno",
-        "offline": "Offline",
+        "offline": "Nepřipojeno",
         "unavailable": "Nedostupné",
         "unchanged": "Běžné směrování",
         "rejected": "Hovor odmítnut"
@@ -2694,7 +2694,7 @@
               "trunk_options_interval": "0 vypne pravidelné kontroly OPTIONS. Toto nastavení ověřuje dosažitelnost, nikoli oprávnění příchozích hovorů.",
               "registrar_auth_failure_threshold": "0 vypne počítání chyb, které spouští dočasné zablokování.",
               "registrar_auth_block_duration": "0 vypne dočasné zablokování.",
-              "ivr_interdigit_timeout": "Interval mezi číslicemi v nabídkách hlasové schránky. Nejde o celkový časový limit akce automatizace čekající na DTMF.",
+              "ivr_interdigit_timeout": "Interval mezi číslicemi v nabídkách hlasové schránky. Nejde o celkový časový limit akce automatizace Čekat na vstup z klávesnice.",
               "return_timeout": "0 znamená neomezené vyzvánění. Zděděná hodnota se touto opravou nemění.",
               "overall_timeout": "0 znamená neomezené celkové vyzvánění. Krok musí zůstat kladný.",
               "ring_timeout": "0 znamená neomezené vyzvánění.",
@@ -3067,7 +3067,7 @@
         }
       },
       "physical_phone_provisioning": {
-        "name": "Provisioning",
+        "name": "Zřizování",
         "state": {
           "pending": "Čeká se",
           "waiting_idle": "Čeká se na konec hovoru",
@@ -3091,10 +3091,10 @@
         }
       },
       "pbx_active_calls": {
-        "name": "Active calls"
+        "name": "Aktivní hovory"
       },
       "pbx_registered_contacts": {
-        "name": "Registered SIP contacts"
+        "name": "Registrované kontakty SIP"
       },
       "queue_waiting": {
         "name": "Čekající volající"
@@ -3155,7 +3155,7 @@
         "name": "Automatický příjem"
       },
       "service_enabled": {
-        "name": "Enabled"
+        "name": "Povoleno"
       },
       "phone_endpoint_allow_external_calls": {
         "name": "Může volat na externí čísla"
@@ -3171,11 +3171,11 @@
     },
     "select": {
       "queue_agent_state": {
-        "name": "{phone} queue state",
+        "name": "Stav ve frontě: {phone}",
         "state": {
-          "available": "Available",
-          "paused": "Paused",
-          "logged_out": "Logged out of queue"
+          "available": "Dostupný",
+          "paused": "Přestávka",
+          "logged_out": "Odhlášen z fronty"
         }
       },
       "contact_default": {
@@ -3213,7 +3213,7 @@
         "name": "Nastavit telefon"
       },
       "physical_phone_rotate": {
-        "name": "Rotate provisioning credential"
+        "name": "Změnit přihlašovací údaj konfigurace"
       }
     },
     "image": {
@@ -3228,12 +3228,12 @@
       "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Jméno nebo alias volajícího",
+          "description": "Filtruje podle jména, čísla nebo klapky volajícího. Ve výchozím nastavení se vyžaduje přesná shoda."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Název nebo alias cíle",
+          "description": "Filtruje podle názvu, čísla nebo klapky cíle. Ve výchozím nastavení se vyžaduje přesná shoda."
         },
         "ingress": {
           "name": "Původ hovoru",
@@ -3241,7 +3241,7 @@
         },
         "trunk": {
           "name": "SIP trunk",
-          "description": "Match this stable line even after it is renamed."
+          "description": "Filtruje podle této linky, i když ji později přejmenujete."
         },
         "inbound_trunk_id": {
           "name": "Příchozí trunk",
@@ -3252,48 +3252,48 @@
           "description": "Trunk použitý k vytvoření hovoru. Pro všechny ponechte prázdné."
         },
         "called_number": {
-          "name": "Called number",
-          "description": "The called number extracted and normalized at ingress."
+          "name": "Volané číslo",
+          "description": "Volané číslo získané z příchozího hovoru a převedené do jednotného tvaru."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Účet volajícího",
           "description": "Vyberte účet SIP, který hovor zahajuje."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Přijímající účet",
           "description": "Vyberte účet SIP, který hovor přijímá."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Telefonní číslo volajícího",
+          "description": "Filtruje podle čísla volajícího. Ponechte prázdné pro všechna telefonní čísla."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Klapka volajícího",
+          "description": "Filtruje podle klapky nastavené u volajícího účtu."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Cílové telefonní číslo",
           "description": "Porovná volané telefonní číslo po přepsání příchozím trunkem, pokud je přepis nakonfigurován."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Cílová klapka",
           "description": "Porovná nakonfigurovanou cílovou pobočku nebo původní volanou adresu zachovanou příchozím trunkem."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Způsob porovnání volajícího",
+          "description": "Platí pro filtry čísla, klapky nebo jména volajícího. Při výběru účtu se vždy vyžaduje přesně zvolený účet."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Způsob porovnání cíle",
+          "description": "Platí pro filtry čísla, klapky nebo názvu cíle. Při výběru účtu se vždy vyžaduje přesně zvolený účet."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Poslední číslo volajícího v rozsahu",
+          "description": "Horní mez číselného rozsahu (včetně). První hodnotu zadejte do pole čísla nebo klapky."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Poslední cílové číslo v rozsahu",
+          "description": "Horní mez číselného rozsahu (včetně). První hodnotu zadejte do pole čísla nebo klapky."
         }
       }
     },
@@ -3302,12 +3302,12 @@
       "description": "Pro pozdrav nebo nabídku ovládanou klávesami vyberte jeden kontakt automatizace a ostatní filtry nechte prázdné. Akce automaticky použijí příchozí hovor.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Jméno nebo alias volajícího",
+          "description": "Filtruje podle jména, čísla nebo klapky volajícího. Ve výchozím nastavení se vyžaduje přesná shoda."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Název nebo alias cíle",
+          "description": "Filtruje podle názvu, čísla nebo klapky cíle. Ve výchozím nastavení se vyžaduje přesná shoda."
         },
         "ingress": {
           "name": "Původ hovoru",
@@ -3315,7 +3315,7 @@
         },
         "trunk": {
           "name": "SIP trunk",
-          "description": "Match this stable line even after it is renamed."
+          "description": "Filtruje podle této linky, i když ji později přejmenujete."
         },
         "inbound_trunk_id": {
           "name": "Příchozí trunk",
@@ -3326,56 +3326,56 @@
           "description": "Trunk použitý k vytvoření hovoru. Pro všechny ponechte prázdné."
         },
         "called_number": {
-          "name": "Called number",
-          "description": "The called number extracted and normalized at ingress."
+          "name": "Volané číslo",
+          "description": "Volané číslo získané z příchozího hovoru a převedené do jednotného tvaru."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Účet volajícího",
           "description": "Vyberte účet SIP, který hovor zahajuje."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Přijímající účet",
           "description": "Vyberte účet SIP, který hovor přijímá."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Telefonní číslo volajícího",
+          "description": "Filtruje podle čísla volajícího. Ponechte prázdné pro všechna telefonní čísla."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Klapka volajícího",
+          "description": "Filtruje podle klapky nastavené u volajícího účtu."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Cílové telefonní číslo",
           "description": "Porovná volané telefonní číslo po přepsání příchozím trunkem, pokud je přepis nakonfigurován."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Cílová klapka",
           "description": "Porovná nakonfigurovanou cílovou pobočku nebo původní volanou adresu zachovanou příchozím trunkem."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Způsob porovnání volajícího",
+          "description": "Platí pro filtry čísla, klapky nebo jména volajícího. Při výběru účtu se vždy vyžaduje přesně zvolený účet."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Způsob porovnání cíle",
+          "description": "Platí pro filtry čísla, klapky nebo názvu cíle. Při výběru účtu se vždy vyžaduje přesně zvolený účet."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Poslední číslo volajícího v rozsahu",
+          "description": "Horní mez číselného rozsahu (včetně). První hodnotu zadejte do pole čísla nebo klapky."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Poslední cílové číslo v rozsahu",
+          "description": "Horní mez číselného rozsahu (včetně). První hodnotu zadejte do pole čísla nebo klapky."
         },
         "destination_device": {
           "name": "Zařízení kontaktu automatizace",
-          "description": "Choose an existing Automation contact. Use one destination filter; actions control the same call."
+          "description": "Vyberte existující kontakt automatizace. Použijte pouze jeden filtr cíle; akce ovládají tentýž hovor."
         },
         "destination_entity": {
-          "name": "Automation contact call event",
-          "description": "Select the Automation contact call event entity instead of a destination device or name."
+          "name": "Událost hovoru kontaktu automatizace",
+          "description": "Vyberte entitu události hovoru kontaktu automatizace místo cílového zařízení nebo názvu."
         },
         "original_caller_account": {
           "name": "Původní ověřený účet SIP",
@@ -3392,12 +3392,12 @@
       "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Jméno nebo alias volajícího",
+          "description": "Filtruje podle jména, čísla nebo klapky volajícího. Ve výchozím nastavení se vyžaduje přesná shoda."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Název nebo alias cíle",
+          "description": "Filtruje podle názvu, čísla nebo klapky cíle. Ve výchozím nastavení se vyžaduje přesná shoda."
         },
         "ingress": {
           "name": "Původ hovoru",
@@ -3405,7 +3405,7 @@
         },
         "trunk": {
           "name": "SIP trunk",
-          "description": "Match this stable line even after it is renamed."
+          "description": "Filtruje podle této linky, i když ji později přejmenujete."
         },
         "inbound_trunk_id": {
           "name": "Příchozí trunk",
@@ -3416,48 +3416,48 @@
           "description": "Trunk použitý k vytvoření hovoru. Pro všechny ponechte prázdné."
         },
         "called_number": {
-          "name": "Called number",
-          "description": "The called number extracted and normalized at ingress."
+          "name": "Volané číslo",
+          "description": "Volané číslo získané z příchozího hovoru a převedené do jednotného tvaru."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Účet volajícího",
           "description": "Vyberte účet SIP, který hovor zahajuje."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Přijímající účet",
           "description": "Vyberte účet SIP, který hovor přijímá."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Telefonní číslo volajícího",
+          "description": "Filtruje podle čísla volajícího. Ponechte prázdné pro všechna telefonní čísla."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Klapka volajícího",
+          "description": "Filtruje podle klapky nastavené u volajícího účtu."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Cílové telefonní číslo",
           "description": "Porovná volané telefonní číslo po přepsání příchozím trunkem, pokud je přepis nakonfigurován."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Cílová klapka",
           "description": "Porovná nakonfigurovanou cílovou pobočku nebo původní volanou adresu zachovanou příchozím trunkem."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Způsob porovnání volajícího",
+          "description": "Platí pro filtry čísla, klapky nebo jména volajícího. Při výběru účtu se vždy vyžaduje přesně zvolený účet."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Způsob porovnání cíle",
+          "description": "Platí pro filtry čísla, klapky nebo názvu cíle. Při výběru účtu se vždy vyžaduje přesně zvolený účet."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Poslední číslo volajícího v rozsahu",
+          "description": "Horní mez číselného rozsahu (včetně). První hodnotu zadejte do pole čísla nebo klapky."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Poslední cílové číslo v rozsahu",
+          "description": "Horní mez číselného rozsahu (včetně). První hodnotu zadejte do pole čísla nebo klapky."
         },
         "priority": {
           "name": "Priorita směrování",
@@ -3470,12 +3470,12 @@
       "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Jméno nebo alias volajícího",
+          "description": "Filtruje podle jména, čísla nebo klapky volajícího. Ve výchozím nastavení se vyžaduje přesná shoda."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Název nebo alias cíle",
+          "description": "Filtruje podle názvu, čísla nebo klapky cíle. Ve výchozím nastavení se vyžaduje přesná shoda."
         },
         "ingress": {
           "name": "Původ hovoru",
@@ -3483,7 +3483,7 @@
         },
         "trunk": {
           "name": "SIP trunk",
-          "description": "Match this stable line even after it is renamed."
+          "description": "Filtruje podle této linky, i když ji později přejmenujete."
         },
         "inbound_trunk_id": {
           "name": "Příchozí trunk",
@@ -3494,48 +3494,48 @@
           "description": "Trunk použitý k vytvoření hovoru. Pro všechny ponechte prázdné."
         },
         "called_number": {
-          "name": "Called number",
-          "description": "The called number extracted and normalized at ingress."
+          "name": "Volané číslo",
+          "description": "Volané číslo získané z příchozího hovoru a převedené do jednotného tvaru."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Účet volajícího",
           "description": "Vyberte účet SIP, který hovor zahajuje."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Přijímající účet",
           "description": "Vyberte účet SIP, který hovor přijímá."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Telefonní číslo volajícího",
+          "description": "Filtruje podle čísla volajícího. Ponechte prázdné pro všechna telefonní čísla."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Klapka volajícího",
+          "description": "Filtruje podle klapky nastavené u volajícího účtu."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Cílové telefonní číslo",
           "description": "Porovná volané telefonní číslo po přepsání příchozím trunkem, pokud je přepis nakonfigurován."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Cílová klapka",
           "description": "Porovná nakonfigurovanou cílovou pobočku nebo původní volanou adresu zachovanou příchozím trunkem."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Způsob porovnání volajícího",
+          "description": "Platí pro filtry čísla, klapky nebo jména volajícího. Při výběru účtu se vždy vyžaduje přesně zvolený účet."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Způsob porovnání cíle",
+          "description": "Platí pro filtry čísla, klapky nebo názvu cíle. Při výběru účtu se vždy vyžaduje přesně zvolený účet."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Poslední číslo volajícího v rozsahu",
+          "description": "Horní mez číselného rozsahu (včetně). První hodnotu zadejte do pole čísla nebo klapky."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Poslední cílové číslo v rozsahu",
+          "description": "Horní mez číselného rozsahu (včetně). První hodnotu zadejte do pole čísla nebo klapky."
         }
       }
     },
@@ -3544,12 +3544,12 @@
       "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Jméno nebo alias volajícího",
+          "description": "Filtruje podle jména, čísla nebo klapky volajícího. Ve výchozím nastavení se vyžaduje přesná shoda."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Název nebo alias cíle",
+          "description": "Filtruje podle názvu, čísla nebo klapky cíle. Ve výchozím nastavení se vyžaduje přesná shoda."
         },
         "ingress": {
           "name": "Původ hovoru",
@@ -3565,7 +3565,7 @@
         },
         "trunk": {
           "name": "SIP trunk",
-          "description": "Match this stable line even after it is renamed."
+          "description": "Filtruje podle této linky, i když ji později přejmenujete."
         },
         "inbound_trunk_id": {
           "name": "Příchozí trunk",
@@ -3576,48 +3576,48 @@
           "description": "Trunk použitý k vytvoření hovoru. Pro všechny ponechte prázdné."
         },
         "called_number": {
-          "name": "Called number",
-          "description": "The called number extracted and normalized at ingress."
+          "name": "Volané číslo",
+          "description": "Volané číslo získané z příchozího hovoru a převedené do jednotného tvaru."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Účet volajícího",
           "description": "Vyberte účet SIP, který hovor zahajuje."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Přijímající účet",
           "description": "Vyberte účet SIP, který hovor přijímá."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Telefonní číslo volajícího",
+          "description": "Filtruje podle čísla volajícího. Ponechte prázdné pro všechna telefonní čísla."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Klapka volajícího",
+          "description": "Filtruje podle klapky nastavené u volajícího účtu."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Cílové telefonní číslo",
           "description": "Porovná volané telefonní číslo po přepsání příchozím trunkem, pokud je přepis nakonfigurován."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Cílová klapka",
           "description": "Porovná nakonfigurovanou cílovou pobočku nebo původní volanou adresu zachovanou příchozím trunkem."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Způsob porovnání volajícího",
+          "description": "Platí pro filtry čísla, klapky nebo jména volajícího. Při výběru účtu se vždy vyžaduje přesně zvolený účet."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Způsob porovnání cíle",
+          "description": "Platí pro filtry čísla, klapky nebo názvu cíle. Při výběru účtu se vždy vyžaduje přesně zvolený účet."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Poslední číslo volajícího v rozsahu",
+          "description": "Horní mez číselného rozsahu (včetně). První hodnotu zadejte do pole čísla nebo klapky."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Poslední cílové číslo v rozsahu",
+          "description": "Horní mez číselného rozsahu (včetně). První hodnotu zadejte do pole čísla nebo klapky."
         }
       }
     },
@@ -3626,12 +3626,12 @@
       "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Jméno nebo alias volajícího",
+          "description": "Filtruje podle jména, čísla nebo klapky volajícího. Ve výchozím nastavení se vyžaduje přesná shoda."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Název nebo alias cíle",
+          "description": "Filtruje podle názvu, čísla nebo klapky cíle. Ve výchozím nastavení se vyžaduje přesná shoda."
         },
         "ingress": {
           "name": "Původ hovoru",
@@ -3647,7 +3647,7 @@
         },
         "trunk": {
           "name": "SIP trunk",
-          "description": "Match this stable line even after it is renamed."
+          "description": "Filtruje podle této linky, i když ji později přejmenujete."
         },
         "inbound_trunk_id": {
           "name": "Příchozí trunk",
@@ -3658,48 +3658,48 @@
           "description": "Trunk použitý k vytvoření hovoru. Pro všechny ponechte prázdné."
         },
         "called_number": {
-          "name": "Called number",
-          "description": "The called number extracted and normalized at ingress."
+          "name": "Volané číslo",
+          "description": "Volané číslo získané z příchozího hovoru a převedené do jednotného tvaru."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Účet volajícího",
           "description": "Vyberte účet SIP, který hovor zahajuje."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Přijímající účet",
           "description": "Vyberte účet SIP, který hovor přijímá."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Telefonní číslo volajícího",
+          "description": "Filtruje podle čísla volajícího. Ponechte prázdné pro všechna telefonní čísla."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Klapka volajícího",
+          "description": "Filtruje podle klapky nastavené u volajícího účtu."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Cílové telefonní číslo",
           "description": "Porovná volané telefonní číslo po přepsání příchozím trunkem, pokud je přepis nakonfigurován."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Cílová klapka",
           "description": "Porovná nakonfigurovanou cílovou pobočku nebo původní volanou adresu zachovanou příchozím trunkem."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Způsob porovnání volajícího",
+          "description": "Platí pro filtry čísla, klapky nebo jména volajícího. Při výběru účtu se vždy vyžaduje přesně zvolený účet."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Způsob porovnání cíle",
+          "description": "Platí pro filtry čísla, klapky nebo názvu cíle. Při výběru účtu se vždy vyžaduje přesně zvolený účet."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Poslední číslo volajícího v rozsahu",
+          "description": "Horní mez číselného rozsahu (včetně). První hodnotu zadejte do pole čísla nebo klapky."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Poslední cílové číslo v rozsahu",
+          "description": "Horní mez číselného rozsahu (včetně). První hodnotu zadejte do pole čísla nebo klapky."
         }
       }
     },
@@ -3708,12 +3708,12 @@
       "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Jméno nebo alias volajícího",
+          "description": "Filtruje podle jména, čísla nebo klapky volajícího. Ve výchozím nastavení se vyžaduje přesná shoda."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Název nebo alias cíle",
+          "description": "Filtruje podle názvu, čísla nebo klapky cíle. Ve výchozím nastavení se vyžaduje přesná shoda."
         },
         "ingress": {
           "name": "Původ hovoru",
@@ -3725,7 +3725,7 @@
         },
         "trunk": {
           "name": "SIP trunk",
-          "description": "Match this stable line even after it is renamed."
+          "description": "Filtruje podle této linky, i když ji později přejmenujete."
         },
         "inbound_trunk_id": {
           "name": "Příchozí trunk",
@@ -3736,48 +3736,48 @@
           "description": "Trunk použitý k vytvoření hovoru. Pro všechny ponechte prázdné."
         },
         "called_number": {
-          "name": "Called number",
-          "description": "The called number extracted and normalized at ingress."
+          "name": "Volané číslo",
+          "description": "Volané číslo získané z příchozího hovoru a převedené do jednotného tvaru."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Účet volajícího",
           "description": "Vyberte účet SIP, který hovor zahajuje."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Přijímající účet",
           "description": "Vyberte účet SIP, který hovor přijímá."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Telefonní číslo volajícího",
+          "description": "Filtruje podle čísla volajícího. Ponechte prázdné pro všechna telefonní čísla."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Klapka volajícího",
+          "description": "Filtruje podle klapky nastavené u volajícího účtu."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Cílové telefonní číslo",
           "description": "Porovná volané telefonní číslo po přepsání příchozím trunkem, pokud je přepis nakonfigurován."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Cílová klapka",
           "description": "Porovná nakonfigurovanou cílovou pobočku nebo původní volanou adresu zachovanou příchozím trunkem."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Způsob porovnání volajícího",
+          "description": "Platí pro filtry čísla, klapky nebo jména volajícího. Při výběru účtu se vždy vyžaduje přesně zvolený účet."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Způsob porovnání cíle",
+          "description": "Platí pro filtry čísla, klapky nebo názvu cíle. Při výběru účtu se vždy vyžaduje přesně zvolený účet."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Poslední číslo volajícího v rozsahu",
+          "description": "Horní mez číselného rozsahu (včetně). První hodnotu zadejte do pole čísla nebo klapky."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Poslední cílové číslo v rozsahu",
+          "description": "Horní mez číselného rozsahu (včetně). První hodnotu zadejte do pole čísla nebo klapky."
         }
       }
     },
@@ -3817,52 +3817,52 @@
       "name": "Hovor převzat",
       "fields": {
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Název nebo alias cíle",
+          "description": "Filtruje podle názvu, čísla nebo klapky cíle. Ve výchozím nastavení se vyžaduje přesná shoda."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Účet volajícího",
           "description": "Vyberte účet SIP, který hovor zahajuje."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Přijímající účet",
           "description": "Vyberte účet SIP, který hovor přijímá."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Telefonní číslo volajícího",
+          "description": "Filtruje podle čísla volajícího. Ponechte prázdné pro všechna telefonní čísla."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Klapka volajícího",
+          "description": "Filtruje podle klapky nastavené u volajícího účtu."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Cílové telefonní číslo",
           "description": "Porovná volané telefonní číslo po přepsání příchozím trunkem, pokud je přepis nakonfigurován."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Cílová klapka",
           "description": "Porovná nakonfigurovanou cílovou pobočku nebo původní volanou adresu zachovanou příchozím trunkem."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Způsob porovnání volajícího",
+          "description": "Platí pro filtry čísla, klapky nebo jména volajícího. Při výběru účtu se vždy vyžaduje přesně zvolený účet."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Způsob porovnání cíle",
+          "description": "Platí pro filtry čísla, klapky nebo názvu cíle. Při výběru účtu se vždy vyžaduje přesně zvolený účet."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Poslední číslo volajícího v rozsahu",
+          "description": "Horní mez číselného rozsahu (včetně). První hodnotu zadejte do pole čísla nebo klapky."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Poslední cílové číslo v rozsahu",
+          "description": "Horní mez číselného rozsahu (včetně). První hodnotu zadejte do pole čísla nebo klapky."
         },
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Jméno nebo alias volajícího",
+          "description": "Filtruje podle jména, čísla nebo klapky volajícího. Ve výchozím nastavení se vyžaduje přesná shoda."
         },
         "inbound_trunk_id": {
           "name": "Příchozí trunk",
@@ -3977,7 +3977,7 @@
         },
         "value": {
           "name": "Skupiny",
-          "description": "Vyberte existující skupiny. Novou skupinu vytvořte přes Přidat skupinu v nastavení VoIP Stack."
+          "description": "Vyberte existující skupiny. Novou skupinu vytvořte přes Přidat vyzváněcí skupinu nebo frontu v nastavení VoIP Stack."
         }
       }
     },
@@ -4378,7 +4378,7 @@
           "name": "Vynutit směrování přes HA"
         },
         "receive_video": {
-          "name": "Prijimat video",
+          "name": "Přijímat video",
           "description": "Povolit prijem videa nezavisle na mistni kamere."
         },
         "return_result": {

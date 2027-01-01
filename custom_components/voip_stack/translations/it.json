@@ -1006,7 +1006,7 @@
         "phone_line_occupied": "Questa linea fisica è già assegnata a un altro account.",
         "phone_line_has_keys": "Riassegna o rimuovi i tasti che usano questa linea prima di eliminare l'associazione.",
         "invalid_phone_configuration": "Controlla la configurazione del telefono e i riferimenti selezionati.",
-        "phone_groups_invalid": "Seleziona gruppi esistenti. Per crearne uno usa Aggiungi gruppo nelle impostazioni di VoIP Stack.",
+        "phone_groups_invalid": "Seleziona gruppi esistenti. Per crearne uno usa Aggiungi gruppo o coda nelle impostazioni di VoIP Stack.",
         "phone_policy_invalid": "Scegli un'azione e una durata dello squillo valide.",
         "phone_forward_loop": "Scegli una destinazione esterna alla catena di inoltro di questo account.",
         "phone_mailbox_required": "Scegli un account con la segreteria attiva.",
@@ -2694,7 +2694,7 @@
               "trunk_options_interval": "0 disabilita le richieste OPTIONS periodiche. Questa impostazione controlla la raggiungibilità, non l'autenticazione delle chiamate.",
               "registrar_auth_failure_threshold": "0 disabilita il conteggio che attiva il blocco temporaneo.",
               "registrar_auth_block_duration": "0 disabilita il blocco temporaneo.",
-              "ivr_interdigit_timeout": "Intervallo tra cifre nei menu della segreteria telefonica. Non è il timeout totale dell'azione Attendi DTMF delle automazioni.",
+              "ivr_interdigit_timeout": "Intervallo tra cifre nei menu della segreteria telefonica. Non è il timeout totale dell'azione Attendi tasti delle automazioni.",
               "return_timeout": "0 significa squillo senza limite. Un valore ereditato non viene modificato da questa riparazione.",
               "overall_timeout": "0 significa squillo complessivo senza limite; il passo resta positivo.",
               "ring_timeout": "0 significa squillo senza limite.",
@@ -3977,7 +3977,7 @@
         },
         "value": {
           "name": "Gruppi",
-          "description": "Seleziona gruppi esistenti. Per crearne uno usa Aggiungi gruppo nelle impostazioni di VoIP Stack."
+          "description": "Seleziona gruppi esistenti. Per crearne uno usa Aggiungi gruppo o coda nelle impostazioni di VoIP Stack."
         }
       }
     },

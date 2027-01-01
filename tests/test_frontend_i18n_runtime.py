@@ -220,8 +220,14 @@ check("pt-BR", "Browser cannot encode negotiated SIP video H264",
 check("pt-BR", "Camera 2", "Câmera 2");
 check("pt-BR", "Speaker (Realtek Audio)", "Speaker (Realtek Audio)");
 
-// Without the new keys, the English source is returned unchanged.
-for (const language of ["en", "fr", "de", "it", "cs"]) {{
+check("it", "Video unavailable: SIP video negotiation timed out",
+  "Video non disponibile: Tempo scaduto per l'accordo sul formato video");
+check("de", "Camera 2", "Kamera 2");
+check("fr", "Browser cannot encode negotiated SIP video H264", "Le navigateur ne peut pas envoyer de vidéo H264");
+check("cs", "The call has already ended.", "Hovor už skončil.");
+
+// English and languages without a table return the source unchanged.
+for (const language of ["en", "nl"]) {{
   for (const source of [
     `Local decline: "${{detail}}"`,
     "Error (code 500)",
@@ -240,3 +246,18 @@ for (const language of ["de", "it", "cs", "fr"]) {{
 }}
 """
     subprocess.run(["node", "--input-type=module", "--eval", script], check=True)
+
+
+def test_every_card_language_covers_the_same_messages() -> None:
+    script = f"""
+import {{ readFileSync }} from "node:fs";
+const source = readFileSync({str(MODULE)!r}, "utf8");
+const tables = new Function(source.slice(0, source.indexOf("const DYNAMIC_MESSAGES"))
+  + ";return {{CS, PT_BR, DE, FR, IT, AR}}")();
+const messages = new Set(Object.values(tables).flatMap(table => Object.keys(table)));
+for (const [language, table] of Object.entries(tables)) {{
+  const missing = [...messages].filter(message => !(message in table));
+  if (missing.length) throw new Error(`${{language}} lacks ${{JSON.stringify(missing.slice(0, 5))}}`);
+}}
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True, text=True, capture_output=True)

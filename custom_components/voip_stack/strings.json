@@ -1006,7 +1006,7 @@
         "phone_line_occupied": "That physical line is already assigned to another account.",
         "phone_line_has_keys": "Reassign or remove keys using this line before removing the association.",
         "invalid_phone_configuration": "Check the phone configuration and selected references.",
-        "phone_groups_invalid": "Select existing groups. Create a new group with Add group in VoIP Stack settings.",
+        "phone_groups_invalid": "Select existing groups. Create a new group with Add ring group or queue in VoIP Stack settings.",
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
         "phone_mailbox_required": "Choose an account with voicemail enabled.",
@@ -2698,7 +2698,7 @@
               "trunk_options_interval": "0 disables periodic OPTIONS probes. This setting controls reachability checks, not incoming-call authentication.",
               "registrar_auth_failure_threshold": "0 disables the failure count used for temporary blocking.",
               "registrar_auth_block_duration": "0 disables temporary blocking.",
-              "ivr_interdigit_timeout": "Time between digits in voicemail menus. This is not the total timeout of the automation Wait for DTMF action.",
+              "ivr_interdigit_timeout": "Time between digits in voicemail menus. This is not the total timeout of the automation Wait for keypad input action.",
               "return_timeout": "0 means unlimited ringing. An inherited value is not changed by this repair.",
               "overall_timeout": "0 means unlimited overall ringing; the step must still be positive.",
               "ring_timeout": "0 means unlimited ringing.",
@@ -3977,7 +3977,7 @@
         },
         "value": {
           "name": "Groups",
-          "description": "Select existing groups. Create a new group with Add group in VoIP Stack settings."
+          "description": "Select existing groups. Create a new group with Add ring group or queue in VoIP Stack settings."
         }
       }
     },
