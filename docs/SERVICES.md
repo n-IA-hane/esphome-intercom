@@ -1264,6 +1264,10 @@ do not matter. Accents do. The result contains `status` (`answered`, `silence`,
 Unavailable speech providers raise an error. A caller who stays silent or
 gives an unexpected answer leaves the call available for your next action.
 
+If a local VoIP Stack mailbox answered, the action immediately returns
+`silence` with zero attempts. It leaves the mailbox open without recording
+the question. Use `tts_say` or `play_media` to leave a message, then hang up.
+
 [Build a confirmation step](AUTOMATION_DIALPLAN.md#ask-for-a-spoken-or-keypad-confirmation)
 
 ### `voip_stack.wait_for_dtmf`
@@ -1272,6 +1276,10 @@ Wait for keypad input from the caller of an automation contact. The call is
 answered if needed. `timeout` is the time to wait for input after answering,
 in seconds (default 10, range 0.1-300). A timeout stops any remaining prompt,
 returns a result and lets the next HA action run.
+
+When a local VoIP Stack mailbox has answered an outgoing call, the action
+immediately returns `timeout` with empty digits. It skips the optional prompt
+and keeps the mailbox open for a message or hangup.
 
 Open **Optional prompt** to let callers press a key while the menu is playing.
 Select a text-to-speech provider (`tts_entity_id`) and enter a `message`,

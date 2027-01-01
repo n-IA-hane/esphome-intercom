@@ -2472,7 +2472,8 @@ PBX is refused too, so the restriction always holds.
 
 The duty phone can forward to a mobile, and a carrier mailbox can pick up.
 To find out if somebody is ready to take calls, ask them directly. This script
-returns a confirmation only for an explicit positive reply.
+returns a confirmation only for an explicit positive reply. If VoIP Stack's
+own mailbox answers, the script skips the question and hangs up.
 
 Create an **Automation** contact called **Duty check** and a destination
 called **Reception**. Choose an Assist pipeline with speech recognition and a
@@ -2489,7 +2490,7 @@ sequence:
       answer_timeout: 20
       return_result: true
     response_variable: attempt
-  - if: "{{ attempt.status == 'answered' }}"
+  - if: "{{ attempt.status == 'answered' and attempt.answer_type != 'voicemail' }}"
     then:
       - action: voip_stack.ask_question
         data:
@@ -2502,13 +2503,13 @@ sequence:
               sentences: ["no", "not now"]
               digit: "2"
         response_variable: reply
-      - if: "{{ reply.status != 'hung_up' }}"
-        then:
-          - action: voip_stack.hangup
+  - if: "{{ attempt.status == 'answered' and (reply is not defined or reply.status != 'hung_up') }}"
+    then:
+      - action: voip_stack.hangup
   - variables:
       result:
         confirmed: "{{ reply is defined and reply.status == 'answered' and reply.id == 'ready' }}"
-        outcome: "{{ reply.status if reply is defined else attempt.status }}"
+        outcome: "{{ reply.status if reply is defined else 'voicemail' if attempt.answer_type == 'voicemail' else attempt.status }}"
   - stop: Return the result to the calling automation
     response_variable: result
 ```

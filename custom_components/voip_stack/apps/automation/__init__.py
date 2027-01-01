@@ -72,6 +72,11 @@ class Automation:
             raise asyncio.CancelledError
         self.call.require_current()
 
+    @property
+    def output_only(self) -> bool:
+        """A local mailbox accepts announcements without opening a caller media path."""
+        return self.call.outgoing and self.call.answered and not self.call.has_media
+
     def claim(self, action: AutomationAction) -> None:
         """Bind one controller to this exact generation before admitting an action."""
         self.require_current()
@@ -207,6 +212,8 @@ class Automation:
                       prompt: Callable[[], AudioStream] | None = None) -> CollectedDigits:
         """Acquire keypad input before answer so an immediate digit is retained."""
         async def collect() -> CollectedDigits:
+            if self.output_only:
+                return {"status": "timeout", "digits": ""}
             if prompt is not None:
                 result = await self._collect_with_prompt(policy, prompt)
             else:

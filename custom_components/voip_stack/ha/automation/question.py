@@ -103,6 +103,8 @@ async def async_ask_question(call: ServiceCall) -> dict:
 
     async def ask():
         nonlocal attempts
+        if policy.output_only:
+            return result("silence")
         while True:
             attempts += 1
             playback = owner.spawn(policy.announce(prompt), name="question-prompt")

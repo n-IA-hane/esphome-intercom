@@ -15,13 +15,16 @@ import yaml
 from custom_components.voip_stack.core import rtp, sip
 from custom_components.voip_stack.core.dtmf import build_telephone_event_payload
 from custom_components.voip_stack.ha.composition.native_services import register_native_services
+from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
 
 from .test_assist_repeat_calls_ha import Speech, _install_pipeline
+from .test_automation_destinations_ha import finish, speak as announce
 from .test_automation_originate_ha import (
     assert_call_resources_released, dial, lab as lab, tts_fixture,
 )
 from .test_send_dtmf_action_ha import negotiate_phone_events
 from .test_sip_capabilities_ha import wait_until
+from .test_voicemail_ha import mailbox_lab as mailbox_lab, record_message as record_message
 
 pytestmark = pytest.mark.ha
 
@@ -53,6 +56,26 @@ async def test_silence_repeats_once_without_ending_the_outgoing_call(lab, monkey
     finally:
         await lab.hass.services.async_call("voip_stack", "hangup", {}, blocking=True, context=ctx)
     assert_call_resources_released(lab)
+
+
+async def test_a_mailbox_cannot_confirm_but_can_still_take_a_message(mailbox_lab, pipeline):
+    lab, ctx = mailbox_lab, Context()
+    lab.runtime.endpoints.update("bedroom0", availability="offline", policy=PhonePolicy.from_data({
+        "unavailable": {"kind": "voicemail", "target": "kitchen"},
+    }))
+    token = await dial(lab, ctx, destination="bedroom0", return_result=True)
+    assert token["answer_type"] == "voicemail"
+    try:
+        assert await ask(lab, ctx, retries=1) == {
+            "status": "silence", "id": None, "sentence": "", "digit": "", "attempts": 0}
+        digits = await lab.hass.services.async_call("voip_stack", "wait_for_dtmf",
+            {"timeout": .2, "max_digits": 1}, blocking=True, return_response=True, context=ctx)
+        assert digits == {"status": "timeout", "digits": ""}
+        assert not pipeline.calls
+        await announce(lab, ctx, token)
+        assert len(pipeline.calls) == 1
+    finally:
+        await finish(lab, ctx, token)
 
 
 async def test_remote_bye_during_question_is_a_result(lab, monkeypatch, hass_storage):
