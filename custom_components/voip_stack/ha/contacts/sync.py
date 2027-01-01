@@ -336,7 +336,7 @@ class SourceSyncManager:
                 photo_for=photo_for,
             )
             if result.full:
-                self._store.replace_partition(sid, contacts)
+                self._store.replace_partition(sid, contacts, kept_uids=result.kept_uids)
             else:
                 self._store.apply_delta(sid, contacts, result.removed_uids)
             self._store.set_sync_state(sid, result.state)

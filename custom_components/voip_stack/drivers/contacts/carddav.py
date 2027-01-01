@@ -400,20 +400,25 @@ class CardDavAdapter:
         cards: list[ParsedCard] = []
         removed: list[str] = []
         new_state: dict[str, str] = {}
+        kept: dict[str, None] = {}
         for url, part in zip(urls, parts, strict=True):
-            # A schema refresh must not erase a known card and its sharing override
-            # if the server listed it but omitted it from the multiget response.
-            if part.full and part.missed and not part.missed.isdisjoint(self._load(prior_all.get(f"{url}|uids"))):
-                raise SourceError("protocol", "incomplete address book response")
             cards.extend(part.cards)
             removed.extend(part.removed)
             new_state.update(part.state)
+            # One card the server lists but cannot hand over neither erases the
+            # stored contact and its local choices nor holds back the others.
+            # Without an etag the next sync asks for it again.
+            known = self._load(prior_all.get(f"{url}|uids")) if part.full and part.missed else {}
+            if held := {path: known[path] for path in sorted(part.missed) if path in known}:
+                new_state[f"{url}|uids"] = json.dumps(self._load(part.state[f"{url}|uids"]) | held, sort_keys=True)
+                kept.update(dict.fromkeys(held.values()))
         upserted = {c.uid for c in cards}
         return SyncResult(
             full=all(p.full for p in parts),
             upserts=tuple(cards),
             removed_uids=tuple(dict.fromkeys(u for u in removed if u not in upserted)),
             state=new_state,
+            kept_uids=tuple(uid for uid in kept if uid not in upserted),
         )
 
     @staticmethod

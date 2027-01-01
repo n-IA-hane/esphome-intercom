@@ -123,6 +123,23 @@ async def test_sync_full_then_delta(hass, env):
     assert env.adapters[sid].states == [None, {"ctag": "1"}]
 
 
+async def test_one_unreadable_card_keeps_its_contact_and_updates_the_others(env):
+    sid = env.add("ab", full(card("u1"), card("u2"), card("u3")), SyncResult(
+        full=True, upserts=(card("u2", "Renamed"), card("u4")), removed_uids=(), state={"ctag": ""}, kept_uids=("u1",)),
+        full(card("u2", "Renamed")))
+    await env.manager.async_reconcile()
+    await env.manager.async_sync_now(sid)
+    env.store.set_share_override(f"{sid}:u1", "share")
+    status = await env.manager.async_sync_now(sid)
+    assert (status.state, status.last_error) == ("idle", "")
+    stored = {c.remote_uid: c for c in env.store.contacts(sid)}
+    assert {uid: c.name for uid, c in stored.items()} == {"u1": "Person", "u2": "Renamed", "u4": "Person"}
+    assert stored["u1"].share_override == "share"
+    # Once the server reads the whole book again, a missing card is a deleted one.
+    await env.manager.async_sync_now(sid)
+    assert [c.remote_uid for c in env.store.contacts(sid)] == ["u2"]
+
+
 async def test_synced_email_is_owned_by_the_card_and_survives_reload(env):
     from custom_components.voip_stack.pbx.contacts.vcard import parse_vcards
 

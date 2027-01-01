@@ -513,13 +513,16 @@ class ContactStore:
                      if (previous := current.get(row.id)) is not None else row
                      for row in map(self.quick.synced_numbers, rows))
 
-    def replace_partition(self, source_id: str, contacts: Iterable[Contact]) -> None:
+    def replace_partition(self, source_id: str, contacts: Iterable[Contact], *, kept_uids: Iterable[str] = ()) -> None:
+        """Store one complete read. ``kept_uids`` names stored cards the source could not read."""
         rows = tuple(contacts)
         self._check_source(source_id, rows)
         for old in self._partitions.get(source_id, {}).values():
             self.quick.remember_numbers(old)
         rows = self._with_local_choices(source_id, rows)
-        fresh = {c.id: c for c in rows}
+        unread = set(kept_uids)
+        fresh = {c.id: c for c in self._partitions.get(source_id, {}).values() if c.remote_uid in unread}
+        fresh.update((c.id, c) for c in rows)
         changed = self._partitions.get(source_id) != fresh
         self._partitions[source_id] = fresh
         prefix = f"{source_id}:"

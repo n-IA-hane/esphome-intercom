@@ -34,6 +34,8 @@ class SyncResult:
     upserts: tuple[ParsedCard, ...]
     removed_uids: tuple[str, ...]
     state: Mapping[str, str]
+    # Cards a full result still lists but could not read. Their stored contacts stay.
+    kept_uids: tuple[str, ...] = ()
 
 
 class SourceError(Exception):

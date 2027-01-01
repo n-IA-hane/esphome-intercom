@@ -376,12 +376,20 @@ async def test_old_snapshot_reads_existing_email_once_then_resumes_deltas(make_s
     ad, _ = await adapter(make_server, fake, collections=(CONTACTS,))
     first = await ad.async_fetch(None)
     legacy = {key: value for key, value in first.state.items() if not key.endswith("|schema")}
-    # An incomplete refresh would drop the omitted contact and its local visibility overrides.
+    # A card the server lists but cannot hand over keeps its stored contact and its
+    # local choices, every other card is refreshed, and the next sync asks for it again.
     fake.omit = {CONTACTS + "a.vcf"}
-    with pytest.raises(SourceError):
-        await ad.async_fetch(legacy)
+    fake.books[CONTACTS].put("new.vcf", vcard("new", "New"))
+    for _ in range(3):
+        incomplete = await ad.async_fetch(legacy)
+        assert incomplete.kept_uids == ("a",) and not incomplete.removed_uids
+        assert incomplete.full and "new" in {c.uid for c in incomplete.upserts}
+    later = await ad.async_fetch(incomplete.state)
+    assert "a" not in {c.uid for c in later.upserts} | set(later.removed_uids)
+    assert not later.full or later.kept_uids == ("a",)
     fake.omit.clear()
     fake.multiget_hrefs.clear()
+    assert "a" in {c.uid for c in (await ad.async_fetch(later.state)).upserts}
     refreshed = await ad.async_fetch(legacy)
     assert refreshed.full and fake.multiget_hrefs
     assert next(c.email for c in refreshed.upserts if c.uid == "a") == "alice@example.org"
