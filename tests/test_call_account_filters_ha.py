@@ -68,6 +68,19 @@ async def test_route_window_uses_the_same_account_and_extension_filters(phone_la
         registration_data(lab.hass).route_trigger_filters.pop(owner)
 
 
+async def test_padded_numbers_match_and_rank_as_a_narrower_range(hass):
+    from custom_components.voip_stack.ha.automation.automation_routing import matches_call
+    from custom_components.voip_stack.pbx.plan.route_precedence import route_precedence
+    from custom_components.voip_stack.trigger import VoipCallTrigger
+
+    narrow = {"destination_number": "+000120", "destination_range_end": "+000125", "destination_match": "range"}
+    wide = {"destination_number": "100", "destination_range_end": "199", "destination_match": "range"}
+    for options in (narrow, wide):
+        validated = await VoipCallTrigger.async_validate_config(hass, {"options": options})
+        assert matches_call({"called_number": "00125"}, validated["options"])
+    assert route_precedence(narrow) > route_precedence(wide)
+
+
 @pytest.mark.parametrize("options", [
     {"caller_number": "200", "caller_range_end": "100", "caller_match": "range"},
     {"destination_extension": "100", "destination_match": "range"},

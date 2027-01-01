@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from ..call.route_selection import RouteChoice
 
 
-def _number(value: object) -> int | None:
+def parse_range_number(value: object) -> int | None:
+    """Parse a numeric call filter consistently for validation, matching and ranking."""
     text = str(value).strip().removeprefix("+")
     return int(text) if text and len(text) <= 256 and text.isascii() and text.isdecimal() else None
 
@@ -34,8 +35,8 @@ def _side_specificity(options: Mapping[str, object], side: str) -> tuple[int, in
     if mode == "prefix":
         return (3, max(map(len, values)))
     if mode == "range":
-        upper = _number(options.get(side + "_range_end", ""))
-        lowers = [_number(value) for value in values]
+        upper = parse_range_number(options.get(side + "_range_end", ""))
+        lowers = [parse_range_number(value) for value in values]
         if upper is not None and all(value is not None and value <= upper for value in lowers):
             width = upper - max(value for value in lowers if value is not None)
             return (4, 0) if width == 0 else (2, -width)

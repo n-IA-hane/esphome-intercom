@@ -22,11 +22,12 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.trigger import Trigger, TriggerConfig
 
 from .ha.automation.automation_context import CallExecution, current_execution
-from .ha.automation.automation_routing import MATCH_MODES, _number, automation_event_type, matches_call, receiving_offer_namespace
+from .ha.automation.automation_routing import MATCH_MODES, automation_event_type, matches_call, receiving_offer_namespace
 from .ha.automation.call_deadlines import CallDeadline
 from .ha.runtime.entry import call_runtime_artifacts as call_registry
 from .pbx.call.session import CallToken
 from .pbx.call.termination import TerminationIntent, TerminationInitiator
+from .pbx.plan.route_precedence import parse_range_number
 from .ha.configuration.const import CALL_EVENT, SIP_DTMF_EVENT
 from .ha.runtime.entry import registration_data
 
@@ -101,8 +102,9 @@ class VoipCallTrigger(Trigger):
                         raise vol.Invalid("Call match patterns must not exceed 256 characters")
                     cv.is_regex(value)
             elif mode == "range":
-                end = _number(options.get(side + "_range_end", ""))
-                if not values or end is None or any(_number(value) is None or _number(value) > end for value in values):
+                end = parse_range_number(options.get(side + "_range_end", ""))
+                starts = [parse_range_number(value) for value in values]
+                if not starts or end is None or any(start is None or start > end for start in starts):
                     raise vol.Invalid("A call number range requires numeric start and end values in ascending order")
         return result
 

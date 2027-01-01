@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from ...pbx.plan.route_precedence import parse_range_number
 from ..runtime.event_types import (
     AUTOMATION_EVENT_TYPES as AUTOMATION_EVENT_TYPES,
     CALL_EVENT_SCHEMA_VERSION as CALL_EVENT_SCHEMA_VERSION,
@@ -98,11 +99,6 @@ def resolve_pending_route_call_id(
 MATCH_MODES = ("exact", "prefix", "range", "pattern")
 
 
-def _number(value):
-    text = str(value).strip().removeprefix("+")
-    return int(text) if text and len(text) <= 256 and text.isascii() and text.isdecimal() else None
-
-
 @lru_cache(maxsize=64)
 def _pattern(value):
     return re.compile(value, re.IGNORECASE)
@@ -115,7 +111,7 @@ def _matches_value(actual, wanted, mode, upper=""):
     if mode == "prefix":
         return actual.casefold().startswith(wanted.casefold())
     if mode == "range":
-        value, lower, end = _number(actual), _number(wanted), _number(upper)
+        value, lower, end = map(parse_range_number, (actual, wanted, upper))
         return value is not None and lower is not None and end is not None and lower <= value <= end
     if mode == "pattern":
         try:
