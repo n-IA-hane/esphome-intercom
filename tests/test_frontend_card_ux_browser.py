@@ -101,13 +101,15 @@ def test_italian_card_commands_match_dashboard_labels(card_page):
     assert page.locator("voip-stack-card").evaluate("el => el.shadowRoot.querySelectorAll('.video-call').length") == 0
     expect(page.get_by_role("button", name="Opzioni", exact=True)).to_be_visible()
     shared = page.evaluate("""async () => {
-      const {dashboardTranslate}=await import('/voip-stack-dashboard-model.js');
+      await import('/voip-stack-dashboard-card.js?v=dev');
       const {voipStackTranslate}=await import('/voip-stack-i18n.js');
-      return ['Call','Answer','Decline','Hang up'].map(label=>[
-        voipStackTranslate(card._hass,label),dashboardTranslate('it',label)]);
+      const dashboard=document.createElement('voip-stack-dashboard-card');
+      const editor=document.createElement('voip-stack-dashboard-card-editor');
+      dashboard._hass=editor._hass=card._hass;
+      return ['Call','Answer','Decline','Hang up','via'].map(label=>[
+        voipStackTranslate(card._hass,label),dashboard._t(label),editor._t(label)]);
     }""")
-    assert shared == [["Chiama", "Chiama"], ["Rispondi", "Rispondi"],
-                      ["Rifiuta", "Rifiuta"], ["Riaggancia", "Riaggancia"]]
+    assert shared == [[label] * 3 for label in ("Chiama", "Rispondi", "Rifiuta", "Riaggancia", "tramite")]
     page.evaluate("""() => {
       card._accountSnapshot={...card._accountSnapshot,state:'ringing',call_id:'offer',caller:'Portone'};
       card._render();

@@ -14,7 +14,7 @@ const { OUTDATED_CARD, renderMailboxIndicator } = await import(`./voip-stack-car
 const {
   normaliseDashboardConfig, dashboardRoster, ownerDeviceInfo, AccountDirectory,
   dashboardSections, phonePresentation, dashboardCanCall, dashboardPeerName, dashboardPeerDevice,
-  dashboardPickupCandidate, dashboardColumnCount, dashboardTranslate, dashboardIconFor, dashboardTypeFor,
+  dashboardPickupCandidate, dashboardColumnCount, dashboardIconFor, dashboardTypeFor,
 } = await import(`./voip-stack-dashboard-model.js?v=${encodeURIComponent(VERSION)}`);
 const { buildDashboardSkeleton, buildDashboardTile, dashboardElement, dashboardIcon, renderDashboardPhoto } = await import(`./voip-stack-dashboard-view.js?v=${encodeURIComponent(VERSION)}`);
 await import(`./voip-stack-dashboard-card-editor.js?v=${encodeURIComponent(VERSION)}`);
@@ -60,7 +60,7 @@ class VoipStackDashboardCard extends HTMLElement {
     this._resizeObserver = new ResizeObserver(() => this._measure());
   }
 
-  _t(text) { return dashboardTranslate(this._hass?.language, text, (value) => voipStackTranslate(this._hass, value)); }
+  _t(text) { return voipStackTranslate(this._hass, text); }
 
   get _store() { return voipStackEngine.phoneStateSnapshot(); }
 

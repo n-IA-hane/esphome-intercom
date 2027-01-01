@@ -4,6 +4,9 @@
 // https://github.com/sponsors/n-IA-hane
 
 /** Static, theme-aware DOM for the operator dashboard. */
+const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
+const { destinationPhoto } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(VERSION)}`);
+
 export function dashboardElement(tag, className = "", text = "") {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -21,7 +24,7 @@ export function dashboardIcon(name) {
 // Keep the icon until the current party's photo loads. Detach the previous
 // image immediately, even when a transfer keeps the same call ID.
 export function renderDashboardPhoto(icon, url) {
-  const src = /^\/api\/voip_stack\/contact_photo\/[\w-]+\/[\w-]+\.jpg$/.test(url) ? url : "";
+  const src = destinationPhoto(url);
   const sibling = icon.nextElementSibling;
   const previous = sibling?.classList.contains("account-photo") ? sibling : null;
   if ((previous?.getAttribute("src") || "") === src) return;

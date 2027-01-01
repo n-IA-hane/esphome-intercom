@@ -4,7 +4,7 @@
 // https://github.com/sponsors/n-IA-hane
 
 const VERSION = (() => { try { return new URL(import.meta.url).searchParams.get("v") || "dev"; } catch (_) { return "dev"; } })();
-const { normaliseDashboardConfig, dashboardTranslate } = await import(`./voip-stack-dashboard-model.js?v=${encodeURIComponent(VERSION)}`);
+const { normaliseDashboardConfig } = await import(`./voip-stack-dashboard-model.js?v=${encodeURIComponent(VERSION)}`);
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VERSION)}`);
 const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIComponent(VERSION)}`);
 
@@ -22,7 +22,7 @@ class VoipStackDashboardCardEditor extends HTMLElement {
 
   connectedCallback() { void ensureNativeForm().then(() => this._render()); }
 
-  _t(text) { return dashboardTranslate(this._hass?.language, text, (value) => voipStackTranslate(this._hass, value)); }
+  _t(text) { return voipStackTranslate(this._hass, text); }
   setConfig(config) { this._config = normaliseDashboardConfig(config); this._render(); }
   set hass(hass) {
     const changed = this._hass?.connection !== hass?.connection;

@@ -238,30 +238,3 @@ export function dashboardPickupCandidate(owner, target, ready = true) {
 export function dashboardColumnCount(width) {
   return width >= 1420 ? 5 : width >= 1050 ? 4 : width >= 700 ? 3 : width >= 350 ? 2 : 1;
 }
-
-const IT = {
-  "VoIP Dashboard": "Dashboard VoIP", "Extensions": "Interni", "Contacts": "Contatti",
-  "Registered endpoints on your system": "Telefoni del sistema", "Saved external numbers": "Numeri esterni salvati",
-  "Your phone": "Il tuo telefono", "Available": "Disponibile", "Offline": "Non in linea",
-  "Ringing": "Squilla", "Incoming": "In arrivo", "Incoming call": "Chiamata in arrivo",
-  "via": "tramite", "Calling": "Chiamata in corso", "In call with": "In chiamata con", "On hold": "In attesa",
-  "Do not disturb": "Non disturbare", "Pick up": "Rispondi qui", "Choose call": "Scegli chiamata",
-  "Answer with video": "Rispondi in video", "Answer audio only": "Rispondi solo audio",
-  "Answer": "Rispondi", "Decline": "Rifiuta", "Hang up": "Riaggancia", "Call details": "Dettagli chiamata",
-  "Attended transfer": "Trasferimento assistito", "Close": "Chiudi", "Unknown": "Sconosciuto", "Connected": "Connessa",
-  "Select the calling phone in the card editor.": "Seleziona il telefono chiamante nell'editor della card.",
-  "Waiting for phone state": "In attesa degli stati", "Reconnecting": "Riconnessione in corso",
-  "No extensions available.": "Nessun interno disponibile.", "No saved contacts.": "Nessun contatto salvato.",
-  "Calling phone": "Telefono chiamante", "Title (optional)": "Titolo (facoltativo)",
-  "SIP account": "Account SIP", "ESPHome phone": "Telefono ESPHome",
-  "SIP phone": "Telefono SIP", "Saved contact": "Contatto salvato", "Automation": "Automazione",
-  "Assist pipeline": "Pipeline Assist", "Ring group": "Gruppo di squillo", "Conference group": "Gruppo conferenza",
-  "Saved numbers, groups and automations": "Numeri salvati, gruppi e automazioni",
-  "Choose a phone": "Scegli un telefono", "Reload phones": "Ricarica telefoni",
-  "Missing phone": "Telefono non disponibile", "Call": "Chiama", "Voicemail": "Segreteria",
-  "Call already active on the calling phone.": "Il telefono chiamante ha già una chiamata attiva.",
-};
-
-export function dashboardTranslate(language, text, fallback = (value) => value) {
-  return String(language || "").toLowerCase().startsWith("it") ? IT[text] || fallback(text) : fallback(text);
-}
