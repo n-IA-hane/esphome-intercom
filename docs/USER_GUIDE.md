@@ -364,7 +364,7 @@ both say **Kitchen ESP**. The names can be different. You can call the
 account by name in the directory. To dial it with a keypad, enter a number
 you haven't assigned yet under **Extension** and select **Submit**.
 
-<img src="images/esp-first-account.png" width="400" alt="The automatic Kitchen ESP account has a blank Extension, a generated SIP login and Kitchen ESP linked under Physical phones.">
+<img src="images/esp-first-account.png" width="400" alt="The automatic Kitchen ESP account has a generated SIP login and Kitchen ESP linked under Physical phones.">
 
 If this is the only line you need, you're done. To use another line, decide
 whether to [move the phone](#move-an-esphome-phone-to-another-sip-account)

@@ -35,6 +35,125 @@ board wiring. Existing installations should read the
 [new device-package migration](BREAKING_CHANGES.md#development-firmware-new-device-packages)
 before reusing an old YAML.
 
+## Home Assistant
+
+### Install the integration
+
+1. In **Settings > Marketplace**, search for **VoIP Stack** and select **Install**.
+2. Restart Home Assistant.
+3. Open **Settings → Devices & services → Add integration**.
+4. Select **VoIP Stack** and complete the config flow.
+
+To install or refresh a prerelease, follow the
+[Marketplace prerelease walkthrough](INSTALL_PRERELEASE.md).
+Restart HA after updating and reload the frontend. The stable release
+includes shared SIP accounts, the Dashboard, optional call popups, queues,
+paging, desk-phone provisioning and updated ESP services.
+Use matching [firmware sources](#esphome-external-components) when rebuilding
+an ESP. The integration and ESP firmware update separately.
+
+<table>
+  <tr>
+    <td><img src="images/hacs-download-voip-stack.png" alt="Download VoIP Stack in HACS on Home Assistant versions before 2026.11"/></td>
+    <td><img src="images/voip-stack-add-integration.png" alt="Add the VoIP Stack integration"/></td>
+    <td><img src="images/voip-stack-config-flow.png" alt="Configure SIP and RTP"/></td>
+  </tr>
+</table>
+
+_SIP/RTP settings are separate from the native account and physical-phone
+editors described in [accounts and clients](ACCOUNTS_AND_CLIENTS.md) and
+[managed phones](PHONE_PROVISIONING.md)._
+
+HACS registers the bundled Lovelace card automatically. A normal LAN can keep
+SIP `5060` and RTP base `40000`.
+
+For a manual source checkout, copy the component directory:
+
+```bash
+cp -r custom_components/voip_stack /config/custom_components/
+```
+
+The release asset `voip_stack.zip` is a flat HACS integration archive. Extract
+it into `/config/custom_components/voip_stack/` and verify that
+`manifest.json` is directly inside that directory before restarting HA.
+
+Configure `voip_stack` with reachable SIP/RTP ports. HA provides the local
+SIP accounts, browser media adapters and router/B2BUA. There is no separate "HA PBX" mode.
+
+If HA is behind NAT, VPN, LXC, Docker, or multiple subnets, set the integration
+advertise host so ESPs and softphones see a reachable SIP Contact/SDP address.
+
+Use `ha_bridge` for routed or logical calls that should pass through HA.
+
+Enable the local registrar if standard SIP endpoints should register to HA. Create
+an account in the native SIP account editor or with `voip_stack.create_account`.
+Register the physical client with that account's credentials. The same account
+can also be selected by an HA card; a separate account per client is optional.
+
+Enable **Include voice assistant** only when a native HA Assist pipeline should
+be callable. Choose HA's preferred pipeline or a specific one and assign an
+explicit extension. The assistant becomes a normal phonebook destination and
+uses that pipeline's existing STT, conversation agent and TTS configuration;
+no second SIP listener or separate Assist satellite is deployed.
+
+### Add and bind a browser phone
+
+Create or select a SIP account, then choose its account Device in the card
+editor. An HA card uses HA authentication and WebSocket media; it does not SIP
+REGISTER. Its saved association selects the account when that HA page is open;
+it does not keep a closed browser online. The account is online while a valid
+SIP registration or live associated HA page exists. Otherwise its unavailable
+rule applies. The account's native HA entities expose the same preferences and
+policies.
+
+<table>
+  <tr>
+    <td><img src="images/card-selection.png" alt="Select the VoIP Stack card"/></td>
+    <td><img src="images/card-configuration.png" alt="Bind the card to a phone Device"/></td>
+  </tr>
+  <tr>
+    <td><img src="images/phone-cards/card-ready.png" alt="SIP account card"/></td>
+    <td><img src="images/phone-cards/card-options.png" alt="Browser client options"/></td>
+  </tr>
+</table>
+
+### Add a managed desk phone
+
+Enable the optional phone-provisioning feature only when needed. It downloads
+the profile index and the selected model bundle separately from the integration.
+With it off, ordinary SIP account edits perform no catalog download.
+
+Adopt the phone through its discovery card or **Add physical phone**. Enter
+its name, MAC address and model. You can assign the first SIP account now or
+later. Open **Administration and preferences** for optional credentials and
+language settings. The account editor's **Physical phones** list and the
+phone's line editor show the same assignments.
+
+In **Lines, favorites and keys**, drag existing programmable keys to reorder
+their assignments across the managed positions. VoIP Stack assigns positions
+to new keys automatically. Existing profiles stay pinned until explicitly
+updated.
+Automatic application additionally requires a qualified method, configured
+private administrative credentials and idle guards. A prepared or downloaded
+file does not prove device adoption. See [managed SIP phones](PHONE_PROVISIONING.md)
+for current qualification, LDAP modes and delivery details.
+
+### ESP mirror cards
+
+An ESP mirror card binds to the existing physical ESPHome Device and controls
+that endpoint's normal ESPHome entities.
+
+![ESP mirror card](images/phone-cards/esp-mirror.png)
+
+After updating the integration, restart HA. When the release includes card
+changes, reload the dashboard. A page that still runs the previous card says
+so in small red text at the bottom of the card while the phone is idle. If the
+text stays after reloading, use
+**Settings → Companion App → Troubleshooting → Reset frontend cache** in the
+Android app or clear the browser frontend cache. Follow any version-specific
+migration instructions linked from the release notes and
+[`BREAKING_CHANGES.md`](BREAKING_CHANGES.md).
+
 ## YAML tree
 
 ```text
@@ -210,125 +329,6 @@ The available pages follow the selected board and firmware features.
     <td align="center"><img src="images/assistant-angry.jpg" width="220" alt="Negative assistant mood artwork"/><br/><b>Negative mood</b></td>
   </tr>
 </table>
-
-## Home Assistant
-
-### Install the integration
-
-1. In **Settings > Marketplace**, search for **VoIP Stack** and select **Install**.
-2. Restart Home Assistant.
-3. Open **Settings → Devices & services → Add integration**.
-4. Select **VoIP Stack** and complete the config flow.
-
-To install or refresh a prerelease, follow the
-[Marketplace prerelease walkthrough](INSTALL_PRERELEASE.md).
-Restart HA after updating and reload the frontend. The stable release
-includes shared SIP accounts, the Dashboard, optional call popups, queues,
-paging, desk-phone provisioning and updated ESP services.
-Use matching [firmware sources](#esphome-external-components) when rebuilding
-an ESP. The integration and ESP firmware update separately.
-
-<table>
-  <tr>
-    <td><img src="images/hacs-download-voip-stack.png" alt="Download VoIP Stack in HACS on Home Assistant versions before 2026.11"/></td>
-    <td><img src="images/voip-stack-add-integration.png" alt="Add the VoIP Stack integration"/></td>
-    <td><img src="images/voip-stack-config-flow.png" alt="Configure SIP and RTP"/></td>
-  </tr>
-</table>
-
-_SIP/RTP settings are separate from the native account and physical-phone
-editors described in [accounts and clients](ACCOUNTS_AND_CLIENTS.md) and
-[managed phones](PHONE_PROVISIONING.md)._
-
-HACS registers the bundled Lovelace card automatically. A normal LAN can keep
-SIP `5060` and RTP base `40000`.
-
-For a manual source checkout, copy the component directory:
-
-```bash
-cp -r custom_components/voip_stack /config/custom_components/
-```
-
-The release asset `voip_stack.zip` is a flat HACS integration archive. Extract
-it into `/config/custom_components/voip_stack/` and verify that
-`manifest.json` is directly inside that directory before restarting HA.
-
-Configure `voip_stack` with reachable SIP/RTP ports. HA provides the local
-SIP accounts, browser media adapters and router/B2BUA. There is no separate "HA PBX" mode.
-
-If HA is behind NAT, VPN, LXC, Docker, or multiple subnets, set the integration
-advertise host so ESPs and softphones see a reachable SIP Contact/SDP address.
-
-Use `ha_bridge` for routed or logical calls that should pass through HA.
-
-Enable the local registrar if standard SIP endpoints should register to HA. Create
-an account in the native SIP account editor or with `voip_stack.create_account`.
-Register the physical client with that account's credentials. The same account
-can also be selected by an HA card; a separate account per client is optional.
-
-Enable **Include voice assistant** only when a native HA Assist pipeline should
-be callable. Choose HA's preferred pipeline or a specific one and assign an
-explicit extension. The assistant becomes a normal phonebook destination and
-uses that pipeline's existing STT, conversation agent and TTS configuration;
-no second SIP listener or separate Assist satellite is deployed.
-
-### Add and bind a browser phone
-
-Create or select a SIP account, then choose its account Device in the card
-editor. An HA card uses HA authentication and WebSocket media; it does not SIP
-REGISTER. Its saved association selects the account when that HA page is open;
-it does not keep a closed browser online. The account is online while a valid
-SIP registration or live associated HA page exists. Otherwise its unavailable
-rule applies. The account's native HA entities expose the same preferences and
-policies.
-
-<table>
-  <tr>
-    <td><img src="images/card-selection.png" alt="Select the VoIP Stack card"/></td>
-    <td><img src="images/card-configuration.png" alt="Bind the card to a phone Device"/></td>
-  </tr>
-  <tr>
-    <td><img src="images/phone-cards/card-ready.png" alt="SIP account card"/></td>
-    <td><img src="images/phone-cards/card-options.png" alt="Browser client options"/></td>
-  </tr>
-</table>
-
-### Add a managed desk phone
-
-Enable the optional phone-provisioning feature only when needed. It downloads
-the profile index and the selected model bundle separately from the integration.
-With it off, ordinary SIP account edits perform no catalog download.
-
-Adopt the phone through its discovery card or **Add physical phone**. Enter
-its name, MAC address and model. You can assign the first SIP account now or
-later. Open **Administration and preferences** for optional credentials and
-language settings. The account editor's **Physical phones** list and the
-phone's line editor show the same assignments.
-
-In **Lines, favorites and keys**, drag existing programmable keys to reorder
-their assignments across the managed positions. VoIP Stack assigns positions
-to new keys automatically. Existing profiles stay pinned until explicitly
-updated.
-Automatic application additionally requires a qualified method, configured
-private administrative credentials and idle guards. A prepared or downloaded
-file does not prove device adoption. See [managed SIP phones](PHONE_PROVISIONING.md)
-for current qualification, LDAP modes and delivery details.
-
-### ESP mirror cards
-
-An ESP mirror card binds to the existing physical ESPHome Device and controls
-that endpoint's normal ESPHome entities.
-
-![ESP mirror card](images/phone-cards/esp-mirror.png)
-
-After updating the integration, restart HA. When the release includes card
-changes, reload the dashboard. A page that still runs the previous card says
-so in small red text at the bottom of the card while the phone is idle. If the
-text stays after reloading, use
-**Settings → Companion App → Troubleshooting → Reset frontend cache** in the
-Android app or clear the browser frontend cache. Follow any version-specific
-migration instructions linked from the release notes and
-[`BREAKING_CHANGES.md`](BREAKING_CHANGES.md).
 
 ### ESPHome external components
 

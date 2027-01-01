@@ -87,7 +87,7 @@ On one computer, open Kitchen in Firefox and Office in Chrome. Switching views i
   </tr>
 </table>
 
-Cards use your Home Assistant login. Keep the generated SIP password for registering a desk phone or a softphone. [Illustrated first call](docs/USER_GUIDE.md#your-first-call) · [Troubleshoot audio](docs/troubleshooting.md)
+Cards use your Home Assistant login. Keep the generated SIP password for registering a desk phone or a softphone. [Illustrated first call](docs/USER_GUIDE.md#your-first-call) · [Troubleshoot audio](docs/USER_GUIDE.md#when-something-goes-wrong)
 
 <a id="call-from-any-dashboard"></a>
 <a id="a-home-assistant-softphone"></a>
@@ -398,7 +398,7 @@ On incoming calls, choose a phone, group, automation or an explicit route. Betwe
 
 </details>
 
-[Connect a provider](docs/SIP_TRUNK.md) · [Route incoming numbers](docs/INBOUND_NUMBERS.md)
+[Connect a provider](docs/USER_GUIDE.md#configure-a-trunk) · [Route incoming numbers](docs/INBOUND_NUMBERS.md)
 
 ### Take your extension with you
 
@@ -445,7 +445,7 @@ In the [Welcome menu](docs/AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu), wa
 
 An Automation contact can also place a call. For example, when a delivery arrives, ring the stockroom, wait for an answer, play a text-to-speech message or a file from Media, then hang up. [Voice commands for Assist](docs/ASSIST_INTENTS.md) let you place calls by name.
 
-[Set up the two assistants](docs/ASSIST_INTENTS.md) · [Build a keypad menu](docs/AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu) · [Automation cookbook](docs/AUTOMATION_DIALPLAN.md)
+[Your first greeting](docs/AUTOMATION_DIALPLAN.md#create-your-first-greeting-in-the-editor) · [Set up the two assistants](docs/ASSIST_INTENTS.md) · [Build a keypad menu](docs/AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu) · [Automation cookbook](docs/AUTOMATION_DIALPLAN.md)
 
 <a id="esp-phones-and-full-voice-devices"></a>
 

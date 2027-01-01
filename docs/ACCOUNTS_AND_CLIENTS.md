@@ -92,10 +92,10 @@ extension, SIP credentials and associated physical phones.
 Each physical-phone row shows the phone's name and line, while retaining the
 same saved binding. **Incoming calls**, **Groups and queues**, **Outgoing caller
 ID**, **Account options**, **Favorites** and **Voicemail greeting and access**
-start closed. While you create an account, **Favorites** is already open. Each
-incoming-call rule has one searchable list with no rule, voicemail, ending the
-call, a SIP account, one of the linked contact's numbers or a phonebook entry.
-You can also type a number.
+start closed. While you create an account, **Favorites** is already open. For each
+incoming-call rule choose **Action** for no rule, voicemail or ending the call,
+**SIP accounts** or **Phonebook** for a destination, or **Type it** for a
+number. An account with a linked contact also offers **My numbers**.
 **Can call external numbers** belongs to **Outgoing caller ID** and applies to
 all clients sharing the account. Audio formats are negotiated automatically
 from each client's capabilities; the account has no codec preference list.
@@ -106,14 +106,10 @@ changing a display name does not create another account or phone.
 
 <table>
   <tr>
-    <td valign="top"><img src="images/sip-account-settings.png" width="340" alt="Native SIP account editor with common fields and four closed sections"/></td>
-    <td valign="top"><img src="images/sip-account-routing.png" width="340" alt="Four native incoming-call menus displaying No rule instead of internal identifiers"/></td>
+    <td valign="top"><img src="images/sip-account-settings.png" width="340" alt="SIP account editor with the line name, extension, person, SIP username and password"/></td>
+    <td valign="top"><img src="images/sip-account-routing.png" width="340" alt="Two incoming-call rules, each with the Action, SIP accounts, Phonebook and Type it choices"/></td>
   </tr>
 </table>
-
-_Actual native Home Assistant LAB forms. The account draft uses demonstration
-credentials; its password was cleared without saving. The routing example
-shows the existing account with no incoming-call rules. No call was placed._
 
 ## Upgrade existing HA phones
 
