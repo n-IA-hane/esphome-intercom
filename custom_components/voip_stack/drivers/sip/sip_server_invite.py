@@ -650,6 +650,14 @@ class SipIncomingInvites:
                     result = SipInviteResult(200, "OK", answer_sdp=offer_sdp)
         except AudioUnavailable:
             result = SipInviteResult(503, "Service Unavailable")
+        except Exception:
+            # RFC 3261 section 17.2.1: a caller that received 100 waits for a
+            # final response, so a defect here must still end its call.
+            _LOGGER.exception("SIP INVITE routing failed call_id=%s", call_id)
+            if delayed_plan is not None and delayed_plan.rollback is not None:
+                await delayed_plan.rollback()
+            delayed_plan = pending.delayed_offer_plan = None
+            result = SipInviteResult(500, "Server Internal Error", decline_reason="route_failed")
         except BaseException:
             if self.pending_invites.get(call_id) is pending:
                 self.pending_invites.pop(call_id, None)

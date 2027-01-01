@@ -115,6 +115,9 @@
 - A desk phone's **Provisioning** sensor now tells an update that was requested
   from one that was never confirmed or was refused. All three looked like a file
   waiting for the phone.
+- Dialing `mailbox` from an account without voicemail is refused at once. The
+  phone used to wait in silence. An unexpected error while Home Assistant looks
+  for the destination now ends the call too.
 - An ESP with every line taken stays in the SIP account's phone list and shows
   how many lines are in use, instead of disappearing.
 - After you save an account, a phone, a group or another item, the closing

@@ -93,12 +93,15 @@ async def prepare_voicemail_application(hass, request):
     expected = CallPrecondition.capture(session)
     worker = registry.task_for(session.call_id, "forward")
     mode, endpoint = _request_mailbox(hass, request)
-    _validated_application_settings(hass, endpoint, mode)
+    from ...pbx.plan.errors import PlanAdmissionError
+    try:
+        _validated_application_settings(hass, endpoint, mode)
+    except ServiceValidationError as error:
+        raise PlanAdmissionError(TerminalReason.UNAVAILABLE, str(error), code="voicemail_unavailable") from error
     if mode != "deposit":
         try:
             _menu_voice(hass, mode, request.source_driver)
         except ServiceValidationError as error:
-            from ...pbx.plan.errors import PlanAdmissionError
             raise PlanAdmissionError(TerminalReason.APPLICATION_FAILED, str(error),
                 code="voicemail_voice_unavailable") from error
     await get_archive(hass)
