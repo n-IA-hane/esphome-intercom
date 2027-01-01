@@ -1,13 +1,10 @@
 # Dial plan and resolver
 
-This document is the practical routing contract for VoIP Stack. Home Assistant owns the dial plan and exposes its shared phonebook through
-`sensor.voip_phonebook`, and every caller uses names, extensions, SIP URIs,
-groups or public numbers against that same roster.
-
-The Lovelace card does not route calls. ESP devices do not own a separate
-central dial plan. The card uses `voip_stack.call` from its selected SIP account with the chosen
-target; ESP devices call targets from their synced phonebook; registered SIP
-endpoints send normal SIP INVITEs to HA. Home Assistant resolves the target.
+Home Assistant owns the central dial plan and exposes its shared phonebook
+through `sensor.voip_phonebook`. The Lovelace card uses `voip_stack.call` with
+the selected SIP account and target. Registered phones, including ESP devices,
+send SIP INVITEs to HA for routing. An ESP can also use a direct line with
+its own local contacts.
 
 ## Roster sources
 
@@ -33,11 +30,11 @@ distinction between a record and a reachable phone.
 
 ## Target classes
 
-Targets are classified before routing:
+The HA dial plan recognizes the following targets.
 
-- `sip:user@host[:port]`: direct SIP URI.
-- `user@host[:port]`: direct SIP URI after adding the `sip:` prefix.
-- Numeric target such as `101`, `666`, `418`, `+390...`: extension or number.
+- `sip:user@host[:port]` and `sips:user@host[:port]` are explicit SIP addresses.
+- `user@host[:port]` can be a literal roster name. If no such name exists, HA adds the `sip:` prefix.
+- Numeric targets such as `101` or `+12025550123` select an extension or number.
 - `mobile+Alex`, `home+Alex` and the other [readable addresses](FEATURE_ADDRESSES.md).
 - Any other text: roster name or ID, then the name of a person in the phonebook.
 
@@ -67,24 +64,21 @@ The resolver returns one of these route actions:
 
 ## ESP origin
 
-When an ESP calls:
+When `voip_stack.call` selects an ESP phone, HA sends `start_call_on_line`
+with the `ha` line and the chosen destination. The phone originates the INVITE
+on its registered line. HA resolves names, checks local extensions before
+trunk numbers and runs group calls. For example, when `WS3` calls `Garage`
+on this line, HA forwards the call to the current Contact for `Garage`.
 
-- A raw SIP URI or `user@host` is direct.
-- Another ESP/contact with a direct address or SIP URI is direct unless
-  `ha_bridge` is set.
-- A name-only contact is bridged by HA.
-- A numeric target is sent to HA. HA resolves it as an extension first, then as
-  an external number/trunk target.
-- A group name is sent to HA because groups are HA-owned.
+The shared LDAP directory supplies PBX addresses. A group with extension
+`861` uses that extension as its SIP user. Without an extension, the group
+`RG Casa` uses `RG%20Casa` on the wire.
 
-Example: `WS3` calls `Garage`.
-
-- If `Garage` is an online ESP with an address, WS3 calls it directly.
-- If `Garage` is a registered SIP endpoint, HA resolves the current Contact and
-  bridges/forwards to it.
-- If `Garage` is a name-only manual contact, HA receives the call and applies
-  the central route.
-- If `Garage` does not exist, HA rejects with route not found.
+On the `direct` line the ESP looks for a local contact first and uses its
+configured address and transport. It can also dial an explicit
+`sip:user@host[:port]` address. For other targets, including a bare
+`user@host`, the ESP sends the dialed text to its configured HA peer.
+If that peer is missing, the call fails locally.
 
 ## Browser client origin
 
@@ -101,8 +95,8 @@ When Home Assistant or the card calls:
 
 `voip_stack.forward` uses the same central dial plan. If the destination is a
 registered SIP endpoint, HA keeps the endpoint's registration Contact as the
-bridge destination. It must not call itself via `ha_uri_for()`, otherwise the
-call re-enters the inbound router and becomes a `route_requested` loop.
+bridge destination. Dialing the PBX's own directory address here would send
+the call back through inbound routing and create a `route_requested` loop.
 
 ## Registered SIP endpoint origin
 
@@ -167,8 +161,9 @@ Conference group:
 
 - `Garage` by name from HA: `forward` to the ESP's stable SIP URI user at its
   current address, with `Garage` retained as the display name.
-- `Garage` by name from ESP: usually `direct`.
-- `Garage` by extension from any caller: HA resolves extension to `Garage`.
+- An ESP on the HA line calls `Garage` through HA. On the direct line, a
+  matching local contact lets the ESP call `Garage` at its configured address.
+- HA resolves the extension for `Garage` to that phone.
 
 `MobileOffice` is a registered SIP endpoint with extension `210`:
 

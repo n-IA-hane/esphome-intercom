@@ -5653,9 +5653,9 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
     def test_roster_target_matching_ignores_spaces_and_underscores(self) -> None:
         entries = [
             roster.RosterEntry(
-                id="Spotpear Ball v2",
-                name="Spotpear Ball v2",
-                address="192.168.1.31",
+                id="Kitchen Panel v2",
+                name="Kitchen Panel v2",
+                address="192.0.2.34",
                 metadata={"sip_port": 5060},
             ),
             roster.RosterEntry(
@@ -5665,13 +5665,14 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
                 metadata={"sip_port": 5060},
             ),
         ]
-        decision = router.resolve_esp_origin("Spotpear_Ball_v2", entries, "sip:Spotpear_Ball_v2@192.168.1.10:5060")
-        self.assertEqual(decision.action, router.RouteAction.DIRECT)
+        decision = router.resolve_ha_router("Kitchen_Panel_v2", entries)
+        self.assertEqual(decision.action, router.RouteAction.FORWARD)
+        self.assertEqual(decision.sip_uri, "sip:Kitchen_Panel_v2@192.0.2.34")
         self.assertIsNotNone(decision.entry)
         assert decision.entry is not None
-        self.assertEqual(decision.entry.address, "192.168.1.31")
+        self.assertEqual(decision.entry.address, "192.0.2.34")
 
-    def test_esp_roster_entry_with_address_is_direct_even_without_transport_param(self) -> None:
+    def test_ha_forwards_to_esp_address_even_without_transport_param(self) -> None:
         entries = [
             roster.RosterEntry(
                 id="Casa",
@@ -5686,8 +5687,8 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
                 metadata={"sip_port": 5060},
             ),
         ]
-        decision = router.resolve_esp_origin("Cucina", entries, "sip:Cucina@192.168.1.10:5060;transport=tcp")
-        self.assertEqual(decision.action, router.RouteAction.DIRECT)
+        decision = router.resolve_ha_router("Cucina", entries)
+        self.assertEqual(decision.action, router.RouteAction.FORWARD)
         self.assertEqual(decision.sip_uri, "sip:Cucina@192.168.1.31")
 
     async def test_dahua_receive_only_h264_without_fmtp_survives_answer_and_redial(self) -> None:

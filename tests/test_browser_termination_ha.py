@@ -1,11 +1,13 @@
 """HA termination preserves fork scope and delegates to real Call cleanup."""
 
-from custom_components.voip_stack.pbx.call.pending_route import PendingRoute
-
 import asyncio
 
 import pytest
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 
+from custom_components.voip_stack.ha.composition.native_services import register_native_services
+from custom_components.voip_stack.pbx.call.pending_route import PendingRoute
 from custom_components.voip_stack.pbx.call.phases import LegKind
 from custom_components.voip_stack.ha.services import browser_commands, browser_termination
 from custom_components.voip_stack.drivers.sip import calls as sip_calls
@@ -96,21 +98,29 @@ async def test_outbound_hangup_delegates_to_session_cleanup_owner(command_runtim
     assert driver.port.closes == 1
 
 
-def bridge(lab):
+async def bridge(lab):
+    er.async_get(lab.hass).async_get_or_create("event", "voip_stack", "voip_stack_call_event")
+    await register_native_services(lab.hass)
     session, driver = lab.create("source-call", role="source", state="in_call")
     client = SipCallClient(local_ip="127.0.0.1", local_name="peer",
         local_sip_port=5060, local_rtp_port=0, call_id="dest-call")
     sip_calls.attach_sip_client(lab.calls, session.call_id, "dest-call", client, state="calling")
     lab.calls.set_bridge_link(session.call_id, "dest-call")
+    assert lab.calls.bridge_for(session.call_id) == ("source-call", "dest-call")
+    assert sip_calls.sip_client_for(lab.calls, "dest-call") is client
     return session, driver, client
 
 
 async def test_bridge_termination_delegates_projection_to_session_owner(command_runtime):
     lab = command_runtime
-    session, driver, client = bridge(lab)
-    result = await browser_termination.async_terminate_sip_bridge_session(lab.hass, session.call_id)
-    assert result == (True, "source-call", "dest-call", True, True)
+    session, driver, client = await bridge(lab)
+    await lab.hass.services.async_call("voip_stack", "hangup", {
+        "device_id": "device-kitchen", "call_id": session.call_id, "expected_generation": session.generation,
+    }, blocking=True, context=lab.context)
     assert session.terminated.is_set() and session.terminal_reason is TerminalReason.LOCAL_HANGUP
+    assert session.termination_intent.actor_endpoint_id == "kitchen"
+    assert lab.calls.bridge_for(session.call_id) == ("", "")
+    assert sip_calls.sip_client_for(lab.calls, "dest-call") is None
     await asyncio.wait_for(client.wait_media_closed(), 1)
     closed = await session.terminate(session.termination_intent)
     assert driver.port.closes == 1 and not closed.errors
@@ -121,12 +131,14 @@ async def test_bridge_termination_delegates_projection_to_session_owner(command_
 
 async def test_bridge_termination_rejects_stale_generation(command_runtime):
     lab = command_runtime
-    session, driver, client = bridge(lab)
+    session, driver, client = await bridge(lab)
     control = session.control
     resource_ids = tuple(id(resource) for resource in session.resources)
-    result = await browser_termination.async_terminate_sip_bridge_session(lab.hass,
-        session.call_id, expected_generation=session.generation + 1)
-    assert result == (False, "", "", False, False)
+    with pytest.raises(ServiceValidationError, match="generation"):
+        await lab.hass.services.async_call("voip_stack", "hangup", {
+            "device_id": "device-kitchen", "call_id": session.call_id, "expected_generation": session.generation + 1,
+        }, blocking=True, context=lab.context)
     assert session.live and session.control is control and driver.port.closes == 0
+    assert lab.calls.bridge_for(session.call_id) == ("source-call", "dest-call")
     assert tuple(id(resource) for resource in session.resources) == resource_ids
     assert sip_calls.sip_client_for(lab.calls, "dest-call") is client

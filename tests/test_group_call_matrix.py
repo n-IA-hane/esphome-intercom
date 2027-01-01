@@ -911,14 +911,18 @@ class GroupCallMatrixTest(unittest.TestCase):
 
     def test_group_routing_matrix_preserves_sip_pbx_roles(self) -> None:
         entries = self._roster()
-        ha_uri = "sip:Casa@192.168.1.10:5060;transport=tcp"
+        hass = _FakeHass()
+        hass.runtime.transport_config.update(advertise_host="192.168.1.10", sip_port=5060)
+        hass.runtime.directory.replace(entries)
+        for name, user in (("RG Casa", "RG%20Casa"), ("CG Casa", "CG%20Casa"), ("WS3", "WS3")):
+            with self.subTest(directory_target=name):
+                entry = next(row for row in entries if row.id == name)
+                self.assertEqual(directory_runtime.directory_uri(hass, entry), f"sip:{user}@192.168.1.10:5060")
         cases = [
             ("HA calls RG", router.resolve_ha_router("RG Casa", entries, trunk_ready=False), router.RouteAction.GROUP, "RG Casa", ""),
             ("HA calls CG", router.resolve_ha_router("CG Casa", entries, trunk_ready=False), router.RouteAction.GROUP, "CG Casa", ""),
             ("HA calls endpoint", router.resolve_ha_router("Spotpear", entries, trunk_ready=False), router.RouteAction.FORWARD, "Spotpear", "sip:Spotpear@192.168.1.31"),
-            ("ESP calls RG", router.resolve_esp_origin("RG Casa", entries, ha_uri), router.RouteAction.BRIDGE, "RG Casa", "sip:RG%20Casa@192.168.1.10;transport=tcp"),
-            ("ESP calls CG", router.resolve_esp_origin("CG Casa", entries, ha_uri), router.RouteAction.BRIDGE, "CG Casa", "sip:CG%20Casa@192.168.1.10;transport=tcp"),
-            ("ESP calls endpoint", router.resolve_esp_origin("WS3", entries, ha_uri), router.RouteAction.DIRECT, "WS3", "sip:WS3@192.168.1.47"),
+            ("HA forwards to WS3", router.resolve_ha_router("WS3", entries), router.RouteAction.FORWARD, "WS3", "sip:WS3@192.168.1.47"),
         ]
         for label, decision, action, target, sip_uri in cases:
             with self.subTest(label):

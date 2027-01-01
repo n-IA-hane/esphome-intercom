@@ -17,7 +17,7 @@ import time
 
 from .rtp_capabilities import PeerEvidence
 from .audio_format import AudioFormat, parse_audio_format_token
-from .sip import SipError, SipUri, parse_sip_uri
+from .sip import SipUri, parse_sip_uri
 
 
 # These describe one registered Contact. Account-wide options are retained
@@ -373,35 +373,8 @@ def explicit_sip_target(target: str) -> str:
     return f"sip:{raw}"
 
 
-def _directory_uri(user: str, host: str, port: int, transport: str, *, scheme: str = "sip") -> str:
-    if transport == "tls":
-        scheme = "sips"
+def _directory_uri(user: str, host: str, port: int, transport: str) -> str:
+    scheme = "sips" if transport == "tls" else "sip"
     params = (("transport", transport),) if transport else ()
     default_port = 5061 if scheme == "sips" else 5060
     return str(SipUri(user or "voip", host, port if port and port != default_port else None, params, scheme=scheme))
-
-
-def local_directory_uri(target: str, declared: DirectorySipAddress | None, fallback_uri: str) -> str:
-    """Render a dialed user on the declared local gateway and its configured binding."""
-    fallback = None
-    if fallback_uri:
-        try:
-            fallback = parse_sip_uri(explicit_sip_target(fallback_uri))
-        except SipError:
-            pass
-    if declared is not None:
-        host, user, port, transport = declared.host, declared.user, declared.port, declared.transport
-    elif fallback is not None:
-        host, user, port, transport = fallback.host, fallback.user, 0, ""
-    else:
-        return fallback_uri
-    scheme = "sip"
-    if fallback is not None:
-        scheme = fallback.scheme
-        if not transport:
-            parameter = next((str(value or "").lower() for name, value in fallback.params
-                              if name.lower() == "transport"), "")
-            transport = parameter if parameter in {"udp", "tcp", "tls"} else ""
-        if port in {0, 5060} and fallback.port is not None:
-            port = fallback.port
-    return _directory_uri(target or user or "HA", host, port, transport, scheme=scheme)

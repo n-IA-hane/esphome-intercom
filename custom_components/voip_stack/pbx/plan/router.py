@@ -15,7 +15,7 @@ from ..call.causes import TerminalReason
 from .directory import DirectoryService, ServiceDestination, media_destination
 from .feature_address import parse_person_route
 from .routing import RouteAction, RouteReason, TargetClass, CallContext, RouteDecision
-from ...core.sip_contacts import explicit_sip_target as to_sip_uri, local_directory_uri
+from ...core.sip_contacts import explicit_sip_target as to_sip_uri
 from .roster import RosterEntry, RosterError, duplicate_numeric_extensions, entry_matches_extension, find_entry
 
 
@@ -53,39 +53,6 @@ type ContactLookup = Callable[[str], RosterEntry | None]
 
 def _is_person_name(target: str) -> bool:
     return classify_target(target) is TargetClass.NAME and not looks_public_number(target)
-
-
-def ha_uri_for(target: str, entries: list[RosterEntry], ha_uri: str = "") -> str:
-    gateway = next((entry.sip_address for entry in entries
-                    if entry.addressing.local_delivery and entry.enabled and entry.address), None)
-    return local_directory_uri(target, gateway, ha_uri)
-
-
-def resolve_esp_origin(target: str, entries: list[RosterEntry], ha_uri: str) -> RouteDecision:
-    target = (target or "").strip()
-    target_class = classify_target(target)
-    if target_class is TargetClass.SIP_URI:
-        return RouteDecision(RouteAction.DIRECT, target=target, sip_uri=to_sip_uri(target), reason=RouteReason.DIRECT_URI)
-    if target_class == TargetClass.NUMERIC:
-        return RouteDecision(RouteAction.BRIDGE, target=target, sip_uri=ha_uri_for(target, entries, ha_uri), reason=RouteReason.NUMBER_VIA_HA)
-
-    try:
-        entry = find_entry(entries, target, include_number=False,
-                           literal_only=target_class in {TargetClass.NAME_AT_HOST, TargetClass.TRUNK_SERVICE_CODE})
-    except RosterError:
-        return RouteDecision(RouteAction.REJECT, target=target,
-                             reason=RouteReason.AMBIGUOUS_DESTINATION, source="phonebook")
-    if entry is None and target_class is TargetClass.NAME_AT_HOST:
-        return RouteDecision(RouteAction.DIRECT, target=target, sip_uri=to_sip_uri(target), reason=RouteReason.DIRECT_URI)
-    if entry is None:
-        return RouteDecision(RouteAction.BRIDGE, target=target, sip_uri=ha_uri, reason=RouteReason.NAME_VIA_HA)
-    if not entry.enabled:
-        return RouteDecision(RouteAction.REJECT, target=target, reason=RouteReason.TARGET_DISABLED, entry=entry)
-    direct_uri = entry.sip_address.request_uri()
-    if direct_uri and not entry.ha_bridge:
-        return RouteDecision(RouteAction.DIRECT, target=entry.id, sip_uri=direct_uri, source="phonebook", entry=entry)
-    bridge_target = entry.extension or entry.id
-    return RouteDecision(RouteAction.BRIDGE, target=bridge_target, sip_uri=ha_uri_for(bridge_target, entries, ha_uri), reason=RouteReason.NAME_VIA_HA, source="phonebook", entry=entry)
 
 
 def resolve_ha_router(target: str, entries: list[RosterEntry], *, trunk_ready: bool = False,

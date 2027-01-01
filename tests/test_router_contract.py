@@ -7,6 +7,7 @@ from custom_components.voip_stack.drivers.sip.admission import route_refusal_res
 from .voip_phase1_support import (
     roster,
     router,
+    sip,
     unittest,
 )
 
@@ -31,7 +32,6 @@ class RouterContractTest(unittest.TestCase):
         self.assertIs(router.resolve_ha_router("101 - 2", [local], trunk_ready=True).entry, local)
 
     def test_selected_phone_and_literal_names_take_precedence_over_dial_syntax(self) -> None:
-        ha = "sip:pbx@192.0.2.12"
         for name, user in (
             ("Reception@Hotel", "Reception%40Hotel"),
             ("Caffè 20%@Casa", "Caff%C3%A8%2020%25%40Casa"),
@@ -51,7 +51,9 @@ class RouterContractTest(unittest.TestCase):
                     decision = router.resolve_ha_router(target, entries, trunk_ready=True)
                     self.assertIs(decision.entry, phone)
                     self.assertEqual(decision.sip_uri, phone.sip_uri)
-                self.assertIs(router.resolve_esp_origin(name, entries, ha).entry, phone)
+                dialed = sip.parse_sip_uri(f"sip:{user}@192.0.2.12").user
+                self.assertEqual(dialed, name)
+                self.assertIs(router.resolve_ha_router(dialed, entries).entry, phone)
                 inbound = router.route_inbound_trunk(
                     router.CallContext(call_id="selection", direction="inbound", origin="trunk", route_hint=name), entries)
                 self.assertIs(inbound.entry, phone)
@@ -131,34 +133,19 @@ class RouterContractTest(unittest.TestCase):
 
     def test_dialplan_matrix_core_routes(self) -> None:
         entries = self._matrix_entries()
-        ha_uri = "sip:Casa@192.168.1.10:5060;transport=tcp"
 
         cases = [
             (
-                "ESP calls HA by name",
-                router.resolve_esp_origin("Casa", entries, ha_uri),
-                router.RouteAction.DIRECT,
-                "sip:Casa@192.168.1.10;transport=tcp",
+                "HA answers its local name",
+                router.resolve_ha_router("Casa", entries),
+                router.RouteAction.ANSWER_HA,
+                "",
                 "Casa",
             ),
             (
-                "ESP calls external contact by name through HA",
-                router.resolve_esp_origin("Elena", entries, ha_uri),
-                router.RouteAction.BRIDGE,
-                "sip:Elena@192.168.1.10;transport=tcp",
-                "Elena",
-            ),
-            (
-                "ESP dials internal extension through HA",
-                router.resolve_esp_origin("101", entries, ha_uri),
-                router.RouteAction.BRIDGE,
-                "sip:101@192.168.1.10;transport=tcp",
-                "101",
-            ),
-            (
-                "ESP calls another ESP by name direct",
-                router.resolve_esp_origin("WS3", entries, ha_uri),
-                router.RouteAction.DIRECT,
+                "HA forwards a named call to WS3",
+                router.resolve_ha_router("WS3", entries),
+                router.RouteAction.FORWARD,
                 "sip:WS3@192.168.1.47;transport=udp",
                 "WS3",
             ),
@@ -244,17 +231,17 @@ class RouterContractTest(unittest.TestCase):
         self.assertEqual(missing_trunk.action, router.RouteAction.REJECT)
         self.assertEqual(missing_trunk.reason, router.RouteReason.TRUNK_UNAVAILABLE)
 
-    def test_esp_numeric_target_always_bridges_to_ha(self) -> None:
+    def test_numeric_target_reaching_ha_uses_the_local_phone_before_a_trunk(self) -> None:
         entries = roster.parse_roster_json(
             [
                 {"id": "HA", "address": "192.168.1.10"},
                 {"id": "200", "address": "192.168.1.20", "metadata": {"sip_transport": "udp"}},
             ]
         )
-        decision = router.resolve_esp_origin("200", entries, "sip:200@192.168.1.10;transport=tcp")
-        self.assertEqual(decision.action, router.RouteAction.BRIDGE)
-        self.assertEqual(decision.reason, router.RouteReason.NUMBER_VIA_HA)
-        self.assertEqual(decision.sip_uri, "sip:200@192.168.1.10;transport=tcp")
+        decision = router.resolve_ha_router("200", entries, trunk_ready=True)
+        self.assertEqual(decision.action, router.RouteAction.FORWARD)
+        self.assertIs(decision.entry, entries[1])
+        self.assertEqual(decision.sip_uri, "sip:200@192.168.1.20;transport=udp")
 
     def test_ha_router_extension_forwards_to_esp(self) -> None:
         entries = roster.parse_roster_json(

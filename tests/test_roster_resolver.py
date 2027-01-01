@@ -70,22 +70,18 @@ class RosterResolverTest(unittest.TestCase):
                 ]
             }
         )
-        ha_uri = "sip:Home@192.168.1.10;transport=tcp"
-        cucina = router.resolve_esp_origin("Cucina", entries, ha_uri)
-        self.assertEqual(cucina.action, router.RouteAction.DIRECT)
+        cucina = router.resolve_ha_router("Cucina", entries)
+        self.assertEqual(cucina.action, router.RouteAction.FORWARD)
         self.assertEqual(cucina.sip_uri, "sip:Cucina@192.168.1.30")
 
-        studio = router.resolve_esp_origin("Studio", entries, ha_uri)
-        self.assertEqual(studio.action, router.RouteAction.DIRECT)
+        studio = router.resolve_ha_router("Studio", entries)
+        self.assertEqual(studio.action, router.RouteAction.FORWARD)
         self.assertEqual(studio.sip_uri, "sip:Studio@192.168.1.31;transport=tcp")
 
-        corridoio = router.resolve_esp_origin("Corridoio", entries, ha_uri)
-        self.assertEqual(corridoio.action, router.RouteAction.BRIDGE)
-        self.assertEqual(corridoio.sip_uri, "sip:Corridoio@192.168.1.10;transport=tcp")
-
-        phone_from_esp = router.resolve_esp_origin("Nonna", entries, ha_uri)
-        self.assertEqual(phone_from_esp.action, router.RouteAction.BRIDGE)
-        self.assertEqual(phone_from_esp.target, "Nonna")
+        corridoio = router.resolve_ha_router("Corridoio", entries)
+        self.assertEqual(corridoio.action, router.RouteAction.ANSWER_HA)
+        self.assertEqual(corridoio.reason, router.RouteReason.NAME_VIA_HA)
+        self.assertEqual(corridoio.target, "Corridoio")
 
         phone_from_ha = router.resolve_ha_router("Nonna", entries, trunk_ready=True)
         self.assertEqual(phone_from_ha.action, router.RouteAction.TRUNK)
@@ -93,14 +89,10 @@ class RosterResolverTest(unittest.TestCase):
 
     def test_explicit_sip_uri_and_name_at_ip(self) -> None:
         entries = roster.parse_roster_json([{"id": "HA", "address": "192.168.1.10"}])
-        self.assertEqual(
-            router.resolve_esp_origin("sip:Cucina@192.168.1.30", entries, "sip:Home@192.168.1.10").sip_uri,
-            "sip:Cucina@192.168.1.30",
-        )
-        self.assertEqual(
-            router.resolve_esp_origin("Cucina@192.168.1.30", entries, "sip:Home@192.168.1.10").sip_uri,
-            "sip:Cucina@192.168.1.30",
-        )
+        for target in ("sip:Cucina@192.168.1.30", "Cucina@192.168.1.30"):
+            decision = router.resolve_ha_router(target, entries)
+            self.assertEqual(decision.action, router.RouteAction.DIRECT)
+            self.assertEqual(decision.sip_uri, "sip:Cucina@192.168.1.30")
 
     def test_sip_transport_is_separate_from_endpoint_transport(self) -> None:
         entries = roster.parse_roster_json(
@@ -125,11 +117,11 @@ class RosterResolverTest(unittest.TestCase):
             }
         )
         self.assertEqual(
-            router.resolve_esp_origin("Cucina", entries, "sip:Casa@192.168.1.10;transport=tcp").sip_uri,
+            router.resolve_ha_router("Cucina", entries).sip_uri,
             "sip:Cucina@192.168.1.30;transport=tcp",
         )
         self.assertEqual(
-            router.resolve_esp_origin("Salotto", entries, "sip:Casa@192.168.1.10;transport=tcp").sip_uri,
+            router.resolve_ha_router("Salotto", entries).sip_uri,
             "sip:Salotto@192.168.1.31;transport=udp",
         )
         bridged_entries = [
@@ -142,14 +134,10 @@ class RosterResolverTest(unittest.TestCase):
                 metadata={"sip_transport": "udp", "sip_port": 5060},
             ),
         ]
-        self.assertEqual(
-            router.resolve_esp_origin(
-                "Salotto",
-                bridged_entries,
-                "sip:Casa@192.168.1.10;transport=tcp",
-            ).sip_uri,
-            "sip:Salotto@192.168.1.10;transport=tcp",
-        )
+        # HA still uses the destination's UDP binding on the outbound leg.
+        forwarded = router.resolve_ha_router("Salotto", bridged_entries)
+        self.assertEqual(forwarded.action, router.RouteAction.FORWARD)
+        self.assertEqual(forwarded.sip_uri, "sip:Salotto@192.168.1.31;transport=udp")
 
 
 def test_duplicate_numeric_extension_cannot_select_first_phone_or_fall_through_to_trunk():
@@ -198,12 +186,14 @@ def test_retired_address_only_account_cannot_be_reached_by_its_full_uri():
     assert decision.entry == entry
 
 
-def test_native_user_and_local_ipv6_gateway_keep_wire_identity_and_transport():
+def test_native_user_and_ipv6_contacts_keep_wire_identity_and_transport():
     entries = roster.parse_roster_json([{
         "id": "P4+Hall", "address": "2001:db8::40", "metadata": {"endpoint_kind": "esphome"},
     }])
-    direct = router.resolve_esp_origin("P4+Hall", entries, "")
+    direct = router.resolve_ha_router("P4+Hall", entries)
     assert direct.sip_uri == "sip:P4+Hall@[2001:db8::40]"
-    gateway = "sips:home@[2001:db8::50]:5071;Transport=TLS"
-    bridged = router.resolve_esp_origin("204", entries, gateway)
-    assert bridged.sip_uri == "sips:204@[2001:db8::50]:5071;transport=tls"
+    gateway = roster.RosterEntry("home", sip_uri="sips:home@[2001:db8::50]:5071;Transport=TLS")
+    assert gateway.sip_contacts.primary.transport == "tls"
+    phone = roster.RosterEntry("204", address="2001:db8::50", metadata={"sip_port": 5071, "sip_transport": "TLS"})
+    forwarded = router.resolve_ha_router("204", [gateway, phone])
+    assert forwarded.sip_uri == "sips:204@[2001:db8::50]:5071;transport=tls"

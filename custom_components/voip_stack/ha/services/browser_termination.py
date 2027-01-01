@@ -7,57 +7,19 @@
 
 from __future__ import annotations
 
-from ...drivers.ws.participants import live_browser_sessions
-
-from ...drivers.sip import calls as sip_calls
-
-
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
-from ...pbx.call.call_scope import pending_routes
-from ..runtime.entry import call_runtime_artifacts as call_registry
-from ..sip.endpoint_termination import EndpointTerminationHandler
-from ...pbx.call.termination import TerminationInitiator, TerminationIntent
 from ...drivers.sip.termination import SipTerminalResponse
-from ..sip.signaling import prepare_sip_termination
+from ...drivers.ws.participants import live_browser_sessions
+from ...pbx.call.call_scope import pending_routes
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.phases import LegPhase
+from ...pbx.call.termination import TerminationInitiator, TerminationIntent
 from ..automation.route_decisions import set_pending_route_decision
+from ..sip.endpoint_termination import EndpointTerminationHandler
+from ..sip.signaling import prepare_sip_termination
 from .browser_commands import BrowserCallCommand
-
-
-async def async_terminate_sip_bridge_session(
-    hass: HomeAssistant,
-    call_id: str,
-    *,
-    endpoint_id: str = "",
-    session_device_id: str = "",
-    terminal_reason: TerminalReason = TerminalReason.LOCAL_HANGUP,
-    terminal_detail: str = "",
-    expected_generation: int | None = None,
-) -> tuple[bool, str, str, bool, bool]:
-    """Terminate one B2BUA bridge through the authoritative session owner."""
-
-    del endpoint_id, session_device_id
-    registry = call_registry(hass)
-    owner = registry.get_session(registry.resolve_session_id(call_id))
-    if owner is not None and call_id != owner.call_id and call_id not in owner.legs:
-        return False, "", "", False, False
-    source_call_id, dest_call_id = registry.bridge_for(call_id)
-    if not source_call_id:
-        return False, "", "", False, False
-    if expected_generation is not None and registry.get_session(
-        source_call_id,
-        generation=expected_generation,
-    ) is None:
-        return False, "", "", False, False
-    client_present = bool(dest_call_id and sip_calls.sip_client_for(registry, dest_call_id))
-    terminated = await EndpointTerminationHandler(hass).terminate(
-        source_call_id,
-        TerminationIntent(terminal_reason, initiator=TerminationInitiator.LOCAL_USER, detail=terminal_detail),
-    )
-    return True, source_call_id, dest_call_id, client_present, terminated
 
 
 async def async_hangup_browser_call(

@@ -10,12 +10,14 @@ import pytest
 from homeassistant.core import Context, ServiceCall
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 
+from custom_components.voip_stack.core.sip import parse_sip_uri
 from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
 from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
+from custom_components.voip_stack.ha.directory.directory_runtime import directory_uri
 from custom_components.voip_stack.ha.runtime.phone_commands import CallControlRequest, PhoneOperation
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 from custom_components.voip_stack.pbx.plan.routing import RouteAction
-from custom_components.voip_stack.pbx.plan.router import resolve_esp_origin
+from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
 from custom_components.voip_stack.drivers.sip.sip_capture import SipCapture
 from .test_sip_phone_transfers_ha import assert_peer_audio_tones, registered_phones as registered_phones
 from .test_trunk_calls_ha import lab as lab, trunks as trunks
@@ -371,14 +373,18 @@ async def test_esp_group_destination_reaches_the_member_over_sip(
     lab.roster.append(group)
     lab.runtime.directory.replace(lab.roster)
     port = lab.runtime.transport_config["sip_port"]
-    route = resolve_esp_origin(name, lab.roster, f"sip:HA@127.0.0.1:{port}")
-    assert route.action == RouteAction.BRIDGE
+    uri = directory_uri(lab.hass, group)
+    assert uri == f"sip:{wire_user}@127.0.0.1:{port}"
+    user = parse_sip_uri(uri).user
+    assert user == (extension or name)
+    route = resolve_ha_router(user, lab.roster)
+    assert route.action == RouteAction.GROUP
     assert route.entry is group
-    assert route.target == (extension or name)
+    assert route.target == name
     capture = SipCapture()
     capture.start()
     try:
-        await asyncio.to_thread(caller.command, "/dial " + route.sip_uri)
+        await asyncio.to_thread(caller.command, "/dial " + uri)
         await asyncio.to_thread(caller.wait_for, "Call established", 5)
         await asyncio.to_thread(phone.wait_for, "Call established", 5)
         assert f"INVITE sip:{wire_user}@127.0.0.1:{port} SIP/2.0\r\n".encode() in capture.buffer
