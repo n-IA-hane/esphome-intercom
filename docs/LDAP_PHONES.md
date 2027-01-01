@@ -7,17 +7,17 @@ required, and LDAP clients cannot edit the directory.
 
 ## Enable the listener
 
-Open the VoIP Stack integration's **Reconfigure** menu and choose the phone
-services/LDAP section. The current defaults are:
+Open the VoIP Stack integration's **Reconfigure** menu and choose
+**LDAP directory**. The defaults are:
 
 | Setting | Default |
 | --- | --- |
-| Enabled | Yes |
-| Listen host | `0.0.0.0` |
-| LDAP TCP port | `1389` |
+| Enable LDAP directory | On |
+| Listen address | `0.0.0.0` |
+| LDAP port | `1389` |
 | Base DN | `ou=phonebook,dc=voip` |
-| Anonymous directory searches | No |
-| Implicit TLS | No |
+| Allow anonymous searches | Off |
+| Implicit TLS (LDAPS) | Off |
 
 Enter the reachable HA address in the phone's LDAP configuration. The listen
 host selects HA's local binding; it is not the server address advertised to a
@@ -26,8 +26,8 @@ through the existing network setup. A listener failure creates a Home Assistant
 Repair instead of claiming that the directory is available.
 
 For encrypted connections, configure a certificate and its private key on HA.
-With **TLS** enabled, clients connect using implicit TLS on the configured port.
-With **TLS** disabled but both certificate files supplied, the LDAP listener
+With **Implicit TLS (LDAPS)** on, clients connect using TLS on the configured port.
+With it off but both certificate files supplied, the LDAP listener
 offers the standard StartTLS operation on that port. The phone must trust the
 certificate and use the matching connection mode. Certificate paths refer to
 files accessible by the Home Assistant process.

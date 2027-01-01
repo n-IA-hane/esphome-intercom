@@ -38,8 +38,7 @@ media capabilities of its participants; an audio conference stays audio-only.
 
 ![Illustration of doorbell and room-to-room calling](images/voip-doorbell-room-to-room.png)
 
-For installation and the stable/preview requirements of each frontend, see the
-[user guide](USER_GUIDE.md).
+For installation, see [your first call](USER_GUIDE.md#your-first-call).
 
 ## What do I actually select?
 
@@ -65,7 +64,7 @@ Opening a view does not create a second phone identity. Browser media belongs
 to the browser or Companion session that answers or originates the call.
 Each room phone can have its own view and controls.
 An enabled account is online when it has a valid SIP registration, a live HA
-document or an enabled popup receiving association saved in HA. The enabled
+document, an enabled call popup or a selected Companion Phone. An enabled
 popup keeps it callable while the app is closed; a saved card alone does not.
 With none of these receivers, the account is unavailable. Browser media opens separately
 when a client originates or answers; DND, busy and queue state still apply.

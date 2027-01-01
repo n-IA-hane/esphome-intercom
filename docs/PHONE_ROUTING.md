@@ -46,14 +46,14 @@ and select the phone in the device picker.
 | When busy or Do not disturb | Use the alternate destination when the phone is already busy, has DND enabled, or returns SIP `486 Busy Here`. |
 | When unavailable | Use the alternate destination when the phone is offline or the SIP attempt reports temporary unavailability. |
 | Ringing timeout | Optional number of seconds to wait for an answer. |
-| After timeout | Hang up, forward, or enter an enabled voicemail mailbox. |
+| When nobody answers | Hang up, forward, call a number of the linked contact, or enter an enabled voicemail mailbox. |
 | Preferred outgoing SIP trunk | Choose this phone's default provider for external calls. |
 
 A phone can lose its network connection while its registration is still
 valid. If no device reports ringing or other call progress by the SIP
 invitation deadline, **When unavailable** applies. A `100 Trying` alone
 only acknowledges the request. If a device reports ringing (`180`) or
-session progress (`183`), its unanswered call follows **After timeout**.
+session progress (`183`), its unanswered call follows **When nobody answers**.
 The PBX can start the next destination while it closes the earlier attempt.
 
 An account without its own ringing number inherits the PBX value from
@@ -94,14 +94,18 @@ voicemail. A forwarded call can incur the provider's normal charges.
 
 You can keep the number private. Administrators see it in full. Everyone else
 sees its type and the last three digits, and can still choose it for a phone
-they control. Edit the number from the account's
+they control. While a call is forwarded there, events, sensors, call history
+and the caller's phone show the person's name instead of the number. Only your
+provider receives the digits. Edit the number from the account's
 Contacts link. Each account keeps its own policy, even when two accounts
 belong to one person. Individual forwarding rules apply to direct calls.
 Queues and ring groups have their own exits.
 
 ## Choose a simple default first
 
-For a kitchen phone, enable a 20-second ringing timeout and choose **voicemail**.
+For a kitchen phone, open **Options > Call routing** on its card. Turn on
+**Override PBX ringing limit**, enter 20 in **Ringing seconds** and select **Save
+ringing timeout**. Then choose **Voicemail** under **When nobody answers**.
 This uses the kitchen's own mailbox. Enable that mailbox separately in the
 phone configuration. To ring another phone instead, choose its extension from
 the list.
@@ -120,7 +124,9 @@ it, or clear a forwarding destination to remove that rule. The
 Use a native VoIP call trigger and its normal call-control actions when the
 choice depends on time, presence or another HA condition. The trigger binds
 that execution to the call. An accepted `forward`, `tts_say`, voicemail or
-hangup action controls that call and supersedes its default route.
+hangup action controls that call and supersedes its default route. **Forward call**
+also applies the forwarding rules of the account you select. Turn off **Follow
+account forwarding** in that action to ring only that account for this attempt.
 
 An automation that only sends a notification does not claim the call. The
 configured default remains available. This keeps a notification-only rule from
@@ -181,7 +187,8 @@ rather than this transport redirect adapter.
 ## Multiple providers
 
 Use **Add SIP trunk** on the integration page to create another named line.
-Choose the global default in the main integration configuration. A call action
+To make a line the global default, edit that line and turn on **Default outgoing
+connection** on its first page. A call action
 can select another trunk explicitly; otherwise the phone preference wins over
 the global default. An unavailable selected line fails visibly instead of
 quietly using a different provider. See [SIP trunk configuration](SIP_TRUNK.md).

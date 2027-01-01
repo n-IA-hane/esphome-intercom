@@ -29,9 +29,9 @@ addresses**, enter the door station's single IP, such as `192.0.2.45/32`.
 Choose its **Incoming call destination**. Use an IPv6 `/128` for one IPv6 device, or a restricted subnet
 only when all its signaling peers should share that trunk's routing policy.
 This works with a local device without a provider subscription. The first
-trunk proposes becoming the outgoing default. Clear **Use as the default
-outgoing trunk** to keep calls on explicitly selected routes instead; check
-the default when adding a provider later.
+trunk proposes becoming the outgoing default. On the first page, clear **Default
+outgoing connection** to keep calls on explicitly selected routes instead. Turn it
+on when you add a provider later.
 
 A directory contact remains a destination you can dial. Its address or
 display name does not authorize incoming calls. Existing configured trunks
@@ -111,7 +111,7 @@ destination**. These common fields remain visible. Other settings start closed:
 | Section | Settings |
 | --- | --- |
 | Connection | UDP/TCP, or TLS for registered trunks, remote SIP port, local SIP port for UDP registration, domain, authentication username, registration duration and outbound proxy. |
-| Incoming calls | Called-number rules, trusted incoming addresses, an incoming SIP account binding and the automation routing override. |
+| Incoming calls | Called-number rules, [direct dial number blocks and exact numbers](INBOUND_NUMBERS.md), trusted incoming addresses, an incoming peer SIP account, a [ringtone](DISTINCTIVE_RINGING.md) for this line and the switch that lets automations route calls. |
 | Caller identity | Keep the caller's identity or use the trunk's outgoing number and name. |
 | Media | Network address handling and permitted audio/video formats. |
 | Advanced | Connection checks and known path-size constraints. |
@@ -272,12 +272,12 @@ datagram. IP can fragment it to cross a smaller link and the receiving host
 reassembles it. This also applies when a 401 or 407 challenge makes the
 second INVITE larger than the first. If the UDP INVITE is still at or above
 the compaction threshold, the PBX logs a warning once for that transaction
-with its final byte count, CSeq and Call-ID. In **Advanced settings**, set **Known
-signaling path MTU (bytes)** to the IP MTU, or leave it at `0` when unknown.
+with its final byte count, CSeq and Call-ID. In the trunk's **Advanced** section,
+set **Known path MTU** to the IP MTU, or leave it at `0` when unknown.
 
 By default a registered UDP trunk sends the initial INVITE and its
-authenticated retry on the registration socket. **Allow TCP for large
-invitations** lets the PBX choose a separate TCP connection before the first
+authenticated retry on the registration socket. **Allow TCP for large call setup
+messages** lets the PBX choose a separate TCP connection before the first
 INVITE is sent, even with an ordinary UDP registration. The registration
 continues on UDP. Enable this setting only for a provider that accepts calls
 over TCP. After compaction the TCP threshold is 1300 bytes, or the known
@@ -392,8 +392,10 @@ HA; calls made directly to another device IP bypass these rules.
 Disable **Register with the provider** when the other PBX or provider routes calls to a
 fixed SIP address instead of accepting account registrations. In this mode (UDP or TCP):
 
-1. Set **Trunk server** and **Trunk SIP port** to the destination for outbound calls.
-2. Add each **Allowed incoming IP address**, or CIDR network, supplied by the provider.
+1. Set **Provider server** to the destination for outbound calls. Its port is
+   **Remote SIP port** under **Connection**.
+2. Under **Incoming calls > Trusted incoming addresses**, add each IP address or
+   CIDR network supplied by the provider.
    These are the source addresses of its SIP signaling, which may differ from the
    outbound server. Use literal IPv4/IPv6 addresses or restricted networks; `/0`
    entries are rejected. Alternatively, select an existing local SIP account as
@@ -414,7 +416,7 @@ The username supplies the outbound SIP identity when the caller policy is
 the original caller or select the local account's public outgoing number.
 
 HA sends no REGISTER, registration refresh or unregister in this mode. In the
-trunk form's **Advanced** section, **OPTIONS interval (seconds)** configures
+trunk form's **Advanced** section, **Connection check interval** configures
 periodic signaling checks, initially every 30 seconds. A positive interval
 keeps the outgoing line unavailable until that peer returns a successful
 `2xx` OPTIONS response. A later failure or timeout makes it unavailable again.
@@ -566,8 +568,8 @@ For a new rule, use the native **VoIP call destination requested** trigger. A ma
 native trigger opens the bounded decision window automatically; its
 **Select inbound call destination** action uses that execution's call.
 
-**Allow experimental automation routing overrides** is the separate opt-in for
-legacy Event Entity rules and is disabled by default. Both use the same bounded
+**Let automations route incoming calls**, in the trunk's **Incoming calls** section,
+is the separate opt-in for legacy Event Entity rules and is disabled by default. Both use the same bounded
 `route_requested` decision point:
 
 The decision point precedes the configured destination when the applicable

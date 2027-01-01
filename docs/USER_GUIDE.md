@@ -58,8 +58,8 @@ If you already have both accounts, go straight to
 
 ### Install Home Assistant VoIP Stack
 
-1. Install **VoIP Stack** under **Settings > Marketplace** (formerly HACS). If it is missing, follow the
-   [installation instructions](../README.md#install) to add the repository.
+1. Install **VoIP Stack** under **Settings > Marketplace** (formerly HACS). If it is missing, check
+   that Home Assistant is version 2026.11.1 or newer.
 2. Restart Home Assistant. Open **Settings > Devices & services > Add integration**
    and select **VoIP Stack**.
 3. Keep **SIP and media network** closed unless another service uses SIP port
@@ -77,8 +77,8 @@ existing Home Assistant connection.
 ### Add more accounts
 
 In VoIP Stack settings choose **+ SIP account**. Create **Office** with
-extension **102** and save. Keep the generated SIP password for registering
-a handset. A dashboard uses your HA login.
+extension **102** and save. To register a handset later, open the account again
+and select the eye beside **SIP password**. A dashboard uses your HA login.
 
 Use a unique extension for each destination. If a number already belongs to a
 phone, contact, group or Assist, choose another. HA lists conflicts it discovers
@@ -325,7 +325,7 @@ the device name. Under **Hubs**, choose the gear beside its **SIP account**.
 
 <img src="images/esp-account-search.png" width="408" alt="Search results for Kitchen ESP. The gear on the upper SIP account row opens the account editor.">
 
-In the example, **Account name** and the handset under **Physical phones**
+In the example, **Line name** and the handset under **Physical phones**
 both say **Kitchen ESP**. The names can be different. You can call the
 account by name in the directory. To dial it with a keypad, enter a number
 you haven't assigned yet under **Extension** and select **Submit**.
@@ -402,7 +402,7 @@ original line, choose what to do with that account first.
 * **Existing account.** Open the gear beside the SIP account you want.
   If a tablet or desk phone already answers that line, keep it connected.
 * **New account.** Select **+ SIP account** at the top of the integration
-  page. Enter the **Account name** and optionally an **Extension**. This
+  page. Enter the **Line name** and optionally an **Extension**. This
   lets you give the line a different name without renaming the ESP.
 
 <img src="images/esp-account-actions.png" width="600" alt="The SIP account button with a plus sign is next to Add hub on the VoIP Stack integration page">
@@ -455,14 +455,16 @@ accounts, including manual ones. If the ESP is missing from the list, check
 
 ### Register a SIP client or IP phone
 
-Use this route if the handset already has an account setup screen. Enable
-the local registrar in VoIP Stack settings and open the SIP account to use.
+Use this route if the handset already has an account setup screen. Open the SIP
+account to use. The eye icon shows its password. If you once turned off phone
+sign-in, check **Enable local SIP accounts** under **Reconfigure > General
+settings**.
 
 | Handset field | Value |
 | --- | --- |
 | Registrar or server | Home Assistant's reachable address |
 | SIP port | The local SIP port, normally `5060` |
-| Username and password | The SIP credentials of the selected account |
+| Username and password | The **SIP username** and **SIP password** of the selected account. Select the eye to read the password. |
 | Transport | UDP or TCP, matching the network and phone configuration |
 
 Save and check that the handset says **Registered**. Dial **101** from Office.
@@ -497,8 +499,9 @@ Use provisioning when you want HA to prepare the handset's lines and keys.
 Discovery finds supported hardware. Provisioning supplies its configuration.
 You can enable either separately.
 
-1. Open **Reconfigure** and enable phone provisioning. Check the address
-   the phone will use to download its configuration.
+1. Open **Reconfigure > Phone discovery and provisioning** and turn on **Enable
+   physical phone provisioning**. Check **Home Assistant URL for phones**, the
+   address the phone will use to download its configuration.
 2. Choose **Add physical phone** or open the phone's discovery card. Confirm
    its MAC address and model. Assign an existing account to its first line.
 3. Open **Lines, favorites and keys**. Add the lines, then turn on **Use the
@@ -515,7 +518,15 @@ See [supported discovery methods](PHONE_DISCOVERY_MATRIX.md) and
 A door station that can register with a PBX can use its own SIP account.
 Set the button's call destination to Kitchen or a ring group. If the device
 only accepts direct SIP calls, add its SIP address as a contact for calls
-*to* the door. Test the button and calling back separately. See the
+*to* the door. That contact does not let the button call you, because Home
+Assistant refuses calls from devices it does not know. For the button, choose
+**Add SIP trunk**, allow only the station's address and select Kitchen under
+**Incoming call destination**. [Follow these
+settings](SIP_TRUNK.md#who-can-call-home-assistant).
+
+To see the visitor, turn on **Enable SIP video for browser clients** under
+**Reconfigure > General settings**. It starts off. Test the button and calling
+back separately. See the
 [Dahua guide](DAHUA.md) for model-specific requirements.
 
 ## Contacts and directories
@@ -647,7 +658,7 @@ and the number of entries an ESP phone can display.
 ### Put the directory on a desk phone
 
 **CardDAV brings contacts into HA. LDAP lets a phone look them up.** If the
-handset supports LDAP, check the listener under **Reconfigure** and enter
+handset supports LDAP, check **Reconfigure > LDAP directory** and enter
 these values in the handset's directory settings.
 
 | Setting | Example for the Kitchen account |
@@ -814,7 +825,7 @@ put the public number in the **To** field while sending the same SIP username
 for every call. Ask the provider which field it supplies.
 
 Once the numbers are distinct, enable **Let automations route incoming calls**
-and use the native routing trigger to send one number to Support and the
+and use the **VoIP call destination requested** trigger to send one number to Support and the
 other to Office. Leave a default destination for unmatched calls. Use
 [the incoming number walkthrough](INBOUND_NUMBERS.md) for number blocks,
 prefix changes and a complete example.
@@ -844,6 +855,11 @@ The entries `0039061234` and `+39061234` are different. Leave the list empty
 to block all outside numbers for that account. Turning the switch on and
 off preserves the exceptions.
 
+A refused call normally ends with the phone's own error tone. To tell the
+person why, set **If an external call is not allowed** in the same section.
+Choose an Automation contact that speaks, a colleague, a group or a voicemail
+box. Follow [Explain a refused external call](AUTOMATION_DIALPLAN.md#explain-a-refused-external-call).
+
 This permission applies to new calls, forwards and transfers through the PBX.
 It affects every client sharing the account. Test one allowed destination and
 one blocked destination. See [external call permissions](SERVICES.md#external-call-permissions)
@@ -852,6 +868,11 @@ for keypad menus and calls involving several accounts.
 ## During a call
 
 ### Audio and video calls
+
+Video on cards is off until you turn it on. Open **Reconfigure > General
+settings**, select **Enable SIP video for browser clients** and submit. To share
+your own camera too, turn on **Allow browser camera transmission** on the next
+page.
 
 Answer a door station with **Send Camera** off. You can see the visitor as
 soon as the station sends video. Your camera stays off until you choose to
@@ -967,8 +988,10 @@ phone and press **Call**. The slot becomes free when you resume.
 <img src="images/phone-cards/card-retrieve.png" width="360" alt="Dial the assigned slot to resume the conversation">
 
 **Still ringing in the other room?** From Office, dial **`pickup+101`**
-or **`*8101`** to answer Kitchen (101). In **Pick up call**, choose Office as **Recovering
-phone**, Kitchen as **Ringing phone** and leave **Parking slot** empty.
+or **`*8101`** to answer Kitchen (101). On **VoIP Dashboard**, press **Pick up**
+on Kitchen's blue tile. In an automation, add the **Pick up call** action. Choose
+Office as **Recovering phone**, Kitchen as **Ringing phone** and leave **Parking
+slot** empty.
 
 ![Choosing the phone that rings and the phone that will answer](images/pickup-ringing-action-dark.png)
 
@@ -992,15 +1015,21 @@ In Kitchen's **Options > Call routing**, choose the reason for forwarding.
 
 | Situation | Rule to use |
 | --- | --- |
-| Send every call straight to Office | Always |
-| Kitchen is busy or has Do Not Disturb on | When busy or Do not disturb |
-| No client can take the call | If unavailable |
-| A phone rings and nobody picks up | If unanswered |
+| Send every call straight to Office | **Always forward to** |
+| Kitchen is busy or has Do Not Disturb on | **When busy or Do not disturb** |
+| No client can take the call | **When unavailable** |
+| A phone rings and nobody picks up | **When nobody answers** |
 
-For example, enable the ringing timeout, set **20 seconds** and choose
-**Voicemail** for unanswered calls. The first entry is Kitchen's own mailbox;
-the **Voicemail** category lists the others. Also configure
-**If unavailable** if callers should leave a message when the tablet is off.
+The account editor has the same rules under **Incoming calls**, named
+**Always**, **When busy or Do not disturb**, **If unavailable** and
+**If unanswered**.
+
+For example, tick **Override PBX ringing limit**, enter **20** under **Ringing
+seconds** and press **Save ringing timeout**. Then choose **Voicemail** under
+**When nobody answers**. The first entry is Kitchen's own mailbox; the
+**Voicemail** category lists the others. Also set **When unavailable** if
+callers should leave a message when the tablet is off. A rule is saved as soon
+as you choose it. The ringing time needs its own button.
 
 <img src="images/phone-cards/softphone-routing.png" width="360" alt="Four forwarding rules, each with its destination, and the ringing time">
 
@@ -1027,13 +1056,15 @@ short invitation to leave a message in that voice's language. Edit the
 text, recording limit and optional mailbox PIN here.
 The **Configure voicemail** action remains available for automations.
 
-**Turning off Enable mailbox permanently deletes the messages, files, PIN
-and mailbox settings.** To stop accepting messages and keep old ones,
-remove the voicemail routes instead.
+**Turning the mailbox off permanently deletes the messages, files, PIN and
+mailbox settings.** The switch is **Enable this phone's mailbox** on the card,
+**Voicemail** in the account editor and **Enable mailbox** in the action. To
+stop accepting messages and keep old ones, remove the voicemail routes instead.
 
 For spoken menus, choose a **Voicemail voice** under **Reconfigure**.
 Dial `mailbox`, or `*97` on a numeric keypad, for your own messages. Dial `*98`
-and enter the extension and PIN for another mailbox. Set its PIN before trying this from another phone.
+and enter the extension and PIN for another mailbox. Set its PIN before trying this from another phone. You can change
+both star codes under **Reconfigure > Function codes**.
 
 ### Transcribe new messages
 
@@ -1044,11 +1075,13 @@ entire message. First configure a speech-to-text provider in Home Assistant.
    on the integration entry and choose **Voicemail transcription**.
 2. Select your **Speech-to-text provider** and a **Transcription language**
    it supports. Save once for all accounts that use these defaults.
-3. Edit the SIP account. Under **Settings**, enable **Voicemail** and tick
+3. Edit the SIP account. Under **Account options**, enable **Voicemail** and tick
    **Transcribe new messages** directly below it. Save and leave a new message.
 
-Only accounts you enable send new recordings for transcription. A cloud
-provider processes them off site. Accounts with their own provider and
+An account sends its recordings only while **Transcribe new messages** is on.
+A new account starts with it on if a working provider and language are already
+set here, so turn it off where you don't want it. A cloud provider processes
+the recordings off site. Accounts with their own provider and
 language keep those settings. To stop transcription without losing messages,
 turn off **Transcribe new messages** and leave **Voicemail** on.
 
@@ -1075,6 +1108,9 @@ You can keep your own audio in the same folder. For example, create
 `VoIP_Stack/Announcements` for spoken notices and `VoIP_Stack/Music on Hold`
 for queue audio. Select the saved file from the Home Assistant media picker.
 
+To get each recording in your inbox, set up
+[voicemail by email](VOICEMAIL.md#receive-voicemail-by-email).
+
 See [voicemail](VOICEMAIL.md) for telephone keys and how to transcribe a
 saved recording.
 
@@ -1100,12 +1136,12 @@ from a phone to try it.
 
 | What should happen? | When to run the automation |
 | --- | --- |
-| Route night calls before anyone wakes up | A route is requested, before the first phone rings |
-| Greet a caller or send a notification | A call is received |
-| Try another room after 15 seconds | A call remains unanswered for 15 seconds |
-| Pause music and resume it later | Call connected and call ended |
-| Respond to a key during a conversation | A keypad digit arrives |
-| Light a lamp for missed messages | The mailbox changes, then check for unread messages |
+| Route night calls before anyone wakes up | **VoIP call destination requested**, before the first phone rings |
+| Greet a caller or send a notification | **VoIP call received** |
+| Try another room after 15 seconds | **VoIP call unanswered**, with **Time without an answer** set to 15 seconds |
+| Pause music and resume it later | **VoIP call connected** and **VoIP call ended** |
+| Respond to a key during a conversation | **VoIP call keypad digit received** |
+| Light a lamp for missed messages | **Phone mailbox changed**, then the **Phone has voicemail** condition with **Unread messages only** |
 
 See [all call triggers and filters](AUTOMATION_DIALPLAN.md#choose-when-to-intervene).
 
@@ -1206,10 +1242,11 @@ stays internal. Keep it when adding Reception.
 [Set up the two roles, test a transfer and route an outside call](ASSIST_INTENTS.md#do-i-need-two-voice-assistants).
 
 For the reverse task, saying "Call Kitchen" to a voice satellite, enable
-**Assist intents**. Copy the [sentences for your language](ASSIST_INTENTS.md)
+**Enable Assist intents** under **Reconfigure > General settings**. Copy the
+[sentences for your language](ASSIST_INTENTS.md#install-or-update-your-sentences)
 into the Home Assistant configuration directory, for example
-`custom_sentences/en/voip_stack.yaml`, and restart Home Assistant. The
-phone that heard the request places the call.
+`custom_sentences/en/voip_stack.yaml`, and run the `conversation.reload`
+action. The phone that heard the request places the call.
 
 ### Recover a ringing call from an automation
 
@@ -1264,9 +1301,11 @@ selection follow the change. Update any IDs typed into YAML or templates.
 | `This browser is already handling another phone call.` | The calling tab is busy. Answer on another device or in a different browser. |
 | A card works only on one view | Enable [call popups](#receive-calls-over-other-home-assistant-views) on that browser. |
 | The call connects but nobody hears you | Check the selected microphone, browser permission, HTTPS and mute. Test a local call before trying the trunk. |
-| Video arrives but the visitor cannot see you | Enable Send Camera and allow camera access if you want to send video. |
+| No picture from the door station | Turn on **Enable SIP video for browser clients** under **Reconfigure > General settings** and **Allow video calls** under the account's **Account options**. |
+| Video arrives but the visitor cannot see you | Turn on **Allow browser camera transmission** on the page after **General settings**. Then enable **Send Camera** on the card and allow camera access. |
 | The mailbox is empty | Check the unanswered route and the ringing limit. Call again and leave a message after the tone. |
 | Only outside calls fail | Check trunk status, the account's calling permissions and the number sent to the provider. |
+| A SIP phone will not register | Check its SIP username and password. After repeated wrong passwords its address can be blocked, so look under **VoIP Stack > Banned IPs**. See [phones that cannot register](ACCOUNTS_AND_CLIENTS.md#check-a-phone-that-cannot-register). |
 
 Open **Activity** for the affected device and find the call by time.
 In the Home Assistant logs, follow the same call number. An arrow

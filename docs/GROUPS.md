@@ -12,7 +12,7 @@ owns membership; ESP devices and other SIP endpoints place normal SIP calls.
 | Ring Kitchen and Office, then speak only to the first person who answers | Ring group |
 | Let Kitchen, Office and another phone all talk together | Conference group |
 
-Create the group with **Add group** under **Settings > Devices & services >
+Create the group with **Add ring group or queue** under **Settings > Devices & services >
 VoIP Stack**, then choose its members in the group's editor or in each phone's
 membership controls. Ring and conference groups have their own configuration
 and device. The card uses checkbox lists for both: select several existing
@@ -36,7 +36,8 @@ Behavior:
 - Caller is bridged to the winning endpoint.
 - Busy/declined/unreachable members do not fail the whole group while another
   member can still answer.
-- If nobody answers, caller receives a terminal SIP failure.
+- If nobody answers, the call goes to the group's **Common fallback**, under
+  **Fallback destinations**. If that is empty, the call ends.
 
 Use ring groups for "call anyone in this area".
 
@@ -85,7 +86,7 @@ already exist.
 
 Configure an ESP's memberships on its existing SIP account in HA, just like
 another SIP phone. Firmware does not declare group names or conference-ringing
-preferences. The account's **Ring for conference calls** setting replaces the
+preferences. The account's **Ring for conferences** setting replaces the
 retired ESP switch. Existing groups are imported during the HA upgrade before
 old firmware settings stop affecting membership.
 
@@ -108,6 +109,7 @@ Create a SIP account for a registered client:
 
 ```yaml
 service: voip_stack.create_account
+response_variable: new_account
 data:
   username: Zoiper
   password: "..."

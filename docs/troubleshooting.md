@@ -383,11 +383,10 @@ ESP. PCM and Opus are separate firmware choices.
 
 - Confirm the always-on HA SIP UDP/TCP listener is reachable on the configured
   SIP port and that the client's selected transport matches.
-- Enable the local registrar in VoIP Stack setup.
-- Create an account with `voip_stack.create_account`.
-- If no password is supplied, copy it from the administrator-only action
-  response or capture that response with `response_variable`. The generated
-  password is returned only once.
+- Check that **Enable local SIP accounts** is on under **Reconfigure > General
+  settings**. It turns on by itself when you create an account.
+- Open the SIP account in VoIP Stack, or create one. Copy its **SIP username**,
+  and use the eye icon to show its **SIP password**.
 - Configure the softphone with HA advertised host, SIP port, username and
   password. Do not configure an external PBX/outbound proxy for local HA
   registration.
@@ -523,11 +522,12 @@ declined; unused video sockets and reservations are released.
 
 ## Trunk does not register
 
-- Confirm `trunk_enabled` is on; when off, no trunk runtime is created.
+- Open the line in VoIP Stack and check that **Enable this connection** is on.
 - Check `sip_trunk.trunk_status_code`, `trunk_status_reason` and
   `trunk_last_sip_event` in the account state snapshot.
 - Confirm provider transport, server, port, username/auth username and password.
-- If the provider requires an outbound proxy, set `trunk_outbound_proxy`.
+- If the provider requires an outbound proxy, enter it under **Connection >
+  Outbound proxy**.
 - INFO logs should show REGISTER, challenge if present, and final registration
   status. DEBUG logs include the detailed SIP flow.
 

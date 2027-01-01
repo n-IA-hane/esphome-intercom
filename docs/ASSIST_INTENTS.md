@@ -53,8 +53,8 @@ repeat step 3 with your existing assistant, a different number and
 
 ### Add a telephone assistant
 
-If you already assigned a number through **Reconfigure > Include voice
-assistant**, it stays internal and keeps its settings. You can add Reception
+If you already assigned a number through **Reconfigure > General settings >
+Include voice assistant**, it stays internal and keeps its settings. You can add Reception
 without changing that number or the wake word on an ESP phone.
 
 For an internal number, enter a name and extension, choose your **Assist
@@ -114,7 +114,7 @@ pipeline. The next page contains the following controls.
   caller returns to Reception. The setting leaves ring groups, queues
   and direct calls to 405 unchanged.
 - **Simultaneous calls to this extension** defaults to one. Once you have
-  a receptionist, **Reconfigure > Maximum simultaneous receptionist calls**
+  a receptionist, **Reconfigure > General settings > Maximum simultaneous receptionist calls**
   sets a total across receptionists, initially four. Both settings accept
   1 to 16. At either limit the next receptionist caller hears busy. Internal
   Assist calls use neither limit. Your speech and AI providers may have
@@ -374,8 +374,9 @@ does not need the digits. With several mobiles, choose the intended one in
 voicemail stays in place. The normal outgoing line and permissions apply.
 
 A registered phone or an enabled receiver tells you where a call can ring.
-It cannot tell you whether Marco is in the room. No location or presence
-sensor is read. A SIP caller must authenticate as the source account.
+It cannot tell you whether Marco is in the room. If his account uses **Make
+this account unavailable when away**, the answer is offline while he is away
+from the Home zone. A SIP caller must authenticate as the source account.
 Presenting its number as caller ID grants no account access.
 
 Italian examples include **Mi passi a Marco?**, **Mi guardi se Marco è
@@ -386,7 +387,7 @@ Marco?** and **Mi passi la segreteria di Marco?** You can also say **Attiva non 
 
 ## Voice commands from a satellite
 
-Enable **Assist intents** in the VoIP Stack integration to use voice commands
+Open **VoIP Stack > Reconfigure > General settings** and turn on **Enable Assist intents** to use voice commands
 for calling, answering, declining and hanging up. The command acts on the VoIP
 device that heard it. A contact name, extension or Home Assistant area can be
 used as the destination. Availability, queue, voicemail and forwarding
@@ -458,6 +459,10 @@ responses:
       default: >-
         {% if slots.error %}
           I could not complete that call to {{ slots.target }}.
+        {% elif slots.result == 'not_answered' %}
+          {{ slots.target }} did not answer. Who else should I try?
+        {% elif slots.result %}
+          Which number or contact do you mean for {{ slots.target }}?
         {% else %}
           Calling {{ slots.target }}.
         {% endif %}
@@ -480,7 +485,7 @@ You can instead give each intent its own `default` template.
 | `slots.action` | `VoipCall`, `VoipAnswer`, `VoipHangup`, `VoipDecline`, `VoipDndOn`, `VoipDndOff`, `VoipAvailability`, `VoipQueue`, `VoipMobileFallback`, `VoipLeaveMessage` or `VoipFindContact`. |
 | `slots.contacts` | People found by `VoipFindContact`, with the same fields as [Find contacts](SERVICES.md#voip_stackfind_contacts). |
 | `slots.total` | How many people matched, including those beyond the first five. |
-| `slots.result` | `queue_available`, `queue_paused`, `queue_logged_out`, `mobile_on` or `mobile_off`. For forwarding, `slots.target` holds the condition. |
+| `slots.result` | `queue_available`, `queue_paused`, `queue_logged_out`, `mobile_on` or `mobile_off`. For forwarding, `slots.target` holds the condition. When Assist needs another answer, `slots.error` is empty and this holds `contact_number`, `contact_number_missing`, `ambiguous_number`, `ambiguous_contact` or `not_answered`. |
 | `slots.phone_status` | `registered`, `receiver`, `busy`, `dnd` or `offline` for availability responses. |
 | `slots.error` | Empty on success; otherwise one of the error keys below. |
 
@@ -495,10 +500,11 @@ The supplied templates handle these error keys:
 - `missing_target`: the call has no destination.
 - `not_found`: no matching contact or area was found.
 - `ambiguous`: more than one contact matches.
-- `contact_number` asks the caller to choose from the available numbers.
-- `contact_number_missing` means that the requested type is unavailable.
-- `ambiguous_number` and `ambiguous_contact` identify a choice that needs more detail.
-- `not_answered` lets the caller try another destination.
+- `contact_number` (in `slots.result`) asks the caller to choose from the available numbers.
+- `contact_number_missing` (in `slots.result`) means that the requested type is unavailable.
+- `ambiguous_number` and `ambiguous_contact` (in `slots.result`) identify a choice that needs more detail.
+- `not_answered` (in `slots.result`) lets the caller try another destination.
+- `find_failed` means the phonebook search could not be completed.
 - `ambiguous_area`: more than one area matches.
 - `area_empty`: the area contains no VoIP device.
 - `ambiguous_area_device`: the area contains several VoIP devices.
@@ -536,7 +542,7 @@ for the standard file layout and response syntax.
 ## Czech commands
 
 The [Czech example](../examples/home-assistant/custom_sentences/cs/voip_stack.yaml)
-includes call, answer, decline and hangup commands with localized responses.
+includes calls, voicemail, phone availability, contact search, Do Not Disturb, queues and mobile forwarding, with localized responses.
 Copy it into `custom_sentences/cs/voip_stack.yaml` in your HA configuration and
 run `conversation.reload` with language `cs`. HACS does not copy these example files
 into your configuration. The active Assist language must be Czech.
@@ -544,6 +550,6 @@ into your configuration. The active Assist language must be Czech.
 Thanks to [hruba202](https://github.com/hruba202) for the Czech integration
 translation and sentences in [PR #140](https://github.com/n-IA-hane/esphome-intercom/pull/140).
 The sentences use the shared template contract introduced from Gafielt's
-contribution, retaining contact names and HA error responses. Czech HA strings
-do not by themselves add Czech translations to the separate dashboard card or
-the voicemail IVR languages.
+contribution, retaining contact names and HA error responses. The dashboard
+card is also available in Czech. The built-in voicemail menu is not. It speaks
+English, Italian, German, Portuguese or Arabic.

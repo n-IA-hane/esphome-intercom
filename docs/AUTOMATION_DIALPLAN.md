@@ -124,11 +124,10 @@ all the call triggers together:
 9. Save the automation as `Welcome greeting` and make sure it is enabled.
 10. From your VoIP card or phone, call the phonebook contact **Welcome**.
 
-The device picker follows the contact if you rename it. The earlier editor
-shown below calls the name filter **Destination**. In the current editor,
-choose **Destination name or alias** if you prefer the name used in the YAML.
+The device picker follows the contact if you rename it. Choose
+**Destination name or alias** instead if you prefer the name used in the YAML.
 
-![Call-received trigger with Welcome as its destination](images/automation-call-filter.png)
+![The VoIP call received trigger with Automation contact device set to Welcome](images/welcome-trigger.png)
 
 The caller hears the message and the call ends when the automation finishes.
 You do not need an Answer action before TTS, a Hangup action afterwards, or a
@@ -217,6 +216,10 @@ use [VoIP call unanswered](#forward-an-unanswered-ha-call-to-assist) instead.
 ## Destination names and extensions
 
 Call and Forward resolve their destination through the central phonebook.
+**Forward call** also follows the account's own forwarding, for example to a
+mobile when nobody answers. To ring only that account, open **Options** and turn
+off **Follow account forwarding**. To look up someone's numbers first, use
+[Find contacts](SERVICES.md#voip_stackfind_contacts).
 
 | Destination | Meaning |
 | --- | --- |
@@ -322,7 +325,7 @@ actions:
 The first automation owns the wait; this second one only selects its destination.
 Outgoing trunk calls keep their existing route and registration behavior.
 
-You can instead append **Forward current call** to send the still-unanswered
+You can instead append **Forward call** to send the still-unanswered
 call to a real destination after the wait:
 
 ```yaml
@@ -486,14 +489,14 @@ match. They are in the trigger's own form, so no template is needed.
 | Reason for leaving the queue | `queue_exit_reason` | Callers sent on by a queue |
 | Call outcome, End reason | `outcome`, `reason` | Only missed calls, or one end reason |
 | Keypad digit, Who pressed the key | `digit`, `source_leg` | One key from one side of the call |
-| Time without an answer | `for` | How long the phone must ring |
+| Time without an answer | `for` | How long the phone must ring. Leave it empty to use the phone's own ringing time |
 | Routing priority | `priority` | Which routing rule wins between equally specific ones |
 | Phone | `phone` | The phone to watch, for its state or mailbox |
 | From, To | `from`, `to` | One change of state, such as `ringing` to `idle` |
 | Mailbox | `mailbox` | New messages for one account |
 
 In YAML, `inbound_trunk_id` and `outbound_trunk_id` also accept a line's ID.
-The second can match an internal call, for the reason given above.
+The second matches only calls that go out on that line, never an internal call.
 
 The device and event entity options, **Original authenticated SIP account** and
 **Reason for leaving the queue** belong to **VoIP call received**. The editor
@@ -525,7 +528,7 @@ also offers conditions for the triggering call:
 | Caller keypad input matches | Choose a menu branch after Wait for keypad input |
 | Phone is in state | Read the selected phone's current state |
 | Phone has a ringing call | Check whether a call is available for pickup |
-| Phone has voicemail | Check for unread messages, or all messages when Unread only is off |
+| Phone has voicemail | Check for unread messages, or all messages when **Unread messages only** is off |
 
 Caller, Destination and Call origin can usually be set directly in the trigger.
 Use a condition when you need to choose between actions inside an execution.
@@ -669,7 +672,7 @@ store is needed.
 | Time without an answer | How long this destination must ring before the trigger fires |
 | Wait for an automation | Maximum wait for a contact to be taken into control, default 30 seconds |
 | Maximum announcement duration | Browser readiness, TTS generation and transmission together, default 120 seconds, under Time limits |
-| Wait for digits | Input wait after answering, default 10 seconds |
+| Total waiting limit | Keypad input after answering, including the prompt and the pauses between digits, default 10 seconds |
 | Wait without answering | Ringing wait before answering, default 60 seconds |
 
 After a native automation takes control of a contact, its HA waits belong to
@@ -955,9 +958,9 @@ are the most common patterns. Complete copyable examples follow the table:
 | Ring the whole house for an external call | Aggregate `route_requested` with `ingress: trunk` | `select_inbound_destination` to a ring group |
 | Route differently when nobody is home | Same initial event plus a normal person/presence state condition | Select an ESP, SIP account, Assist or another group; otherwise let the configured fallback run |
 | Use an office-hours destination | Same initial event plus a time condition | Select Reception during opening hours; allow the fallback or select Assist outside them |
-| Send an unanswered room phone elsewhere | That phone's call-state sensor remains `ringing` for a duration | `forward` to another room, group or Assist |
-| Notify on a no-answer timeout | That phone's Event Entity receives `missed` | Send a normal HA notification; no routing action is required |
-| React to keypad input during a connected call | The phone or aggregate Event Entity receives `dtmf` | Run a gate, light or other HA action |
+| Send an unanswered room phone elsewhere | **VoIP call unanswered** for that phone, with **Time without an answer** | `forward` to another room, group or Assist |
+| Notify on a no-answer timeout | **VoIP call ended** for that phone, with **Call outcome** set to **Missed** | Send a normal HA notification; no routing action is required |
+| React to keypad input during a connected call | **VoIP call keypad digit received**, filtered by key and by who pressed it | Run a gate, light or other HA action |
 
 Initial routing and menu input have separate owners. A matching routing
 automation selects the initial destination; a later Automation contact can
@@ -1077,7 +1080,7 @@ mobile. If nobody can take it, the caller reaches a colleague or a mailbox.
 | --- | --- | --- |
 | 1. Take one number out of the block | Trunk > **Incoming calls** > **Exact incoming numbers** | `00990044` to **Accounting**. The other numbers still reach their [extensions](INBOUND_NUMBERS.md#set-up-direct-dial-numbers-in-the-editor) |
 | 2. Leave the queue when nobody is logged in | Queue **Accounting** | **Allow callers to join**: **At least one logged-in operator**. **Destination when entry fails**: **On call** |
-| 3. Create the contact that starts the automation | **Contacts** > new contact of type **Automation** | Name **On call**, **Wait for an automation** `5` seconds, and a colleague or `voicemail+400` as its fallback destination |
+| 3. Create the contact that starts the automation | **VoIP Stack** > **Add call destination** > **Automation** | Name **On call**, **Wait for an automation** `5` seconds, and a colleague or `voicemail+400` under **Destination if not handled** |
 | 4. Plan the shifts | A Home Assistant calendar such as **Local calendar** | One event per shift, for example 18:00 to 08:00 the next day. Its title is the full phonebook name of the person's account, such as `Alex`, or its extension |
 | 5. Reach the person away from their phone | Alex's SIP account > **Incoming calls** | **If unavailable**: Alex's [mobile](PHONE_ROUTING.md#forward-direct-calls-to-a-linked-mobile). Select it under **If unanswered** too if the mobile should ring after the softphone |
 | 6. Show the original caller on the mobile | Outgoing trunk > **Outgoing caller identity** | **Caller identity** |
@@ -1117,7 +1120,7 @@ shifts, because the calendar entity shows only one event at a time.
 | Nobody is logged in, Alex is on call and online | Alex's softphone rings with the caller's name and number |
 | Alex is offline | Alex's mobile rings |
 | Alex has Do not disturb on | The destination under **When busy or Do not disturb** in Alex's account, such as voicemail or the mobile. Without a rule, the fallback of **On call** |
-| Alex or the mobile is busy, declines or does not answer | The fallback of **On call**, after its waiting time |
+| Alex or the mobile is busy, declines or does not answer | The fallback of **On call**, as soon as the last attempt fails |
 | No shift, or a title that matches no phonebook name | The fallback of **On call** |
 
 - **A colleague is logged in but does not answer:** select **On call** under
@@ -1364,7 +1367,7 @@ with the media picker. The action answers this contact's incoming call
 and waits for the transmission to finish. **Hang up** then ends that same
 call. Parallel runs keep each visitor's call separate. Use only one
 controlling automation for the contact. To take a message instead, replace
-the final hangup with **Send to voicemail** and select the target mailbox.
+the final hangup with **Send call to voicemail** and select the target mailbox.
 
 ### Show a separate entrance camera
 
@@ -1524,9 +1527,10 @@ doorbell notification, a missed-call log, or behavior specific to one room.
 `event.voip_stack_call` remains the aggregate PBX-wide surface and publishes
 stateless occurrences for every HA-owned call:
 
-- `route_requested`, `outgoing_call`, `calling`
+- `route_requested`, `automation_requested`, `account_offered`
+- `outgoing_call`, `calling`
 - `ringing`, `remote_ringing`, `forwarding`
-- `answered`, `connected`
+- `answered`, `connected`, `picked_up`
 - `calling_timeout_requested`, `ringing_timeout_requested`
 - `dtmf`
 - `ended`, `missed`, `failed`, `state_changed`
@@ -1727,7 +1731,7 @@ It does not create a SIP account, registration or physical phone endpoint.
 The contact ID owns this identity; changing its display name preserves the
 device and event identity.
 
-For an IVR, choose the ordinary **VoIP Stack: Call received** trigger. Select
+For a voice menu, choose the **VoIP call received** trigger. Select
 **Automation contact device** or **Automation contact call event**, then add
 Speak to the caller, Wait for keypad input and Forward call actions. These
 native VoIP triggers bind the actual call token automatically, so the actions
@@ -1839,8 +1843,9 @@ actions:
 ```
 
 No greeting is required. An immediate forward can keep the source call ringing
-until the selected destination answers. Announcements are for automation contacts; they do not interrupt an existing
-conversation between two people.
+until the selected destination answers. Announcements work on Automation contacts
+and on a ringing call that **VoIP call unanswered** [takes over](SERVICES.md#native-call-automations).
+They do not interrupt an existing conversation between two people.
 
 Select your actual Assist name or extension; `Assist` is not a universal alias
 for every configured pipeline name.
@@ -1870,9 +1875,9 @@ actions:
 For a simple menu, use the normal automation editor from start to finish:
 
 1. Choose **VoIP call received**, with `Welcome` as its Automation contact.
-2. Add **Wait for keypad input**. In the prompt section, select a speech
+2. Add **Wait for keypad input**. Open **Optional prompt**, select a speech
    provider and enter the greeting. The first key interrupts the greeting.
-3. Set **Maximum digits** to 1 for an immediate choice.
+3. Open **Options** and set **Maximum digits** to 1 for an immediate choice.
 4. Add **Choose**. For the first option, select **Caller keypad input matches**,
    choose **Input collection completed**, and enter `1` under **Expected digits**.
 5. Add **Forward call** to that option and select `Home`.
@@ -2169,7 +2174,7 @@ actions:
 ```
 
 In the visual editor, each **Choose** branch uses **Caller keypad input
-matches**. Set **Result: Received** and **Expected digits: 1** for Home, or
+matches**. Set **Result: Digits received** and **Expected digits: 1** for Home, or
 **Expected digits: 2** for the PIN branch. Leave the action's response-variable
 field empty. The triggering call and the latest collected input are already
 available to these native conditions.
@@ -2230,8 +2235,9 @@ extension or a ring group. For example, use destination `"1"` if that is your
 home ring group's actual name or extension.
 
 **Leaving a message needs an enabled mailbox.** In the chosen menu branch,
-add **VoIP Stack: Send to voicemail** and select **Mailbox**. If this menu already
-spoke the desired greeting, enable **Skip greeting**. The recording tone still
+add **VoIP Stack: Send call to voicemail** and select the **Destination mailbox**.
+If this menu already spoke the desired greeting, enable **Skip the mailbox
+greeting**. The recording tone still
 plays. Do not add Hang up afterwards: the mailbox application now records and
 ends the call. See the [native voicemail recipe](VOICEMAIL.md#send-a-call-to-voicemail).
 
@@ -2423,6 +2429,43 @@ validated for emergency calling.
 This does not control calls a physical phone sends directly to another PBX.
 Only administrators and automations can change the setting.
 
+### Explain a refused external call
+
+For example, someone dials a mobile number from the hallway phone and hears
+"This phone can only call inside the house" instead of an error tone.
+
+1. Add an [Automation contact](#automation-contacts) named `Calls not allowed`.
+2. Create this automation with your text-to-speech provider.
+3. Open the hallway SIP account and expand **Outgoing caller ID**. Turn off
+   **Can call external numbers**.
+4. In **If an external call is not allowed**, choose **SIP accounts** and then
+   `Calls not allowed`. Save.
+5. Dial an outside number from that phone. The message plays and the call ends.
+
+```yaml
+alias: Explain a refused external call
+mode: parallel
+triggers:
+  - trigger: voip_stack.call_received
+    options:
+      destination: Calls not allowed
+actions:
+  - action: voip_stack.tts_say
+    data:
+      tts_entity_id: tts.wyoming_xtts
+      message: "This phone can only call inside the house."
+  - action: voip_stack.hangup
+```
+
+`trigger.call.caller` names the phone, so one automation can serve every
+restricted account. Replace the message with **Forward call** to connect the
+person to reception.
+
+Allowed number exceptions still go out as usual. The choice applies to a number
+dialed from a phone or card of that account. Forwards and transfers to a number
+that is not allowed are refused as before. A destination that leads outside the
+PBX is refused too, so the restriction always holds.
+
 ## Ask for a spoken or keypad confirmation
 
 The duty phone can forward to a mobile, and a carrier mailbox can pick up.
@@ -2559,8 +2602,10 @@ TTS `timeout` covers synthesis and
 transmission (default 120 seconds); failure or cancellation closes the outgoing
 call. Remote hangup stops the active operation and cleans up the session.
 
-Between actions, the Automation contact's **Automation inactivity timeout**
-(default 30 seconds) bounds an abandoned call. The timer is suspended while an
+Between actions, the Automation contact's **Wait for an automation** limit
+(default 30 seconds) bounds an abandoned call. In a scheduled automation like
+the ones above, an HA Delay longer than this limit ends the call, so raise the
+limit first if you need a longer pause. The timer is suspended while an
 application action is running. Stopping the HA automation during Call or TTS
 cancels that operation and cleans up immediately. Stopping it during an ordinary
 HA Delay is detected through this inactivity timeout, since the completed
@@ -2670,4 +2715,8 @@ Automation calls retain their existing error-handling and inactivity-timeout
 policy. As with TTS, concurrent playback actions on the same call are rejected;
 sequential playback, TTS and keypad-input actions can be combined. Playback does
 not hang up automatically, so the next action can play another file or wait for
-DTMF instead.
+keypad input instead. In an automation started by a schedule or another ordinary
+trigger, save the keypad result in a response variable and test that variable.
+**Caller keypad input matches** and **Call is in a state** match only in
+automations started by a VoIP trigger, and **Forward call** works only on
+incoming calls.

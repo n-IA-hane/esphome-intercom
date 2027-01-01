@@ -102,8 +102,8 @@ any of them from a desk phone, and keep only the courier within one tap.
 
 | You add | It starts in the favorites of |
 | --- | --- |
-| A phone, queue, group, automation or another destination in VoIP Stack | Every account that can find it |
-| A contact by hand, or with `voip_stack.add_contact` | Every account you already have |
+| A phone, queue, group, automation or another destination in VoIP Stack, or a contact with `voip_stack.add_contact` | Every account that can find it, including accounts you create later |
+| A contact typed by hand in **Contacts** | Every account you already have |
 | A contact linked to a SIP account | The other accounts, with its extension |
 | Contacts from a file or a synced address book | Nobody |
 
@@ -388,6 +388,9 @@ address books.
   otherwise compares each contact's entity tag and fetches only what changed.
 - Changing the server URL, username or selected collections removes the
   previous copy and its sharing overrides before the next sync.
+- A card that the server lists but cannot deliver in a readable form keeps its
+  last good copy. All other contacts are updated, and every sync tries that
+  card again.
 - A failed sync for the same source keeps its last good copy. It reports the
   kind of error and retries with a growing delay, up to your sync interval. A
   working sync clears the error.
@@ -423,8 +426,8 @@ phones, in the **Share with phones** option:
 | Mode | Result |
 | --- | --- |
 | **Caller ID only** (default for address books) | Contacts name callers but are not published |
-| **All** | Every contact is published |
-| **Categories** | A contact is published when it has any of the listed categories, for example `Intercom` or `Favorites` |
+| **All contacts** | Every contact is published |
+| **Selected categories** | A contact is published when it has any of the categories listed in **Shared categories**, for example `Intercom` or `Family` |
 
 Choose **Use address book settings** on a synced contact to follow its
 source. A [choice for an individual contact](#give-two-extensions-a-shortcut)

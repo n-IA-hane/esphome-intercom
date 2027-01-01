@@ -5,6 +5,10 @@ call end reasons keep their names. `tests/public_names.txt` lists the names of
 the last stable release, and CI fails if one disappears. New names can be
 added. A removed or renamed one needs an entry on this page.
 
+Updating from 2026.12.2? Read the next section. If you build ESP firmware, read
+the one after it too. From an older version, continue down to the one you have
+installed. For a fresh installation, use the [deployment guide](DEPLOYMENT_GUIDE.md).
+
 ## Checks before updating to 2027.1.0
 
 - **Doorbell automations.** Two matching rules with the same rank and
@@ -22,8 +26,22 @@ added. A removed or renamed one needs an entry on this page.
   speed dial key saved for such a contact is refused too: mark a number as
   **Preferred** or choose one of its numbers for the key.
   [See what a name calls](DIALING_CONTACTS.md#what-a-name-calls).
+- **Favorites.** The phone card, the Dashboard and ESP phones now list the
+  favorites of their SIP account. Phones, services and contacts you typed by
+  hand are already there. Contacts from a synced address book or an imported
+  file are not. Find them under **Phonebook**, or open **Contacts** and give a
+  star to the ones you want on the card and on ESP phones.
+  [Choose who gets a favorite](CONTACT_SOURCES.md#keep-favorites-short).
 - **Queue keys.** Newly generated keys use `queuelogin+1002` and
   `queuepause+1002`. Existing keys with a hyphen continue to work.
+- **Automation contacts.** When every matching **Call received** automation ends
+  without handling the call, **Destination if not handled** now starts at once.
+  Earlier versions waited for the time in **Wait for an automation**. If an
+  automation only sends a notification and you still want that pause, add a
+  **Delay** at the end of it.
+- **Missed calls.** A call that rings until its time limit with no answer now
+  ends with the outcome **Missed**. Earlier versions reported **Ended**. Check
+  automations that filter **Call outcome** or the `missed` and `ended` events.
 - **Voicemail.** Keep the mailbox enabled if you need its messages. As in
   previous versions, switching it off removes the recordings, PIN and settings.
 - **Media.** Home Assistant's local media now has one `VoIP_Stack` folder.
@@ -40,6 +58,9 @@ added. A removed or renamed one needs an entry on this page.
 - **ESP phones.** Install the updated firmware for touchscreen control and
   the new keypad shortcut on Spotpear FULL. Check your saved microphone gain
   and test incoming and outgoing calls after updating.
+- **Assist tool names.** If the prompt of an AI agent names a phone tool, add
+  the `voip_stack__` prefix. `VoipCall` is now `voip_stack__VoipCall`. Spoken
+  sentences, intents and actions keep their names.
 - **Native Assist.** If you installed custom sentences, [update the language
   file and reload the sentences](ASSIST_INTENTS.md#install-or-update-your-sentences)
   to use area calls.
@@ -143,7 +164,7 @@ request also leaves the other account fields unchanged.
 
 ## Group membership selects existing groups
 
-Create ring groups, queues and conference groups through **Add group** on the
+Create ring groups, queues and conference groups through **Add ring group or queue** on the
 VoIP Stack integration. Account forms, card pickers
 and membership actions no longer create groups from new names. Create the group
 first, then select its members. Existing groups and conference memberships are
@@ -163,9 +184,7 @@ When upgrading saved 11.x automations, replace `voip_stack.set_ha_softphone_sett
 The new action accepts the same payload and selectors and requires an administrator.
 
 
-Follow the entries between your installed version and the version you are
-upgrading to. Each section describes the migration for that release.
-For a fresh installation, use the [deployment guide](DEPLOYMENT_GUIDE.md).
+
 
 ## Collected IVR destinations require permission for an outgoing trunk
 

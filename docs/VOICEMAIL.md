@@ -269,7 +269,7 @@ MWI does not carry a message catalog, recordings or transcriptions.
 
 Call `voicemail+401` or use the configured deposit prefix followed by the extension.
 Automation dialplans can use `voip_stack.send_to_voicemail`, selecting the
-destination phone with the **Mailbox** picker. It uses the current call from
+destination phone in **Destination mailbox**. It uses the current call from
 the native VoIP trigger or the preceding Automation `call` action.
 
 For example, a call automation can speak with `tts_say`, then invoke

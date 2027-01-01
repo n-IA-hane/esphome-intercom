@@ -90,7 +90,7 @@ existing named trunks. The crossed layout is:
 | Outgoing trunk server | Sea home's reachable SIP address | Main home's reachable SIP address |
 | Outgoing trunk username / auth username | `link-a` | `link-b` |
 | Outgoing trunk password | Password of Sea home's `link-a` | Password of Main home's `link-b` |
-| Authenticated incoming account bound to this trunk | Main home's `link-b` | Sea home's `link-a` |
+| **Incoming calls > Incoming peer SIP account** | Main home's `link-b` | Sea home's `link-a` |
 | Outgoing caller identity | `account` | `account` |
 | Incoming default destination | Empty | Empty |
 
@@ -114,9 +114,10 @@ proprietary HA tunnel. Existing SIP/SDP advertised-address settings still apply.
 
 ### Route extension ranges with native HA automations
 
-On Main home, use the native **VoIP Stack: Route requested** trigger for
-extension destinations `200` through `299`, then select the Sea home trunk in
-the **VoIP Stack: Route** action. The YAML equivalent is:
+On Main home, use the native **VoIP call destination requested** trigger for
+extension destinations `200` through `299`. Then add the action **VoIP Stack:
+Advanced: Apply route decision** and select the Sea home trunk in **Outgoing SIP
+trunk**. The YAML equivalent is:
 
 ```yaml
 alias: Route sea home extensions

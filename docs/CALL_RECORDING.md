@@ -35,12 +35,12 @@ In the automation editor:
 1. Add the native **VoIP call connected** trigger and filter its destination to
    the phone you want, for example Kitchen.
 2. Add **VoIP Stack: Start call recording**.
-3. Select Kitchen in the action's **Phone** picker and set the desired limit,
-   for example 1800 seconds.
+3. Set **Maximum duration**, for example 1800 seconds.
 
-The trigger supplies the current call and generation. The phone picker saves
-its device reference; you do not need to find or copy a Call-ID or a long device
-ID. Outside a native call trigger, selecting a phone uses its active call.
+The trigger supplies the current call and its phone, so leave **Specific call**
+closed. You do not need to find or copy a Call-ID or a long device ID. Outside a
+native call trigger, open **Specific call** and choose the phone in **Phone for
+manual testing**. The action uses that phone's active call.
 An explicit `call_id` must belong to that phone. See the
 [action reference](SERVICES.md) for fields used by advanced scripts.
 

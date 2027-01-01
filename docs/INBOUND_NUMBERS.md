@@ -10,7 +10,8 @@ does not require one trunk, SIP account or automation per public number.
 
 ## Choose the field actually supplied by the trunk
 
-Edit the named SIP trunk and select its **Called-number source**. Inspect an
+Edit the named SIP trunk, open **Incoming calls** on the second page and select its
+**Called number source**. Inspect an
 incoming SIP request or obtain the provider's documented format first. The
 registration username is not necessarily the public number.
 
@@ -34,14 +35,14 @@ Choose `to` to expose `0009900042`. Choosing `request_uri` exposes
 An unrecognized or ambiguous trunk source cannot gain trust by supplying one
 of these headers.
 
-**Fallback sources** are optional and ordered. They are tried only if the
+**Other called-number sources** are optional and ordered. They are tried only if the
 selected source is missing, malformed or ambiguous. For example, select
 `p_called_party_id`, then explicitly add `to` and `request_uri` as fallbacks.
 Leaving the list empty avoids silently substituting the account username.
 Duplicate called-party headers are ambiguous rather than an instruction to
 take an arbitrary value.
 
-**Prefix rules** are an ordered list of literal replacements. The first match
+**Number prefix rules** are an ordered list of literal replacements. The first match
 wins; there are no implicit country or provider rules:
 
 ```yaml
@@ -138,15 +139,17 @@ number again.
 
 ## Route a block with one ordinary HA automation
 
-Create a native **VoIP route requested** trigger. Select the incoming trunk to
+Create a native **VoIP call destination requested** trigger. Select the incoming trunk to
 limit the rule to that line. Its filter uses the trunk's stable identity, so
 renaming the line does not change which trunk the automation selects. The
 example below uses the stable identity as `options.trunk`; choose the real
 line in the editor or replace the example identity in YAML.
 
-Use **Select inbound destination** to choose the initial destination. The
+Use **Select inbound call destination** to choose the initial destination. The
 native execution supplies its own call context, including during concurrent
-calls, so the action does not need a copied Call-ID.
+calls, so the action does not need a copied Call-ID. If the selected phone may be
+offline, open **Options** and turn on **Use the original destination if offline**,
+or choose a **Fallback destination if offline**. Use one of the two.
 
 ```yaml
 alias: Public numbers to internal destinations

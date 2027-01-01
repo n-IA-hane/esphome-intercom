@@ -2,15 +2,16 @@
 
 Use the Dahua compatibility profile for a station that needs its legacy
 20 ms audio preferences or PCM/16000. The same SIP video negotiation applies
-to all phones. A browser can receive the door camera while **Send camera**
+to all phones. A browser can receive the door camera while **Send Camera**
 is off. See [direct video and conversion](SIP_VIDEO.md#direct-media-and-conversion).
 
 ## Dahua registered with Home Assistant
 
 For a door station configured to register with VoIP Stack, retain its existing
 SIP account. The registrar identifies a `Dahua UAC/...` User-Agent automatically.
-Enable SIP video and leave **Send camera** off when the browser should only
-receive the door station's image.
+Turn on **Enable SIP video for browser clients** in **Reconfigure > General
+settings**, and leave **Send Camera** off when the browser should only receive the
+door station's image.
 
 These stations can list PCMU first and then speak PCM/16000. VoIP Stack answers
 in the codec the station is heard using, when both sides negotiated it. This
@@ -41,8 +42,9 @@ DMSS. A contact profile does not change those device settings.
 3. Open the closed **Compatibility** section and select **SIP compatibility
    profile: Dahua**.
 4. In the same section, start with **Dahua audio compatibility: Standard SIP codecs**.
-5. Enable SIP video in VoIP Stack and video capability for the calling browser
-   phone. Leave **Send camera** off for receive-only video.
+5. In **Reconfigure > General settings**, turn on **Enable SIP video for browser
+   clients**. Keep **Allow video calls** on for the calling SIP account. Leave
+   **Send Camera** off for receive-only video.
 
 The same fields are available when reconfiguring the contact. Equivalent
 Developer tools action (replace the example URI with your device's address):
@@ -118,7 +120,7 @@ To compare audio offers without modifying the station's registration:
 1. Copy its active SIP URI exactly, including port and transport.
 2. Create two ordinary contacts with different names and that same URI.
 3. Select Dahua on both. Choose `standard` for one and `pcm` for the other.
-4. Use the same browser phone, microphone, volume and **Send camera: off**.
+4. Use the same browser phone, microphone and volume, with **Send Camera** off.
 5. Call each contact, answer and speak the same short non-private phrase in
    both directions. Note which side can hear it. Hang up, then call again.
 
@@ -149,7 +151,7 @@ data:
   dahua_audio: symmetric
 ```
 
-Replace the example URI with the active door-station URI. Keep Send camera off.
+Replace the example URI with the active door-station URI. Keep **Send Camera** off.
 Once valid PCM arrives, HA can send PCM back if the answer permits it. If the
 peer sends PCMU again, HA can follow it. A change of RTP clock starts a new
 RTP source as recommended by [RFC 7160](https://www.rfc-editor.org/rfc/rfc7160.html#section-4).

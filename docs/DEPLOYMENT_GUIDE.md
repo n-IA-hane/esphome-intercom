@@ -332,9 +332,8 @@ migration instructions linked from the release notes and
 
 ### ESPHome external components
 
-The 2026.12.2 profiles use `v2026.12.2` for the device packages, VoIP Stack,
-Audio Stack and Video Renderer. Runtime Controller, ESP Video Camera,
-Screenshot and LVGL Media stay on `v2026.12.1`. Copy the complete YAML
+Each stable profile already names the right release for every repository, and
+those versions can differ. Copy the complete YAML
 for your board and keep your own device name, wiring and secrets. If you
 already copied a profile with branch names, refresh the substitutions and
 the `packages` block together. Do not assign one version to every repository.

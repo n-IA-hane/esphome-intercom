@@ -169,7 +169,11 @@ The phone registers as `6002`; the ESP does not register. Asterisk routes
 
 Start with a maintained firmware for your actual board. Keep its microphone,
 speaker, audio processing, GPIOs and hardware setup. Merge the following into
-its existing `voip_stack:` block rather than adding a second component:
+its existing `voip_stack:` block rather than adding a second component. If the
+profile already declares `codec: pcm`, edit that entry, because a second one is
+rejected. `accept_direct_calls` lets the PBX call this phone without an account.
+`default_line: direct` sends the phone's own calls to its static contacts instead
+of its Home Assistant line:
 
 ```yaml
 voip_stack:
@@ -178,17 +182,16 @@ voip_stack:
   sip_port: 5060
   rtp_port: 40000
   initial_contact: ""
+  registration:
+    accept_direct_calls: true
+    default_line: direct
   audio:
-    tx:
-      sample_rate: 16000
-      pcm_format: s16le
-      channels: 1
-      frame_ms: 10
-    rx:
-      sample_rate: 16000
-      pcm_format: s16le
-      channels: 1
-      frame_ms: 10
+    codecs:
+      - codec: pcm
+        tx:
+          - {sample_rate: 16000, frame_ms: 10}
+        rx:
+          - {sample_rate: 16000, frame_ms: 10}
   static_contacts:
     - name: "700"
       ip: 192.168.1.20
@@ -248,16 +251,14 @@ entities and roster reception, so adapt any board UI that explicitly depends
 on those entities before choosing this mode.
 
 If you want VoIP Stack on HA to keep discovering and controlling this phone,
-leave its HA integration enabled and put the PBX destinations in HA's managed
-phonebook as direct SIP contacts. Set the contact ID to the PBX destination
-(for example `6002`), Address to `192.168.1.20`, SIP port to `5060`, Transport to
-UDP, and leave **Bridge via HA** disabled. You may give it a friendly name such
-as Office. These explicit fields describe the legacy JSON/direct-address setup. The
-current LDAP provider can also map a standard labeled SIP URI to its user,
-host, port and transport; use the actual directory record and selected line
-when deciding whether the call is direct or HA-routed. This avoids competing firmware and HA definitions for one contact.
-Choose an ID that does not collide with a SIP account or reserved feature code;
-`700`, for example, may already be the HA parking access code.
+leave its HA integration and managed line enabled. In Home Assistant, choose
+**Add call destination > Number or SIP address**, enter a name such as Office and
+the **SIP address** `sip:6002@192.168.1.20:5060;transport=udp`. The phone gets this
+contact from HA's directory and calls it through Home Assistant, which then calls
+the PBX. The PBX sees that call arrive from Home Assistant's address, so it must
+accept that address too. Define each contact in one place, either the firmware or HA.
+If you give the contact an extension, choose one that is not used by a SIP account
+or a feature code. `700`, for example, is the default HA parking access code.
 
 For an installation with no HA API client, either omit `api:` or set its
 `reboot_timeout: 0s`; otherwise ESPHome's normal API timeout can reboot the
@@ -325,7 +326,9 @@ It uses the existing phone call engine; no REGISTER, browser or separate media
 player is involved. Use the answer and end-call controls shown earlier to
 answer incoming calls or hang up.
 
-If HA supplies the phonebook, use these contact fields:
+If HA supplies the phonebook, add the contact in
+**Add call destination > Number or SIP address** as shown above. The
+`voip_stack.add_contact` action can use separate fields instead of one SIP address:
 
 | Field | Example | Purpose |
 | --- | --- | --- |
@@ -334,14 +337,12 @@ If HA supplies the phonebook, use these contact fields:
 | Address | `192.168.1.20` | PBX address, not the called phone's address |
 | SIP port | `5060` | PBX listener |
 | Transport | UDP | SIP signalling transport |
-| Bridge via HA | Disabled | ESP calls the PBX directly |
 
 Select Office on the ESP and press Call. Do not add a competing static contact
-to firmware in this mode. HA supplies the contact; the ESP sends the SIP call
-to the PBX. In the legacy JSON path, a URI without direct-address metadata can resolve
-through HA instead. Current LDAP/SIP URI records have a different mapping;
-check the selected provider and line rather than applying that legacy rule
-to every registered phone.
+to firmware in this mode. The ESP calls Home Assistant on its own line, and Home
+Assistant calls the PBX address saved in the contact. To make the ESP call the PBX
+directly, use a static contact in the firmware or a
+[manual PBX account](ESP_REGISTRATION.md#configuring-a-manual-account).
 
 The PBX must also permit the destination in the ESP's incoming context:
 

@@ -41,7 +41,7 @@ An extension belongs to a SIP account. You choose which devices answer it. You c
 
 ![A courier rings at the gate. The kitchen answers the video call, then calls the office upstairs.](docs/images/voip-doorbell-room-to-room.png)
 
-**At the door.** Give your [SIP door station](docs/USER_GUIDE.md#connect-a-door-station) a destination. Call Kitchen directly or ring a group so the first person who answers gets the visitor. On a compatible video call the picture appears as soon as the door station sends it. Leave **Send Camera** off to keep your side private. If your door station supports keypad release, open **Keypad** during the call and enter its configured code.
+**At the door.** Give your [SIP door station](docs/USER_GUIDE.md#connect-a-door-station) a destination. Call Kitchen directly or ring a group so the first person who answers gets the visitor. For video, first turn on **Enable SIP video for browser clients** under **Reconfigure > General settings**. On a compatible call the picture then appears as soon as the door station sends it. Leave **Send Camera** off to keep your side private. If your door station supports keypad release, open **Keypad** during the call and enter its configured code.
 
 **Between rooms.** Dial **Office (102)** from the kitchen tablet. Answer at your computer upstairs, or take the call on your phone over mobile data in the Home Assistant Companion app. Both need access to the same Home Assistant server.
 
@@ -61,7 +61,7 @@ You need **Home Assistant 2026.11.1** or newer. You can make your first call wit
 
 <a id="install-a-prerelease"></a>
 
-This page follows the **dev** branch. The Marketplace offers stable releases by default. For the newest features, [install the matching preview](docs/INSTALL_PRERELEASE.md). For a new build with the same version, choose **Reinstall**, restart Home Assistant and reload the dashboard. The update includes the cards. Update ESP firmware separately. [Deployment guide](docs/DEPLOYMENT_GUIDE.md) · [Release notes](https://github.com/n-IA-hane/esphome-intercom/releases)
+The Marketplace installs the stable release, the right choice for a first installation. To try changes before they are released, follow the [preview guide](docs/INSTALL_PRERELEASE.md). An update includes the cards. Restart Home Assistant and reload the dashboard after it. Update ESP firmware separately. [Deployment guide](docs/DEPLOYMENT_GUIDE.md) · [Release notes](https://github.com/n-IA-hane/esphome-intercom/releases)
 
 > [!IMPORTANT]
 > **Browser calls need HTTPS.** Use an address with a certificate your devices trust. A dashboard can open over plain HTTP on your LAN while the browser blocks its microphone.
@@ -340,7 +340,7 @@ Press **Pick up** on Raven's tile. You're talking to the visitor. Raven's phone 
 
 ### Ring groups and audio conferences
 
-Open **Add group** in VoIP Stack. Each ring group, queue, conference or paging group gets its own device in Home Assistant. Change which accounts belong to the group in Home Assistant. The ESP phones pick up the change without a firmware update.
+Choose **Add ring group or queue** in VoIP Stack, or **Add paging group** for announcements. Each ring group, queue, conference or paging group gets its own device in Home Assistant. Change which accounts belong to the group in Home Assistant. The ESP phones pick up the change without a firmware update.
 
 ![The first answer takes a ring group call. In a conference, participants talk together.](docs/images/ring-group-conference-group.png)
 
@@ -360,7 +360,7 @@ Use a **Call queue** to choose how operators ring, how long callers wait and wha
 
 ### Voicemail and conversation recordings
 
-Set Kitchen to ring for 20 seconds and choose voicemail under **If unanswered**. Also set **If unavailable** if callers should leave a message when the tablet is off. **When busy or Do not disturb** can send a caller to a colleague instead.
+Open Kitchen's SIP account and expand **Incoming calls**. Turn off **Use system ringing time**, set **Ringing time** to 20 seconds and choose **Voicemail** under **If unanswered**. Also set **If unavailable** if callers should leave a message when the tablet is off. **When busy or Do not disturb** can send a caller to a colleague instead.
 
 <table>
   <tr>

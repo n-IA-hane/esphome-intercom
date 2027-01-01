@@ -101,7 +101,7 @@ restore video; the source phone's camera preferences still apply. A failed
 pickup leaves the caller in its parking slot for another attempt.
 
 For browser parking-slot retrieval through the **Pick up call** action,
-**Advanced options** includes **Accept video** and **Send video**. Turn off
+**Options** includes **Accept video** and **Send video**. Turn off
 Accept video to retrieve with audio only. Leaving these optional fields unset
 keeps the existing pickup behavior.
 
@@ -116,10 +116,11 @@ call becomes available for another conversation.
 
 ## From a Home Assistant action
 
-In the action editor, select **VoIP Stack: Park call** and choose the phone
-currently on the call in **Phone**. Leave the slot empty for the first free slot.
-The optional response contains `slot`, `call_id` and `generation`. If a native
-VoIP trigger already supplies this call, keep that call context.
+In the action editor, select **VoIP Stack: Park call**. In an automation started by
+a native VoIP trigger, the call is already selected. Otherwise open **Specific
+call** and choose the phone currently on the call in **Phone for manual testing**.
+Leave **Parking slot** empty for the first free slot. The optional response
+contains `slot`, `call_id` and `generation`.
 
 To retrieve it from another phone, add **VoIP Stack: Call**, select that other
 phone in **Calling phone** and enter the reported slot (for example `701`) in

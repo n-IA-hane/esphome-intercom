@@ -37,7 +37,10 @@ ringing, retry, wrap-up and fallback settings. Its additional policy fields are
 actually rang and timed out count). Automatic pause records `reason: no_answer`.
 The exit destinations `fallback_full`, `fallback_timeout`, `fallback_no_agents`,
 `fallback_disabled` and `fallback_removed` inherit the common `fallback` when
-empty. These actions do not register or unregister the phone.
+empty. More fields decide who can join and wait, add backup operator levels, a
+keypad exit and messages for callers. See
+[queue examples](GROUPS_AND_QUEUES.md#decide-when-callers-can-enter-and-stay).
+These actions do not register or unregister the phone.
 
 `voip_stack.get_queue_activity` accepts `queue` and optional `since`, `until`,
 `limit` and `cursor`; it returns Recorder events and `next_cursor` for the next
@@ -60,6 +63,15 @@ defaults and examples.
 ```yaml
 voip_stack:
   id: phone
+  microphone: phone_mic
+  speaker: phone_speaker
+  audio:
+    codecs:
+      - codec: pcm
+        tx:
+          - {sample_rate: 16000, frame_ms: 20}
+        rx:
+          - {sample_rate: 16000, frame_ms: 20}
   extension: "300"
   transport: udp  # SIP signaling transport only; audio is always RTP/UDP.
   sip_port: 5060
@@ -151,8 +163,13 @@ or physical-panel qualification for every board that includes the package.
 | `on_bridge_request` | SIP-aware hook when the selected route targets HA/bridge. |
 | `on_in_call` | Automation hook for established SIP call. |
 | `on_idle` | Automation hook when the call FSM returns to idle. |
-| `on_hangup` | Terminal/hangup hook. |
-| `on_call_failed` | Terminal failure hook. |
+| `on_hangup` | Terminal/hangup hook with `peer` and `reason`. |
+| `on_call_failed` | Terminal failure hook with `peer` and `reason`. |
+| `on_call_progress` | Progress reported by the other side, with `code` 181, 182 or 183. |
+| `on_dtmf` | Keypad digit received during a call, with `digit`. |
+| `on_video_start` / `on_video_end` | Video starts or ends. |
+| `on_registration_state` | The state of a registered account changed. Requires `registration`. |
+| `on_message_waiting` | The voicemail counts changed. Requires `registration.message_waiting: true`. |
 | `on_destination_changed` | Selected phonebook destination changed. |
 | `on_phonebook_update` | Local phonebook content changed. |
 
@@ -168,6 +185,9 @@ or physical-panel qualification for every board that includes the package.
   and `voip_stack.flush_contacts`.
 - Routing/identity: `voip_stack.set_remote_endpoint` (`ip`, optional `port` and
   `rtp_port`) and `voip_stack.set_ha_peer_name` (`name`).
+- Keypad, video, mailbox and pickup: `voip_stack.send_dtmf` (`digit`, optional
+  `duration_ms`), `voip_stack.set_video_send` (`enabled`),
+  `voip_stack.call_mailbox` and `voip_stack.pickup_contact` (`contact_id`).
 - Audio/diagnostics: `voip_stack.set_volume` (`volume`),
   `voip_stack.set_mic_gain_db` (`gain_db`), and
   `voip_stack.publish_entity_states`.
@@ -226,6 +246,10 @@ normal in-dialog method.
 - `voip_stack.is_incoming`
 - `voip_stack.destination_is` (`destination`)
 - `voip_stack.is_ha_destination`
+- `voip_stack.is_active`
+- `voip_stack.can_send_dtmf`
+- `voip_stack.is_registered` (`account_id`)
+- `voip_stack.has_waiting_messages` (optional `account_id`)
 
 <a id="ha-logical-phones"></a>
 
@@ -233,8 +257,8 @@ normal in-dialog method.
 
 The integration creates one SIP account on first setup, named from the Home
 Assistant location. Add or remove accounts under
-**Settings > Devices & services > VoIP Stack > Add SIP account**. Each account
-is a native HA config subentry; cards select its Device. Names, extensions and
+**Settings > Devices & services > VoIP Stack**. Choose **+ SIP account** to add
+one. Each account is a native HA config subentry; cards select its Device. Names, extensions and
 SIP usernames are dial-plan destinations rather than alternative card
 identifiers.
 
@@ -406,8 +430,8 @@ through **Add SIP trunk** on its integration page:
 | `sip_port` | HA SIP listener port. HA accepts SIP signaling over both UDP and TCP on this port. |
 | `rtp_port` | Base HA RTP UDP port used by browser client media and relays. |
 | `advertise_host` | Optional Contact/SDP host override for routed, VPN, LXC, Docker or multihomed installs. |
-| `trunk_outbound_media_address` | Optional per-trunk IPv4 address announced for audio/video in calls originated through that trunk. Leave empty to retain the HA address. Requires reachable, unchanged RTP/RTCP ports; does not change incoming calls or LAN destinations. |
-| `assist_intents` | Optional Assist intents for call, answer, decline and hangup. See [voice commands and customizable responses](ASSIST_INTENTS.md). |
+| `sip_remote_phones` | **SIP phones over the Internet**. Phones outside your network use the hostname of Home Assistant's external URL, while phones on the LAN keep the local address. Forward the SIP and RTP ports on your router. No ports open automatically. See [the setup steps](ACCOUNTS_AND_CLIENTS.md#sip-phones-over-the-internet). |
+| `assist_intents` | Optional voice commands for calls, voicemail messages, phone availability, Do Not Disturb, queue status, mobile forwarding and phonebook searches. See [voice commands and customizable responses](ASSIST_INTENTS.md). |
 | `assist_endpoint_enabled` | Publish a native HA Assist pipeline as a callable phonebook destination. Disabled by default. |
 | `assist_extension` | Choose an unused extension of 1 to 255 digits for Assist. No extension is reserved. |
 | `assist_pipeline` | HA pipeline ID, or `preferred` to resolve HA's preferred pipeline. The pipeline's existing STT, conversation agent, TTS, language and voice settings are used. |
@@ -441,6 +465,7 @@ The named trunk configuration contains:
 | `trunk_transport` | SIP transport used toward the provider: `udp`, `tcp`, or `tls` for registered trunks. |
 | `trunk_server` | Provider registrar/proxy host. |
 | `trunk_port` | Provider SIP port, normally `5060`. `0` finds the server and port through DNS SRV. |
+| `trunk_local_port` | **Local SIP port** on Home Assistant for a line that registers over UDP. `0` chooses one automatically. Give each line a different free port, such as `5070` or `5072`, when you need a fixed one. See [two lines with the same server](SIP_TRUNK.md#register-two-udp-lines-with-the-same-server). |
 | `trunk_domain` | Optional SIP realm/domain; defaults to `trunk_server`. |
 | `trunk_username` | SIP account user and default incoming Request-URI user. |
 | `trunk_auth_username` | Optional digest auth username when different from `trunk_username`. |
@@ -448,7 +473,7 @@ The named trunk configuration contains:
 | `trunk_register_expires` | REGISTER expiration in seconds. |
 | `trunk_outbound_proxy` | Optional proxy host or `sip:host:port` used as signaling next hop. |
 | `trunk_media_nat` | Outgoing trunk media: `auto` (new default) discovers each actual RTP/RTCP socket's mapped IPv4 destination using HA's STUN servers for public IPv4 peers; `direct` keeps local destinations; `manual` uses the address override below with unchanged ports. Existing saved overrides retain manual behavior. STUN is not ICE or TURN. See [external media](SIP_VIDEO.md#external-media-address-on-a-trunk). |
-| `trunk_outbound_media_address` | Optional advertised IPv4 override, required in `manual` mode. HA must be reachable at this address with the advertised RTP/RTCP ports unchanged. Preserved for existing configurations; update it when the public egress address changes. |
+| `trunk_outbound_media_address` | Optional IPv4 or IPv6 address announced for audio and video on calls placed through this line, required in `manual` mode. HA must be reachable at this address with the advertised RTP/RTCP ports unchanged. Preserved for existing configurations; update it when the public egress address changes. |
 | `trunk_inbound_default_target` | Receiving phone or dial-plan destination selected by name, used when no called destination matches. An Automation contact can supply an explicit spoken menu. |
 | `automation_routing_enabled` | Legacy event-based routing opt-in, disabled by default. Matching native routing triggers activate the bounded decision window themselves. |
 
@@ -477,9 +502,9 @@ event fields; a call can use different receiving and placing lines.
 
 Public occurrence types are:
 
-- `route_requested`, `outgoing_call`, `calling`
+- `automation_requested`, `route_requested`, `outgoing_call`, `calling`
 - `account_offered`, `ringing`, `remote_ringing`, `forwarding`
-- `answered`, `connected`
+- `answered`, `connected`, `picked_up`
 - `calling_timeout_requested`, `ringing_timeout_requested`
 - `dtmf`
 - `ended`, `missed`, `failed`, `state_changed`
@@ -628,7 +653,8 @@ See [service fields](SERVICES.md#voip_stackplay_media) and the
   `greeting_media`, `greeting_text` and `clear_greeting`. Spoken greetings and
   menu prompts use the voicemail voice and language selected in Reconfigure.
   Omitted settings retain their existing values. Enabling a mailbox does not
-  configure a forwarding rule.
+  configure a forwarding rule. Setting `enabled: false` permanently deletes its
+  messages, files, PIN and settings.
 - `voip_stack.send_to_voicemail`: select the receiving phone with `mailbox` and
   optionally set `skip_greeting`. The current native Automation execution
   identifies the call; explicit `call_id` and `expected_generation` are also
@@ -671,7 +697,7 @@ examples and the documented verification scope.
 ## Conversation recording
 
 `voip_stack.start_recording` records the selected phone's established call,
-with an optional `max_seconds` limit (1 through 3600). `voip_stack.stop_recording`
+with an optional `max_seconds` limit (1 through 3600, or `0` for no limit). `voip_stack.stop_recording`
 finishes that recording without hanging up. Both accept `device_id`, optional
 `call_id` and `expected_generation`; native call triggers supply call identity.
 `voip_stack.get_recording` takes `device_id` and `recording_id` and returns the

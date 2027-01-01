@@ -100,9 +100,10 @@ The adoption form asks for its name, MAC, model profile and an optional first SI
 account. Discovery fills the known identity fields. Leave the account empty to
 adopt an unassigned phone, then configure its lines and keys later.
 
-The collapsed **Administration and preferences** section contains area, person, language preferences,
-the management host hint and optional administrative credentials. A person is
-descriptive; it does not grant SIP or queue permissions or affect presence.
+The collapsed **Administration and preferences** section contains the fixed
+hostname or IP address, the login of the phone's own web interface, the area,
+**Follow Home Assistant language** and **Enabled**. A Home Assistant person belongs
+to the SIP account or the contact, not to the handset.
 If the profile cannot represent the HA language, select a supported override.
 
 A physical phone and a SIP account have separate native HA devices. The account
@@ -379,8 +380,8 @@ on multicast `224.0.1.75:5060`. They appear in Home Assistant's **Discovered** l
 with Configure and Ignore. A discovery announcement is an untrusted inventory
 candidate. It does not create accounts, grant permissions, adopt a logical phone
 or expose its configuration before an administrator confirms the binding.
-Home Assistant can also suggest 43 Fanvil, 61 Yealink and 18 Snom models
-from DHCP records. VoIP Stack checks the manufacturer's MAC prefix and the
+Home Assistant can also suggest 62 Fanvil, 72 Yealink and 27 Snom models,
+and the Gigaset A540 IP, from DHCP records. VoIP Stack checks the manufacturer's MAC prefix and the
 model hostname, such as `snomD785_123456`, `SIP-T46U`, `SIP-CP925` or `AX83H`. It checks
 existing DHCP records when discovery starts and new records as HA sees them.
 A later SIP announcement joins the same proposal by MAC. See the model list
@@ -622,9 +623,11 @@ The phone's **Provisioning** sensor follows the current file:
 | `registered` | The file was served and every line is registered on this phone. |
 | `error` | The file could not be prepared or the phone refused the request. The `error` and `apply_error` attributes say which. |
 
-For standby-capable profiles, `waiting_registration` means the phone has
-downloaded the file and the PBX is waiting for a matching SIP registration.
-`registered` means the PBX matched the expected line to the handset. `offline` means there is no longer a unique matching registration.
+The sensor's `apply_status` attribute gives more detail for standby-capable
+profiles. `waiting_registration` means the phone has downloaded the file and the
+PBX is waiting for a matching SIP registration. `registered` means the PBX matched
+the expected line to the handset. `offline` means there is no longer a unique
+matching registration.
 
 Application metadata is separate: `apply_status: requested` means the native request was
 accepted, not that the phone applied the revision. `apply_status: uncertain` means
@@ -656,7 +659,7 @@ Model profiles distinguish imported source from software validation and actual
 protocol or hardware qualification. Generic profile limits describe the subset
 that can be generated, not the manufacturer's hardware maximum.
 
-The four catalog families are Fanvil, Yealink, Snom and Grandstream. Unsupported
+The five catalog families are Fanvil, Yealink, Snom, Grandstream and Gigaset. Unsupported
 source constructs remain listed as imported with a reason, without a usable
 bundle. Imported and derived sources retain their MPL 1.1 license, originals,
 notices and provenance. The integration never downloads or executes PHP, Smarty

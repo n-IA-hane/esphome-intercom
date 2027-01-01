@@ -1,6 +1,6 @@
 # Home Assistant services
 
-For the 2026.12 additions, see [group and queue actions](GROUPS_AND_QUEUES.md#actions)
+For ring groups and queues, see [group and queue actions](GROUPS_AND_QUEUES.md#actions)
 and [paging announcements](PAGING.md). Group declarations, operator login and
 announcement jobs are separate operations; changing one does not unregister a
 phone or change its global autoanswer preference.
@@ -104,19 +104,19 @@ MWI continues to report message counts.
 | Action | Required fields | Behavior |
 | --- | --- | --- |
 | `voip_stack.set_phone_memberships` | `phone`, `field`, `value` | Set `ring_group`, `queues`, `paging_groups` or `conference_group` on the selected phone. `value` accepts existing group names/IDs as CSV text or a list; empty removes memberships. Create new groups with the integration's group editor first. |
-| `voip_stack.set_phone_queues` | `phone`, `queues` | Queue-specific form of the same membership operation. Select existing queues; create a new queue with **Add group** first. |
+| `voip_stack.set_phone_queues` | `phone`, `queues` | Queue-specific form of the same membership operation. Select existing queues; create a new queue with **Add ring group or queue** first. |
 | `voip_stack.set_queue_agent_state` | `queue`, `phone`, `state` | Use `available`, `paused` or `logged_out` without changing membership; optional `reason` records the pause reason until the next state change. |
 | `voip_stack.get_queue_state` | `queue` | Return policy, waiting count and member availability; optional `phone` filters the members. |
 | `voip_stack.get_queue_activity` | `queue` | Read Recorder events with optional `since`, `until`, `limit` and `cursor`. |
 | `voip_stack.get_queue_metrics` | `queue` | Read admission-cohort metrics with optional `since` and `until`. |
-| `voip_stack.configure_queue` | `queue` | Update `enabled`, `max_waiting`, `max_wait`, `ring_timeout`, `no_agent_wait`, `retry_delay`, `wrap_up`, `fallback`, `hold_media`, `strategy`, `agent_order`, `auto_pause_after`, `fallback_full`, `fallback_timeout`, `fallback_no_agents`, `fallback_disabled` or `fallback_removed`. |
+| `voip_stack.configure_queue` | `queue` | Update `enabled`, `max_waiting`, `max_wait`, `ring_timeout`, `no_agent_wait`, `retry_delay`, `wrap_up`, `fallback`, `hold_media`, `strategy`, `agent_order`, `auto_pause_after`, `fallback_full`, `fallback_timeout`, `fallback_no_agents`, `fallback_disabled`, `fallback_removed`, `fallback_join_empty` or `fallback_key`. It also sets who can join and stay (`join_when`, `join_wait`, `join_exclude`, `stay_when`, `stay_exclude`), operator levels (`agent_levels`, `escalate_after`, `skip_empty_levels`), the keypad exit (`exit_key`), caller messages (`announcements`, `announcement_tts`, `announcement_language`, `announcement_interval`) and `waiting_tone`. See [queue examples](GROUPS_AND_QUEUES.md#decide-when-callers-can-enter-and-stay). |
 | `voip_stack.announce` | `targets` and either TTS or media | Supply `message` with `tts_entity_id`, or `media`. Optional `language`, `options`, `answer_timeout`, `timeout` and `wait` control delivery. |
 | `voip_stack.stop_announcement` | `announcement_id` | Stop only that announcement; repeating the request is safe. |
 
 Phone selectors accept a VoIP endpoint identity, device ID or unambiguous name.
 Queue selectors accept a stable group ID, name or extension. Policy and full
 queue inspection require administrative access; phone operations respect its
-existing control permissions. HA stores membership changes even while an ESP
+existing control permissions. Changing `paging_groups` also needs an administrator. HA stores membership changes even while an ESP
 phone is offline; firmware controls are not required to confirm them.
 
 `strategy` accepts `ring_all` (default), `round_robin`, `longest_idle` or
@@ -163,9 +163,9 @@ DND is separate from availability and call state. Each call includes the logical
 `sip_call_id` identifies the SIP dialog, not the call token used by HA actions.
 The mailbox has `enabled`, `waiting`, `new` and `old` fields.
 
-For ordinary automations, use the native **Phone state changed** or **Mailbox
-changed** trigger and the **Phone state**, **Has ringing call** or **Has voicemail**
-condition instead of parsing this response with templates. These features read
+For ordinary automations, use the native **Phone state changed** or **Phone
+mailbox changed** trigger and the **Phone is in state**, **Phone has a ringing
+call** or **Phone has voicemail** condition instead of parsing this response with templates. These features read
 the same backend state used for SIP dialog notifications and the card.
 
 ### `voip_stack.pickup`
@@ -497,8 +497,8 @@ the call is established.
 
 ### `voip_stack.answer`
 
-Answer the pending call on the selected phone. The Device picker supports
-integration-owned SIP accounts and compatible ESPHome mirror phones.
+Answer the pending call on the selected phone. The phone picker lists your
+SIP accounts. In YAML, `device_id` can also name an ESPHome phone.
 
 For a SIP account, answering requires the browser media session that will
 receive the call. Cards and popups supply their own session. Selecting an
@@ -744,8 +744,9 @@ contact editor. Explicit audio choices require the Dahua profile. They do not
 alter registration state or fabricate a User-Agent. See the
 [Dahua setup and comparison guide](DAHUA.md) for direct and trunk examples.
 
-Add or replace one manual central contact. New contacts keep their native
-integration rows. An existing panel contact retains its storage location when
+Add or replace one manual central contact. A new contact starts in the
+[favorites](ACCOUNTS_AND_CLIENTS.md#choose-the-favorites-of-an-account) of every
+SIP account. New contacts keep their native integration rows. An existing panel contact retains its storage location when
 the updated fields are compatible.
 
 Useful fields:
@@ -919,7 +920,9 @@ an account with `replace: true` and no password generates a new password.
 - `password`: optional. If omitted, HA generates one and returns it once in the
   administrator-only action response.
 - `enabled`: default true.
-- `replace`: allow replacing an existing account.
+- `replace`: allow replacing an existing account. Give every field again:
+  an omitted `extension`, `display_name`, `ring_group` or `conference_group` is
+  cleared or reset, and an omitted `password` changes the password.
 - `extension`: optional internal extension. When set, the endpoint can be
   called by name or extension.
 - `ring_group`, `conference_group`, `conference_ring`: group membership.
@@ -929,7 +932,9 @@ password in the response, logs or events.
 
 ### `voip_stack.remove_account`
 
-Remove a local SIP endpoint account and active registration.
+Remove a local SIP endpoint account and active registration. This also
+permanently deletes its voicemail messages and audio files. To keep them, use
+`voip_stack.disable_account`.
 
 ### `voip_stack.enable_account`
 
@@ -1338,9 +1343,10 @@ template or response variable. A pause still returns the existing
 or pressing an explicitly selected end key returns `status: received`.
 An optional HA response variable retains `{status: received|timeout, digits: "..."}`.
 
-The pause restarts after each accepted digit. The total `timeout` still follows
-the saved PBX wait policy unless overridden and includes the first-digit wait;
-incoming digits never extend that deadline.
+The pause restarts after each accepted digit. The total `timeout` includes the
+wait for the first digit, and incoming digits never extend it. When you omit it,
+the action uses **Wait for keypad input** under **Reconfigure > General settings >
+Advanced settings**, initially 10 seconds.
 
 The wait belongs to the current call and accepts digits from the remote party.
 Ending the call cancels playback and input. For a menu that must finish
@@ -1370,9 +1376,14 @@ for a complete script, supported media and cancellation behavior.
 ### `voip_stack.set_voicemail_settings`
 
 Configure a phone's mailbox. Select the phone with the native **Phone** device
-picker (`device_id` in YAML). `enabled` defaults to false for a new mailbox;
-turning it on does not enable call forwarding. Omitted fields retain their
-current values, and renaming the phone preserves the mailbox identity.
+picker (`device_id` in YAML). New SIP accounts start with voicemail on. Turning
+it on does not enable call forwarding. Omitted fields retain their current
+values, and renaming the phone preserves the mailbox identity.
+
+**Turning it off deletes everything.** `enabled: false` permanently removes the
+mailbox messages, files, PIN and settings. Turning it on again creates an empty
+mailbox. To only stop sending calls there, change the forwarding rules of the
+phone instead.
 
 New messages are always saved as Ogg Opus. `audio_format` is still accepted for
 existing automations and no longer has an effect. See
@@ -1408,9 +1419,10 @@ English, Italian, German, Portuguese and Arabic, filtered against the selected e
 supported languages.
 
 Dial `mailbox` or `*97` to access the calling phone's own mailbox without a PIN.
-`mailbox.<phone>` selects another mailbox; `*98` asks for its extension.
-Another mailbox requires its configured PIN. Dial `voicemail.<phone>` or
-`*60<extension>` to leave a message. During access, 1 selects the next message,
+`mailbox+401` opens the mailbox of extension 401 and `*98` asks for the extension.
+Another mailbox requires its configured PIN. Dial `voicemail+401` or `*60401` to
+leave a message there. You can change the star codes under **Reconfigure >
+Function codes**. During access, 1 selects the next message,
 2 deletes the selected message, 3 repeats it, and # ends the call. To select
 message 1 directly, send the DTMF sequence `01#` after answer. The initial 0
 starts message selection and # terminates the number. Any key interrupts the
@@ -1422,12 +1434,11 @@ reflects the same mailbox counts. Removing a phone permanently removes its
 mailbox; temporary disconnection or registration expiry does not.
 
 The SIP account card shows **Voicemail** when the phone has messages. Open it
-to see the caller and reception date. Selecting a row calls `mailbox` from that
-phone and sends the message-selection digits over the ordinary call. **Delete**
-uses the same call and the menu's delete command, waits for confirmation, then
-hangs up. The list remains open. An unrelated active call is never replaced.
-Message selection uses the numbering frozen by that mailbox call, so a newly
-received message cannot shift the selected row to a different recording.
+to see the caller, the time and a preview when a transcript is available. The
+**Listen** triangle calls that message from the same account and brings back the
+call controls. Another active call is never replaced. **Delete** removes the
+message directly, also during another call. See
+[listen and manage messages](VOICEMAIL.md#listen-and-manage-messages).
 
 ### `voip_stack.send_to_voicemail`
 
@@ -1470,6 +1481,11 @@ its recorded format.
 
 `get_voicemail` returns `file_path` and `media_source_id` for the saved message
 in HA's media directory. It creates no copy and does not mark the message read.
+Turn on **Include caller and recording details** (`include_details: true`) to
+also get `caller_name`, `caller_number`, `caller_origin`, `created_at` and
+`duration`. Turn on **Include saved transcript** (`include_transcription: true`)
+to get `transcription_status`, `text` and `language`. It reads the saved text and
+does not start speech recognition.
 The native trigger already supplies these same references in `trigger.voicemail`.
 Deleting a message or its phone removes this same audio file.
 

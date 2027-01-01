@@ -87,17 +87,20 @@ names such as **Call state** use the system language under
 with English menus and Italian entity names. A custom entity name takes
 precedence.
 
-Open the configuration gear beside a **SIP account configuration** to edit the
-account name, extension, SIP credentials and associated physical phones.
+Open the configuration gear beside a **SIP account** to edit the line name,
+extension, SIP credentials and associated physical phones.
 Each physical-phone row shows the phone's name and line, while retaining the
 same saved binding. **Incoming calls**, **Groups and queues**, **Outgoing caller
-ID** and **Account options** start closed. Each incoming-call rule has one menu
-for no rule, voicemail, ending the call or a directory destination.
+ID**, **Account options**, **Favorites** and **Voicemail greeting and access**
+start closed. While you create an account, **Favorites** is already open. Each
+incoming-call rule has one searchable list with no rule, voicemail, ending the
+call, a SIP account, one of the linked contact's numbers or a phonebook entry.
+You can also type a number.
 **Can call external numbers** belongs to **Outgoing caller ID** and applies to
 all clients sharing the account. Audio formats are negotiated automatically
 from each client's capabilities; the account has no codec preference list.
 
-The separate **Physical phone configuration** opens hardware properties,
+The separate **Physical SIP phone** entry opens hardware properties,
 lines and keys. These translated editor types distinguish the two roles;
 changing a display name does not create another account or phone.
 
@@ -243,8 +246,8 @@ A recording can tap the audio without changing what the other phone hears.
 
 ### Choose the card audio codec
 
-Before starting a call, open the gear in the card, then choose **Media
-devices > Audio codec**. The browser remembers the choice alongside its
+Before starting a call, open **Options** on the card and find **Audio codec**
+under **Media devices**. The browser remembers the choice alongside its
 microphone and speaker settings. Cards in the same browser profile share it.
 The setting does not change any SIP phone or ESP account.
 
@@ -446,12 +449,12 @@ dropping about 32 seconds after answer. If the phone supplies a different
 host or port, VoIP Stack follows that change. An explicit SIP proxy route
 still takes precedence.
 
-1. Open the VoIP Stack settings and enable **SIP phones over the Internet**.
+1. Open **Reconfigure > General settings** and enable **SIP phones over the Internet**.
    By default the PBX takes the hostname from the external Home Assistant URL.
    The web port and URL path are ignored. Keep the local advertised address
    reachable on the LAN.
 2. If the external URL points to a web proxy, use **Public address for external
-   SIP phones** under Advanced to enter a DNS name that reaches the SIP router.
+   SIP phones** under **Advanced settings** to enter a DNS name that reaches the SIP router.
    A dynamic DNS name works. For one address family you can also use a public IP literal.
 3. If that hostname resolves to a private address at home, choose a DNS
    server that gives the public answer for this lookup. The other Home
@@ -477,7 +480,7 @@ The Internet provisioning URL downloads phone settings separately.
 
 ### IPv6 for SIP phones
 
-IPv6 support is experimental and disabled by default. Leave **Local IPv6 address for SIP (experimental)** blank in **Advanced** to run IPv4 only.
+IPv6 support is experimental and disabled by default. Leave **Local IPv6 address for SIP (experimental)** blank in **Advanced settings** to run IPv4 only.
 To add IPv6, enter a stable IPv6 address already assigned to the Home Assistant
 host or container, such as `fd12:3456:789a::20`. Omit brackets, port and prefix.
 The host manages addresses through static configuration, SLAAC or DHCPv6.

@@ -174,7 +174,7 @@ their dashboard cards and extensions through this update.
 For an ESP running older firmware, rebuild and upload its current board profile
 with managed registration enabled. Keep the existing ESPHome entry, node
 identity and API credentials. When the ESP reconnects, VoIP Stack provisions
-the account over that connection. Check **Devices and services > VoIP Stack**
+the account over that connection. Check **Settings > Devices & services > VoIP Stack**
 for the SIP account device and verify that its connectivity sensor is connected.
 Removing the ESPHome entry is permanent removal of that phone and revokes its
 managed SIP access.

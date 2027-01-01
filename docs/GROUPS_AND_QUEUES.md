@@ -13,6 +13,10 @@ Choose a name, an optional numeric extension and the member phones. The group
 has its own configuration subentry and service device. Its internal identity
 stays the same when its name or extension changes.
 
+To show the team name with the caller, or to give a ring group or queue its own
+sound, open **Caller display and ringtone** in the same editor. See
+[Caller labels and distinctive ringtones](DISTINCTIVE_RINGING.md).
+
 Use the **Enabled** switch on the service device for a ring group, queue,
 conference group or paging group. Automations can use `switch.turn_on` and
 `switch.turn_off` on that same entity. Editing the members leaves the saved
@@ -35,7 +39,7 @@ declarations retain their 255-byte text limit. These limits apply to HA's saved
 memberships; group membership is no longer declared by ESP firmware.
 
 The central group editor and the fields on individual phones edit the same phone
-declarations. In a queue, **Queue members** is one vertical list: add a phone,
+declarations. In a queue, **Members in order** is one vertical list: add a phone,
 drag its handle to change its order, or remove its row. The list contains both
 the members and their distribution order. HA displays their existing device
 names. A group rename keeps its identity and the agents' existing queue state.
@@ -90,8 +94,9 @@ offline or wrapping-up phone is not eligible merely because its state is
 `available`.
 
 Queue defaults are 10 waiting callers, 60 seconds maximum wait, inherited PBX
-time per ring attempt, 1 second without any available online agents before fallback,
-1 second between retries and no wrap-up delay. Fallback destination and waiting
+time per ring attempt, 1 second between retries and no wrap-up delay. A new queue
+does not wait when no operator is available: **Wait without operators** starts at
+`0`. Fallback destination and waiting
 audio are empty by default. Configure them on the queue device or with
 `voip_stack.configure_queue`.
 
@@ -128,7 +133,8 @@ chosen music until someone answers or the configured waiting limit expires.
 
 The example below shows an alternative for a desk that accepts callers
 even before the first operator signs in. Choose **Always** at entry and
-set **Wait without operators** to the time you want to allow.
+set **Wait without operators**, under **Ringing and timing**, to the time you want
+to allow.
 
 <img src="images/queue-join-stay.png" width="390" alt="Queue limits with Always selected for entry and at least one online, unpaused operator required for callers to keep waiting">
 
@@ -362,7 +368,7 @@ reservation owner:
 - `ordered`: offer in configured order and escalate after an unsuccessful
   attempt.
 
-The queue editor derives membership and order from **Queue members**. The
+The queue editor derives membership and order from **Members in order**. The
 `configure_queue` action retains its `agent_order` field for automations that
 only change priority; it accepts existing members, and unlisted members follow
 in their existing order. Opening an older queue preserves its preferred order

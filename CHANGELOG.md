@@ -51,7 +51,9 @@
 - A desk phone shows favorites and its own keys in one list. Drag, remove or
   add a key there and only that phone changes. **Restore the account's
   favorites** brings them back.
-- The update keeps the favorites and the order that every account had.
+- After an update from 2026.12.2, phones, services and contacts typed by hand
+  are in every list. Contacts from a synced address book or an imported file
+  wait for a star. Until then, find them under **Phonebook**.
 - [Choose who gets a favorite](docs/CONTACT_SOURCES.md#keep-favorites-short)
   or [set the keys of a desk phone](docs/PHONE_PROVISIONING.md#follow-an-accounts-favorites).
 
@@ -127,7 +129,8 @@
   outside its favorites. The choice is saved at once.
 - A rule can now follow any number of the linked contact: mobile, home,
   work, fax or other. Previously only the mobile was accepted. A private number
-  is shown in full only to administrators.
+  is shown in full only to administrators. During a forwarded call, events,
+  sensors, history and the caller's phone show the person's name instead.
 - The account settings offer the same categories. A category left empty now
   explains what is missing instead of refusing the form without a message.
 - **Configure phone routing** accepts an action for every rule, with the new
@@ -148,6 +151,19 @@ frontend resource; an address added by hand carries no version to compare.
 With 900 synced contacts, saving one kept Home Assistant busy for 0.6 to 1
 second. The other contacts are no longer processed again. The same change now
 takes about a third of a second.
+
+### Small fixes in contacts and cards
+
+- A phone that registers no longer clears the destination you chose on a card,
+  interrupts a call that is starting, or closes the phonebook you are reading.
+- Changing the visibility or favorites of many contacts no longer fails with
+  "Contacts changed" because a phone registered in the meantime. Ticked
+  contacts stay ticked when the list is refreshed.
+- One damaged card no longer stops a whole address book from syncing.
+- A contact disabled in an earlier version shows **Enable this contact** in its
+  editor. Before, it could only be deleted and created again.
+- The contact editor explains a missing name, a wrong number or a wrong SIP
+  address in the language of the user.
 
 ### Say "Call the kitchen"
 
@@ -197,6 +213,14 @@ private address it advertised. When an authenticated phone offers the
 usual audio and control port pair, reports follow its verified audio
 address. A matching report from the phone can confirm a translated control
 port. Separate control destinations and provider routes stay unchanged.
+
+### Say why an external call is not allowed
+
+- An account that cannot call external numbers can now be connected to an
+  internal destination instead of hearing an error tone. Choose it in **If an
+  external call is not allowed**: an Automation contact that speaks, a
+  colleague, a group or a voicemail box. Without a choice, nothing changes.
+- [Guide](docs/AUTOMATION_DIALPLAN.md#explain-a-refused-external-call)
 
 ### Smoother audio on ESPHome phones
 
