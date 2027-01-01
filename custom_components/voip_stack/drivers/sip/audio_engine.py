@@ -90,19 +90,19 @@ class AudioEngine:
             self.process = child
             call_progress(_LOGGER, 0, "Audio engine ready | PID %s", child.pid)
 
+    def _ensure_restart(self):
+        if self._restart is None or self._restart.done():
+            self._restart = create_deferred_task(self._recover(), name="voip-audio-restart")
+        return self._restart
+
     async def admit(self):
-        """Share the in-flight restart; never run one restart per waiting caller."""
+        """Bound each INVITE's wait while the engine owns the shared restart."""
         if self.closed or self._incompatible:
             return False
         if self.process is not None and self.process.running:
             return True
-        try:
-            async with asyncio.timeout(2):
-                if self._restart is not None and not self._restart.done():
-                    await asyncio.shield(self._restart)
-                else:
-                    await self.start()
-        except (TimeoutError, RuntimeError, OSError):
+        done, _ = await asyncio.wait((self._ensure_restart(),), timeout=2)
+        if not done:
             _LOGGER.warning("Audio engine unavailable -> SIP 503 | Service unavailable")
             return False
         return not self.closed and self.process is not None and self.process.running
@@ -140,7 +140,7 @@ class AudioEngine:
         if restart:
             if not self._last_failure or now - self._last_failure > 10:
                 call_progress(_LOGGER, 0, "Audio engine lost -> Restarting")
-                self._restart = create_deferred_task(self._recover(), name="voip-audio-restart")
+                self._ensure_restart()
             else:
                 call_progress(_LOGGER, 0, "Audio engine lost again -> Retry on next call")
         self._last_failure = now

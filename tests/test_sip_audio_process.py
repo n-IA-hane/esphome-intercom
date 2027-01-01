@@ -109,6 +109,51 @@ async def test_supervisor_reports_one_restart_then_retries_on_demand(caplog):
     ]
 
 
+@pytest.mark.parametrize("shutdown", [False, True])
+async def test_call_timeout_and_cancellation_leave_startup_owned_by_the_engine(monkeypatch, shutdown):
+    from custom_components.voip_stack.drivers.sip.audio_engine import AudioEngine
+
+    engine = AudioEngine(lambda _: None)
+    receive = audio_process.AudioProcess._receive
+    ready = asyncio.Event()
+    launches = []
+
+    def delay_handshake(child, seq, *packet):
+        if seq == -1:
+            launches.append((child, child.pid, packet))
+            ready.set()
+        else:
+            receive(child, seq, *packet)
+
+    monkeypatch.setattr(audio_process.AudioProcess, "_receive", delay_handshake)
+    first = asyncio.create_task(engine.admit())
+    second = asyncio.create_task(engine.admit())
+    try:
+        await asyncio.sleep(0)
+        second.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await second
+        await asyncio.wait_for(ready.wait(), 5)
+        (child, pid, packet), = launches
+        if shutdown:
+            await engine.close()
+        assert not await asyncio.wait_for(first, 3)
+        if shutdown:
+            assert engine.process is None and not await engine.admit()
+        else:
+            # The first INVITE has expired, but the worker still has time
+            # to finish its own startup and serve the next call.
+            assert child.pid == pid
+            receive(child, -1, *packet)
+            assert await engine.admit()
+            assert engine.process.pid == pid and len(launches) == 1
+            assert await engine.process.request("release", 5) is None
+    finally:
+        await engine.close()
+        await asyncio.gather(first, second, return_exceptions=True)
+    _assert_reaped(pid)
+
+
 async def test_production_worker_starts_handles_release_and_closes(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     events, exits = [], []
