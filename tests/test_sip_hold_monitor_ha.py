@@ -53,23 +53,28 @@ class HoldPeer(Peer):
                 username="bedroom1", password="isolated-test-only", method="REGISTER", uri=uri)
         raise AssertionError("Registration did not complete")
 
-    async def offer(self, listener_port, sequence, direction, *, reject=False):
+    async def offer(self, listener_port, sequence, direction, *, reject=False,
+                    method="INVITE", extra_headers=(), audio_port=None):
         answer = self.answer
         uri = answer.header("To").split("<", 1)[1].split(">", 1)[0]
         port = self.transport.get_extra_info("sockname")[1]
         headers = [(name, answer.header(name)) for name in ("From", "To", "Call-ID")]
         headers += [("Via", f"SIP/2.0/UDP 127.0.0.1:{port};branch=z9hG4bK-hold-{sequence};rport"),
-            ("CSeq", f"{sequence} INVITE"), ("Content-Type", "application/sdp"),
+            ("CSeq", f"{sequence} {method}"), ("Content-Type", "application/sdp"),
             ("Contact", f"<sip:bedroom1@127.0.0.1:{port}>")]
-        body = self.audio_sdp(self.old_port, 20).replace("901 1", f"901 {sequence}").replace("a=sendrecv", f"a={direction}")
+        body = self.audio_sdp(audio_port or self.old_port, 20).replace("901 1", f"901 {sequence}")
+        body = body.replace("a=sendrecv", f"a={direction}")
         if reject:
             body = body.replace("RTP/AVP 8", "RTP/AVP 110").replace("8 PCMA/8000", "110 unsupported/8000")
-        self.transport.sendto(sip.build_request("INVITE", uri, headers, body.encode()), ("127.0.0.1", listener_port))
+        self.transport.sendto(sip.build_request(method, uri, [*headers, *extra_headers], body.encode()),
+            ("127.0.0.1", listener_port))
         async with asyncio.timeout(3):
             while True:
                 response = await self.responses.get()
-                if response.status_code >= 200 and response.header("CSeq") == f"{sequence} INVITE":
+                if response.status_code >= 200 and response.header("CSeq") == f"{sequence} {method}":
                     break
+        if method != "INVITE":
+            return body, response
         ack = [(name, value) for name, value in headers if name not in {"CSeq", "Content-Type"}]
         ack.append(("CSeq", f"{sequence} ACK"))
         self.transport.sendto(sip.build_request("ACK", uri, ack), ("127.0.0.1", listener_port))

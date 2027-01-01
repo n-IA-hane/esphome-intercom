@@ -17,7 +17,7 @@ import logging
 from typing import Protocol, TYPE_CHECKING
 
 from ...core.media.update import MediaUpdateRefusal
-from ...core.sdp import build_answer_directional
+from ...core.sdp import build_answer_directional, constrained_media_direction
 from ...pbx.bridge.media_leg import StaleMediaConnection
 from .dialog_signaling import MediaStrategy
 
@@ -58,19 +58,10 @@ def prepare_port_strategy(
         return True
 
     async def prepare_update(previous, candidate, method, *, local_ip=None):
-        from .media_leg_updates import decline_video_contract, prepare_accepted_leg_update
+        from .media_leg_updates import application_media_contract, decline_video_contract, prepare_accepted_leg_update
         from .sip_local_media import admit_local_offer
         validate()
         session = driver.session
-        # A remote re-offer cannot lift a local participant's hold. Permit
-        # refreshes that preserve the hold direction and keep video inactive.
-        if (method != "LOCAL_OFFER" and any(
-                item.accepted_media is not None and item.accepted_media.local_hold_requested
-                for item in session.legs.values())
-                and (candidate.remote_audio_direction != "inactive"
-                     and not (candidate.remote_audio_direction == "recvonly" and previous.local_audio_direction == "sendonly")
-                     or candidate.video_format is not None and candidate.video_format.direction != "inactive")):
-            return MediaUpdateRefusal.PEER_REFUSED
         if method != "LOCAL_OFFER" and session.video_intent_lock.locked():
             return MediaUpdateRefusal.NEGOTIATION_PENDING
         admission = None if method == "LOCAL_OFFER" else await admit_local_offer(session)
@@ -90,13 +81,18 @@ def prepare_port_strategy(
             accepted = candidate
             endpoints = None
             if method != "LOCAL_OFFER":
+                # RFC 6337 section 5.3: a refresh may offer sendrecv during
+                # our hold. Only the PBX waiting cue may reach the peer.
+                if any(item.accepted_media is not None and item.accepted_media.local_hold_requested
+                       for item in session.legs.values()):
+                    accepted = replace(application_media_contract(candidate, owner),
+                        local_audio_direction=constrained_media_direction(candidate.remote_audio_direction,
+                            allow_send=not candidate.remote_audio_connection_held, allow_receive=False))
                 relation = current_video()
                 if relation is not None:
-                    accepted, endpoints = await relation.admit_remote_video(candidate)
-            # Only a composed document adapter may admit a new video stream
-            # on this audio connection. Other backends retain their own policy.
-            if method != "LOCAL_OFFER" and relation is None and candidate.video_format is not None and owner.video is None:
-                accepted = decline_video_contract(candidate)
+                    accepted, endpoints = await relation.admit_remote_video(accepted)
+                elif accepted.video_format is not None and owner.video is None:
+                    accepted = decline_video_contract(accepted)
             answer = ""
             if local_ip is not None:
                 from .sip_server_state import answered_media_contract
@@ -110,7 +106,7 @@ def prepare_port_strategy(
                     accepted.send_format, accepted.recv_format, recv_formats=accepted.recv_formats,
                     send_formats=accepted.send_formats, remote_sdp=accepted.remote_sdp,
                     audio_rtcp=accepted.audio_rtcp_min_interval > 0,
-                    dtmf_direction=accepted.dtmf_direction, **video)
+                    audio_direction=accepted.local_audio_direction, dtmf_direction=accepted.dtmf_direction, **video)
                 accepted = answered_media_contract(accepted, answer)
             result = await prepare_accepted_leg_update(driver.registry, session.call_id,
                 previous, accepted, validate_owner=current)

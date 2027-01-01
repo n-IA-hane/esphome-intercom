@@ -1,6 +1,7 @@
 """Authenticated document hold keeps the same conversation and both participants."""
 
 import asyncio
+import audioop
 import struct
 
 import pytest
@@ -16,6 +17,8 @@ from tests.test_automation_originate_ha import lab as lab
 from .native_document_test_inputs import connect_pair, drain_tasks, exchange_pcm, register_documents
 
 pytestmark = pytest.mark.ha
+
+_REMOTE_TIMER = (("Supported", "timer"), ("Session-Expires", "90;refresher=uac"))
 
 
 async def hear_waiting_cue(waiting_socket):
@@ -154,6 +157,51 @@ async def test_outgoing_sip_hold_uses_same_dialog_and_rejected_offer_is_inert(la
         await drain_tasks(tasks)
 
 
+async def refresh_held_call(lab, peer, listener, session, port):
+    """Let the caller refresh its timer and move RTP while the card stays on hold."""
+    from custom_components.voip_stack.core import sdp
+    from .native_document_test_inputs import until
+    from .test_sip_hold_monitor_ha import media_socket
+
+    manager = lab.runtime.services.get("udp_listener")
+    dialog = manager.dialog_owner(session.call_id).active_dialogs[session.call_id]
+    audio = session.legs[session.call_id].media.audio
+    assert dialog.session_timer.interval == 90 and not dialog.session_timer.local_refresher
+    before = dialog.session_timer.expiration_notice_at
+    if peer.encoding == "PCMA":
+        _, answer = await peer.offer(listener, 10, "sendrecv", reject=True, extra_headers=_REMOTE_TIMER)
+        assert answer.status_code == 488
+        assert dialog.session_timer.expiration_notice_at == before
+    with media_socket() as moved:
+        target = moved.getsockname()[1]
+        for sequence, method, offered, expected in (
+            (12, "INVITE", "sendrecv", "sendonly"),
+            (13, "UPDATE", "sendonly", "inactive"),
+            (14, "UPDATE", "sendrecv", "sendonly"),
+        ):
+            _, answer = await peer.offer(listener, sequence, offered, method=method,
+                extra_headers=_REMOTE_TIMER, audio_port=target)
+            assert answer.status_code == 200
+            assert answer.header("Session-Expires") == "90;refresher=uac"
+            assert sdp.parse_sdp(answer.body)["direction"] == expected
+            assert sdp.parse_sdp(answer.body)["media_port"] == audio.local_port
+            await until(lambda: dialog.session_timer.expiration_notice_at > before)
+            before = dialog.session_timer.expiration_notice_at
+            assert dialog.invite.local_audio_direction == expected
+            assert dialog.invite.remote_rtp_port == audio.contract.remote_rtp_port == target
+            assert not audio.can_receive
+            assert _account_state(lab.hass, "desk")["local_held"]
+            assert not port.can_send and not port.can_receive
+            assert not port.document.send(bytes(port.input_format.nominal_frame_bytes))
+        decode = audioop.alaw2lin if peer.payload_type == 8 else audioop.ulaw2lin
+        async with asyncio.timeout(2):
+            while True:
+                packet = rtp.parse_packet(await lab.hass.loop.sock_recv(moved, 4096))
+                samples = struct.unpack(f"<{len(packet.payload)}h", decode(packet.payload, 2))
+                if 1800 <= max(samples) <= 2100 and min(samples) < -1800:
+                    break
+
+
 @pytest.mark.parametrize("audio_after_answer", [False, True])
 @pytest.mark.parametrize("hold_answer,profile", [
     ("inactive", "RTP/AVP"), ("recvonly", "RTP/AVP"), ("sendrecv", "RTP/AVP"), ("sendrecv", "RTP/AVPF"),
@@ -249,7 +297,7 @@ async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(
         state = _account_state(lab.hass, "desk")
         assert not state["can_resume"] and not state["can_hold"] and not state["local_held"]
         await hear_waiting_cue(document.socket)
-        _, answer = await peer.offer(listener, 4, "sendrecv")
+        _, answer = await peer.offer(listener, 4, "sendrecv", extra_headers=_REMOTE_TIMER)
         assert answer.status_code == 200
         for action, direction in (("hold", "sendonly"), ("resume", "sendrecv")):
             await lab.hass.services.async_call("voip_stack", action, {"device_id": phone.device_id},
@@ -269,8 +317,9 @@ async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(
                 port = document_audio_port(find_document_participant(session, "desk"))
                 assert not port.can_send and not port.can_receive
                 assert not port.document.send(bytes(port.input_format.nominal_frame_bytes))
-                _, answer = await peer.offer(listener, 12, "sendrecv")
-                assert answer.status_code == 488
+                await refresh_held_call(lab, peer, listener, session, port)
+            else:
+                assert port.can_send and port.can_receive
     finally:
         for unsubscribe in stream.subscriptions.values():
             unsubscribe()
@@ -280,6 +329,38 @@ async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(
         transport.close()
         sock.close()
         await drain_tasks(tasks)
+
+
+@pytest.mark.parametrize("role", ["UAC", "UAS"])
+async def test_remote_video_refresh_keeps_the_document_private_until_resume(lab, monkeypatch, hass_admin_user, role):
+    from custom_components.voip_stack.core import sdp
+    from .retained_video_peer import retained_document_call, remote_video_offer
+    from .test_bridge_video_framerate_wire_ha import _jpeg_frame
+    from .test_retained_browser_video_handoff_ha import verify_browser_picture, verify_remote_picture
+
+    async with retained_document_call(lab, monkeypatch, hass_admin_user, role=role) as state:
+        data = {"device_id": state.endpoint.device_id, "call_id": state.call_id,
+                "media_client_id": state.document_id}
+        session = lab.calls.get_session(state.call_id)
+        leg = find_document_participant(session, state.endpoint.endpoint_id)
+        await verify_browser_picture(state)
+        await verify_remote_picture(state)
+        await lab.hass.services.async_call("voip_stack", "hold", data, blocking=True, context=state.context)
+        response = await remote_video_offer(state, monkeypatch, enabled=True, sequence=57)
+        assert response.status_code == 200
+        assert sdp.parse_sdp(response.body)["direction"] == "sendonly"
+        video = sdp.parse_video_sdp(response.body)
+        assert video["media_port"] == state.source_leg.media.video.local_port > 0
+        assert video["direction"] == state.video.port.direction == "inactive"
+        frame = struct.pack("!BBI", 1, 1, 90000) + await _jpeg_frame((8, 8))
+        assert state.video.port.document.current
+        assert not state.video.port.document.send(frame)
+        assert not state.video.port.emit(frame)
+        assert leg.accepted_media.local_hold_requested
+        assert not document_audio_port(leg).can_send and not document_audio_port(leg).can_receive
+        await lab.hass.services.async_call("voip_stack", "resume", data, blocking=True, context=state.context)
+        await verify_browser_picture(state)
+        await verify_remote_picture(state)
 
 
 @pytest.mark.parametrize("echo_sendrecv", [False, True])
