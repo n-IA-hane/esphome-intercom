@@ -17,6 +17,7 @@ def test_generic_mapping_preferences_reproduce_the_contact_adapter_wire_contract
         optional_mappings=(("PCM", 16000, 1),),
         payload_preferences=((("PCM", 16000, 1), 97),),
         answer_order=AnswerOrder.PEER_IF_UNCONFIGURED,
+        match_received_codec=True,
     )
     contact = resolve_peer_media_profile({"user_agent": "Dahua UAC/1.0"})
     plans = [negotiator.create_offer(HA_TRUNK_AUDIO_FORMATS, HA_TRUNK_AUDIO_FORMATS,

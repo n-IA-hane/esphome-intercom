@@ -7,6 +7,7 @@ from custom_components.voip_stack.pbx.call.pending_route import PendingRoute
 import asyncio
 
 import pytest
+from homeassistant.core import callback
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.voip_stack.pbx.call.phases import LegKind
@@ -348,7 +349,7 @@ async def projection(hass):
     registry.bind_termination_observer(lambda session, intent: project_session_termination(hass, session, intent))
     bind_state_publisher(hass, registry)
     events = []
-    unsub = hass.bus.async_listen(CALL_EVENT, lambda event: events.append(event.data))
+    unsub = hass.bus.async_listen(CALL_EVENT, callback(lambda event: events.append(event.data)))
     try:
         yield runtime, events
     finally:
@@ -370,7 +371,7 @@ async def test_local_terminal_has_one_cause_and_opposite_participant_actors(
     runtime, events, tasks = lab.runtime, [], []
     records = []
     unsubscribe_records = lab.calls.subscribe_committed(records.append)
-    unsub = hass.bus.async_listen(CALL_EVENT, lambda event: events.append(event.data))
+    unsub = hass.bus.async_listen(CALL_EVENT, callback(lambda event: events.append(event.data)))
     try:
         session, _document, command = await begin_call(lab, phones[0], phones[1].name,
             "office-tab", context, tasks, receive_video=False)
