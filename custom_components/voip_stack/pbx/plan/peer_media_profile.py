@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ...core.codec_capabilities import supports_dahua_pcm
 from ...core.media.capability import AnswerOrder, MediaCompatibility
@@ -39,7 +39,8 @@ class PeerMediaProfile:
 
     @property
     def audio_compatibility(self) -> MediaCompatibility:
-        return legacy_pcm_compatibility(self.include_dahua_pcm)
+        return replace(legacy_pcm_compatibility(self.include_dahua_pcm),
+                       match_received_codec=self.match_received_codec)
 
 
 def resolve_peer_media_profile(
@@ -59,8 +60,11 @@ def resolve_peer_media_profile(
     legacy = configured and user_agent_override is None and not user_agent
     is_dahua = explicit or detected or legacy
     choice = media.dahua_audio
-    include_pcm = choice in {"pcm", "symmetric"} or (choice == "auto" and detected)
-    return PeerMediaProfile(is_dahua, include_pcm, explicit, is_dahua and choice == "symmetric")
+    automatic = choice == "auto" and detected
+    include_pcm = choice in {"pcm", "symmetric"} or automatic
+    # A VTO lists PCMU first, speaks PCM/16000 and plays only the codec it speaks.
+    return PeerMediaProfile(is_dahua, include_pcm, explicit,
+                            is_dahua and choice == "symmetric" or automatic)
 
 
 def peer_video_codec(peer: Peer | None, entry: RosterEntry | None = None) -> str | None:

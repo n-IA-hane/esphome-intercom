@@ -9,15 +9,25 @@ is off. See [direct video and conversion](SIP_VIDEO.md#direct-media-and-conversi
 
 For a door station configured to register with VoIP Stack, retain its existing
 SIP account. The registrar identifies a `Dahua UAC/...` User-Agent automatically.
-Calling that registered contact keeps its current audio offer, including
-Dahua PCM/16000 where detected. Enable SIP video and leave **Send camera** off
-when the browser should only receive the door station's image.
+Enable SIP video and leave **Send camera** off when the browser should only
+receive the door station's image.
 
-The DHI-VTO2211G-WP reporter confirmed received H.264 and bidirectional audio
-for incoming calls. For outgoing calls to the automatically registered contact,
-received audio is fixed but speech at the VTO remains under investigation.
-The available SIP/media logs do not prove what its decoder does with the
-outgoing PCMU. The comparison procedure below isolates the audio offer.
+These stations can list PCMU first and then speak PCM/16000. VoIP Stack answers
+in the codec the station is heard using, when both sides negotiated it. This
+applies to calls from the door and to calls toward its registered account. No
+setting is required.
+
+What was measured on real devices:
+
+| Model | Call | VoIP Stack sent | Heard at the door |
+| --- | --- | --- | --- |
+| VTO2211G-WP | From the door | PCM/16000 | Yes |
+| VTO2211G-WP | To the registered account | PCMU | No |
+| VTO4202F-P-S2 | From the door | PCMU | No |
+| VTO4202F-P-S2 | From the door, with the codec followed | PCM/16000 | Yes |
+
+Calls toward the registered account now follow the codec too. This was verified
+with a software station that reproduces the reported offer, not yet on a VTO.
 
 ## Static door station with its own SIP server
 
@@ -80,7 +90,7 @@ and codec policy. Check that the trunk allows H.264 before testing video.
 
 | GUI choice | Action value | What is offered |
 | --- | --- | --- |
-| Auto by User-Agent | `auto` | Keep existing detection. A real Dahua User-Agent enables PCM; without one, use standard SIP codecs. |
+| Auto by User-Agent | `auto` | A real Dahua User-Agent enables PCM and matches transmission to the codec the station speaks. Without one, use standard SIP codecs. |
 | Standard SIP codecs | `standard` | Offer standard codecs, excluding proprietary Dahua PCM. |
 | Standard + Dahua PCM | `pcm` | Add PCM/16000 to the standard offer without requiring a User-Agent. |
 | Dahua PCM, match received codec | `symmetric` | Offer PCM, then match transmission to a valid received codec when it is also negotiated for TX. |
@@ -98,11 +108,12 @@ change the offer without overriding the initial transmit selection from the
 answer. `symmetric` additionally follows the codec of validated incoming audio,
 using the transmit payload mapping from the answer. It never copies an incoming
 payload number blindly. HA keeps the browser/application PCM contract stable
-and converts audio before encoding if required. Other peer profiles and the
-Auto default keep their existing transmit policy.
+and converts audio before encoding if required. **Auto** does the same for a
+station identified by its Dahua User-Agent. Other phones keep the codec chosen
+by the negotiation.
 Returning both settings to Auto removes the overrides.
 
-To compare the automatic-contact problem without modifying that registration:
+To compare audio offers without modifying the station's registration:
 
 1. Copy its active SIP URI exactly, including port and transport.
 2. Create two ordinary contacts with different names and that same URI.
@@ -124,10 +135,10 @@ settings select offers when HA originates a call to the contact.
 
 ## Test matching the received codec
 
-For the registered-target case where the VTO sends PCM but does not reproduce
-HA's PCMU, create a separate contact with the same active SIP URI and choose
-**Dahua PCM, match received codec**. This tests Asterisk-style symmetric codec
-selection without changing the original registration or every trunk destination.
+A registered station identified by its User-Agent already matches the received
+codec. For a static contact without that identity, create a separate contact
+with the active SIP URI and choose **Dahua PCM, match received codec**. This
+applies Asterisk-style symmetric codec selection to that contact only.
 
 ```yaml
 action: voip_stack.add_contact
@@ -151,9 +162,8 @@ duration must remain compatible with the current send cadence.
 
 Compare this contact with the standard and PCM-offer-only contacts. Please
 report which side hears speech, hangup from the VTO and an immediate second
-call. The symmetric mode is implemented and tested on software peers, but
-physical Dahua confirmation is still required. It is a compatibility policy,
-not a claim that the firmware requires symmetric audio.
+call. This contact option is tested on software peers and still needs physical
+confirmation.
 
 ## Verification and remaining hardware checks
 

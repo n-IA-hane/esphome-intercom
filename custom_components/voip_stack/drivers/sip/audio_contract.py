@@ -73,6 +73,7 @@ def audio_contract_from_negotiated(
         recv_format=source.recv_format,
         recv_formats=source.recv_formats,
         send_formats=source.send_formats,
+        match_received_codec=source.match_received_codec,
         local_audio_direction=source.local_audio_direction,
         remote_audio_connection_held=source.remote_audio_connection_held,
         remote_sdp=source.remote_sdp,

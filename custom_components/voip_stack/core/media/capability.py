@@ -68,3 +68,5 @@ class MediaCompatibility:
     payload_preferences: tuple[tuple[RtpMapping, int], ...] = ()
     answer_order: AnswerOrder = AnswerOrder.COMMON
     audio_preference: DirectionalAudioPreference | None = None
+    # Transmit in the negotiated codec that the peer is heard using.
+    match_received_codec: bool = False

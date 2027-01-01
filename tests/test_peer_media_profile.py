@@ -66,9 +66,15 @@ async def test_client_wire_offer_explicit_pcm_without_forging_identity(user_agen
         transport.close()
 
 
-def test_symmetric_audio_is_explicit_and_scoped_to_dahua():
+def test_codec_following_is_scoped_to_a_detected_or_explicitly_symmetric_dahua():
     profile = resolve({"sip_profile": "dahua", "dahua_audio": "symmetric"})
     assert profile.is_dahua and profile.include_dahua_pcm and profile.match_received_codec
     assert not resolve({"sip_profile": "dahua", "dahua_audio": "pcm"}).match_received_codec
-    assert not resolve({"user_agent": "Dahua UAC/1.0"}).match_received_codec
+    # Two VTO models on real hardware stayed silent while HA sent PCMU and they
+    # spoke PCM/16000, and were heard both ways once HA sent PCM (115, 206).
+    assert resolve({"user_agent": "Dahua UAC/1.0"}).match_received_codec
+    assert resolve({"user_agent": "Dahua UAC/1.0"}).audio_compatibility.match_received_codec
+    assert not resolve({"sip_profile": "dahua", "dahua_audio": "standard",
+                        "user_agent": "Dahua UAC/1.0"}).match_received_codec
+    assert not resolve({"user_agent": "Zoiper"}).match_received_codec
     assert not resolve({}).match_received_codec

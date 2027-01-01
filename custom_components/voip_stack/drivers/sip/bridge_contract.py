@@ -96,6 +96,7 @@ def invite_rtp_peer(
         rtp_format=invite.recv_format,
         inbound_rtp_formats=tuple(getattr(invite, "recv_formats", ())),
         outbound_rtp_formats=tuple(invite.send_formats),
+        match_received_codec=invite.match_received_codec,
         send_payload_type=invite.send_format.payload_type,
         send_audio_format=invite.send_format.audio_format,
         send_rtp_format=invite.send_format,

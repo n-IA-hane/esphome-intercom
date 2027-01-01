@@ -276,6 +276,11 @@ leaves the dashboard on the contact list.
 
 ### Keep the doorbell reachable
 
+- You can be heard at Dahua door stations that list PCMU but speak PCM/16000,
+  when they call and when you call their registered account. VoIP Stack now
+  answers in the codec the station uses. No setting is required.
+  [Guide](docs/DAHUA.md#dahua-registered-with-home-assistant)
+
 **Select inbound call destination** can send a caller straight to a mailbox
 or use it if the selected phone is offline. When equally ranked automations
 choose conflicting routes, Repairs lists the identified automations.

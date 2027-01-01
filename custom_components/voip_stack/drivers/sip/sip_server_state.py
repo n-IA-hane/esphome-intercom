@@ -170,6 +170,10 @@ class SipInvite:
     def selected_format(self) -> sdp.RtpPcmFormat:
         return self.recv_format
 
+    @property
+    def match_received_codec(self) -> bool:
+        return self.audio_compatibility is not None and self.audio_compatibility.match_received_codec
+
     def _events(self) -> sdp.RtpDtmfDirection | None:
         return self.dtmf_direction
 
