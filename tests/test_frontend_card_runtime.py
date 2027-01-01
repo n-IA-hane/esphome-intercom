@@ -480,7 +480,7 @@ function elements() {{
     "outdated", "prevBtn", "ringtoneCheckbox", "ringtoneRow", "runtimeControls",
     "microphoneAntiAliasCheckbox", "microphoneAntiAliasRow",
     "settingsBtn", "settingsPanel", "accountGroupsPanel", "stats",
-    "favoriteButtons", "statusIndicator", "statusReason", "statusRow", "statusText", "videoCameraCheckbox",
+    "favoriteButtons", "statusIndicator", "statusNumber", "statusReason", "statusRow", "statusText", "videoCameraCheckbox",
     "videoCameraRow", "videoCanvas", "nativeCameraHost", "videoShade",
   ];
   const result = Object.fromEntries(names.map((name) => [name, new FakeElement()]));

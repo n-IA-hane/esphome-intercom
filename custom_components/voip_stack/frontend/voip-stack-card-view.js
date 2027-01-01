@@ -1202,8 +1202,13 @@ export function buildMainCardSkeleton(cardVersion) {
       .compact-phone:not(.video-active) .voip-button:not(.answer, .decline, .hangup),
       .compact-phone:not(.video-active) .hangup-pulse { display: none; }
       .compact-phone > .favorite-buttons, .compact-phone > :is(.status-reason, .error, .outdated) { flex: 1 0 100%; }
+      .compact-phone:not(.video-active) > .status:not(.ready) { display: flex; align-items: center; gap: 10px; }
       .compact-phone > .status { flex: 1 1 130px; min-width: 0; text-align: start; font-size: 1em;
         color: var(--primary-text-color); overflow-wrap: anywhere; }
+      .compact-phone .status-line { min-width: 0; }
+      .compact-phone .status-number:not([hidden]) {
+        display: block; text-align: center; font-size: .85em; color: var(--secondary-text-color);
+      }
       .compact-phone > .status-reason { order: 2; margin: 0; padding: 0; text-align: start; }
       .compact-phone.calls-idle > .button-container, .compact-phone > .status.ready { display: none; }
       .compact-phone:not(.video-active) > .button-container {
@@ -1216,7 +1221,7 @@ export function buildMainCardSkeleton(cardVersion) {
       .compact-phone:not(.video-active) .voip-button.hangup { background: #f44336; }
       .compact-phone.layout-narrow:not(.video-active) > .button-container { flex: 1 0 100%; }
       .compact-phone.layout-narrow:not(.video-active) .voip-button { flex: 1 1 auto; }
-      .compact-phone > .status > .call-photo { width: 40px; height: 40px; margin-inline-end: 10px; vertical-align: middle; }
+      .compact-phone > .status > .call-photo { flex: none; width: 40px; height: 40px; }
       .compact-phone > .favorite-buttons:not([hidden]) {
         display: grid; grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr)); gap: 8px;
         color: var(--secondary-text-color);
@@ -1467,16 +1472,23 @@ export function buildMainCardSkeleton(cardVersion) {
     statusRow.setAttribute("aria-live", "polite");
     const statusIndicator = document.createElement("span");
     statusIndicator.className = "status-indicator idle";
-    statusRow.appendChild(statusIndicator);
+    const statusLine = document.createElement("span");
+    statusLine.className = "status-line";
+    statusRow.appendChild(statusLine);
+    statusLine.appendChild(statusIndicator);
     const videoOfferIcon = document.createElement("ha-icon");
     videoOfferIcon.className = "video-offer-icon";
     videoOfferIcon.setAttribute("icon", "mdi:video");
     videoOfferIcon.setAttribute("aria-hidden", "true");
     videoOfferIcon.hidden = true;
-    statusRow.appendChild(videoOfferIcon);
-    statusRow.appendChild(document.createTextNode(" "));
+    statusLine.appendChild(videoOfferIcon);
+    statusLine.appendChild(document.createTextNode(" "));
     const statusText = document.createTextNode("");
-    statusRow.appendChild(statusText);
+    statusLine.appendChild(statusText);
+    const statusNumber = document.createElement("span");
+    statusNumber.className = "status-number";
+    statusNumber.hidden = true;
+    statusLine.appendChild(statusNumber);
     card.appendChild(statusRow);
 
     const statusReason = document.createElement("div");
@@ -1872,7 +1884,7 @@ export function buildMainCardSkeleton(cardVersion) {
       destRow, destValueWrap, destLabel, destValue, destSelect, prevBtn, nextBtn, offlinePanel,
       keypadPanel, keypadInput, keypadKeys, keypadGrid,
       statusRow, renderCallPhoto, answerBtn, declineBtn, hangupBtn, hangupState, hangupPeer, hangupStats, hangupDuration, callBtn, placeholderBtn,
-      statusIndicator, statusText, statusReason, videoOfferIcon, browserVideoHint,
+      statusIndicator, statusText, statusNumber, statusReason, videoOfferIcon, browserVideoHint,
       audioCallSummary, audioCallDuration, microphoneBtn, microphoneLabel, microphoneIcon, holdBtn, holdIcon, holdLabel,
       transferLabel: transferBtn.querySelector(".settings-label"),
       runtimeControls, keypadBtn, keypadLabel, keypadIcon, settingsBtn, settingsPanel, popupSettings, voicemailBtn, voicemailCount, voicemailPanel, parkBtn, transferBtn, transferHangupBtn, parkingNotice, phoneActivity, recordBtn,

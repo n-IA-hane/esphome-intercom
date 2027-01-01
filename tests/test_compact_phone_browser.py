@@ -55,6 +55,29 @@ def test_a_call_replaces_the_favorites_with_its_own_commands(card_page):
     assert card_page.evaluate(VISIBLE) == ["Chiama Raven 102"]
 
 
+@pytest.mark.parametrize(("width", "name"), [(408, "Raven"), (260, "Raven"), (408, "Riverside Plumbing and Heating")])
+def test_the_callers_number_sits_centred_under_the_name(card_page, width, name):
+    card_page.set_viewport_size({"width": 500, "height": 700})
+    favorites(card_page, ["raven", "Raven", "102"])
+    card_page.evaluate("width => { card.style.width = width + 'px' }", width)
+    state(card_page, state="ringing", call_id="a", caller=name, caller_number="102", direction="incoming")
+    card_page.wait_for_timeout(60)
+    line, number, height = card_page.evaluate("""() => {
+      const box = name => card.shadowRoot.querySelector(name).getBoundingClientRect();
+      const range = document.createRange(), item = card.shadowRoot.querySelector('.status-number');
+      range.selectNodeContents(item);
+      const text = range.getBoundingClientRect(), line = box('.status-line');
+      return [line.x + line.width / 2, [text.x + text.width / 2, item.innerText, text.bottom <= line.bottom + 1],
+              card.getBoundingClientRect().height];
+    }""")
+    assert number[1:] == ["102", True] and abs(number[0] - line) < 1
+    assert card_page.locator("voip-stack-card .status-reason").is_hidden()
+    if (width, name) == (408, "Raven"):
+        assert height < 70
+    state(card_page, state="ringing", call_id="b", caller="102", caller_number="102", direction="incoming")
+    assert card_page.locator("voip-stack-card .status-number").is_hidden()
+
+
 def test_two_numbers_of_one_person_show_their_number(card_page):
     favorites(card_page, ["a", "Raven", "102"], ["b", "Raven", "+39 055 5550142"], ["c", "Mina", "103"])
     shown = [text.split() for text in card_page.locator("voip-stack-card .favorite-buttons > button").all_inner_texts()]

@@ -2445,11 +2445,14 @@ class VoipStackCard extends HTMLElement {
     if (els.videoOfferIcon) els.videoOfferIcon.hidden = !videoOffer;
     els.statusText.textContent = videoOffer
       ? [this._t("Incoming video call"), caller].filter(Boolean).join(" · ") : this._t(statusText);
-    const number = showAnswer && accountMode && this._accountSnapshot?.caller_number;
+    const callerNumber = showAnswer && accountMode && this._accountSnapshot?.caller_number;
+    const number = callerNumber !== caller && callerNumber || "";
+    els.statusNumber.textContent = compact ? number : "";
+    els.statusNumber.hidden = !els.statusNumber.textContent;
     // The hangup reason belongs to the completed conversation, not the missed caller.
     els.statusReason.textContent = missed && this._accountSnapshot.state === "idle"
       ? callNotice
-      : [number !== caller && number, callNotice, this._t(statusReason)].filter(Boolean).join(" · ");
+      : [!compact && number, callNotice, this._t(statusReason)].filter(Boolean).join(" · ");
     els.statusReason.hidden = !els.statusReason.textContent;
 
     // Reuse the normal Options surface during calls. The same control moves

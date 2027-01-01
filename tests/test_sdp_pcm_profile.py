@@ -656,7 +656,7 @@ class SdpPcmProfileTest(unittest.TestCase):
 
         base = ("v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\n"
                 "m=audio 4000 RTP/AVP 0\r\n")
-        for direction, expected in (("sendonly", "recvonly"), ("inactive", "inactive")):
+        for direction, expected in (("sendonly", "recvonly"), ("recvonly", "sendonly"), ("inactive", "inactive")):
             offer = base + f"a={direction}\r\n"
             for echo in ("", "a=sendrecv\r\n"):
                 original = sip.SipMessage(headers=(("Content-Type", "application/sdp"),),
@@ -667,7 +667,7 @@ class SdpPcmProfileTest(unittest.TestCase):
                 self.assertEqual(sdp.parse_sdp(answer.body)["direction"], expected)
                 sdp.validate_sdp_answer(offer, answer.body)
                 self.assertEqual(original.body, (base + echo).encode())
-                self.assertIs(local_hold_answer(base + "a=recvonly\r\n", original), original)
+                self.assertIs(local_hold_answer(base + "a=sendrecv\r\n", original), original)
 
     def test_pcmu_avpf_preserves_profile_rtcp_and_declines_feedback(self) -> None:
         from custom_components.voip_stack.drivers.sip.audio_rtcp import remote_audio_rtcp_fields
