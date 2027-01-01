@@ -109,8 +109,10 @@
 
 - When the first caller leaves a queue, the next caller can reach a free
   operator even while the first caller's fallback phone is still ringing.
+  A caller who hangs up during the exit message is now recorded as a hangup.
 - A call placed on hold from the card stays connected when the other phone
-  renews the session. Audio and video stay on hold until you resume.
+  or VoIP Stack renews the session. Audio and video stay on hold until you
+  resume.
 - If a local mailbox answers an automation call, asking a question or waiting
   for a digit now returns without a reply. The automation can still leave a
   message or try the next person.
@@ -118,8 +120,8 @@
   automation listening to the call event from routing it.
 - If restarting the audio process takes longer than the first caller can
   wait, startup continues so the next call can connect.
-- Diagnostic downloads now hide incoming number ranges, routing destinations,
-  caller identities and receptionist greetings.
+- Diagnostic downloads now hide incoming number ranges, routing and fallback
+  destinations, caller identities, receptionist greetings and queue messages.
 - **Wait without operators** now also counts while the queue greeting plays. A
   long greeting could let the total wait expire first and skip the destination
   you chose for a queue without operators.

@@ -877,9 +877,8 @@ edit the trunk's **Incoming calls > Called number source**. A provider might
 put the public number in the **To** field while sending the same SIP username
 for every call. Ask the provider which field it supplies.
 
-Once the numbers are distinct, enable **Let automations route incoming calls**
-and use the **VoIP call destination requested** trigger to send one number to Support and the
-other to Office. Leave a default destination for unmatched calls. Use
+Once the numbers are distinct, use the **VoIP call destination requested**
+trigger to send one number to Support and the other to Office. Leave a default destination for unmatched calls. Use
 [the incoming number walkthrough](INBOUND_NUMBERS.md) for number blocks,
 prefix changes and a complete example.
 

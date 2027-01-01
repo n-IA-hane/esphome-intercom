@@ -56,7 +56,6 @@ The resolver returns one of these route actions:
 
 - `direct`: the caller can call the target URI directly.
 - `forward`: HA originates a SIP call to the resolved target and manages state.
-- `bridge`: HA anchors signaling/media between source and destination.
 - `answer_ha`: the target is the SIP account.
 - `group`: the target is a ring group or conference group.
 - `trunk`: the target is routed through the configured SIP trunk.

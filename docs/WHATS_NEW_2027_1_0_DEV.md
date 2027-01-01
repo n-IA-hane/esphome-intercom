@@ -177,6 +177,19 @@ Updating keeps the favorites and the order that every account had.
 [Choose who starts with a star](CONTACT_SOURCES.md#who-starts-with-a-star) ·
 [Set the keys of one phone](PHONE_PROVISIONING.md#change-the-keys-of-one-phone)
 
+## A phone card the size of one row
+
+In the SIP account card settings, turn on **Compact version**. While nobody is
+calling, the card only shows your favorites. One tap calls.
+
+<img src="images/phone-cards/compact-idle.png" width="390" alt="Compact card with four favorites, Raven with her photo, Kitchen, Workshop and Front door">
+
+During a call, one row shows who it is and the buttons you can use.
+
+<img src="images/phone-cards/compact-incoming.png" width="390" alt="Compact card with Raven calling, Answer and Decline">
+
+[Show it only during a call, or start calls from your own buttons](USER_GUIDE.md#use-a-smaller-phone-card).
+
 ## Give your desk phone a voicemail key
 
 `mailbox+201` plays messages for extension 201 after you enter its PIN from
@@ -201,6 +214,13 @@ voicemail. You can also type a number or a SIP address.
 
 Each choice is saved at once. The cross removes the rule.
 [Set up forwarding](PHONE_ROUTING.md)
+
+### Say why a phone cannot call outside
+
+The hallway phone can only call inside the house. Choose what it does with an
+external number in **If an external call is not allowed**. An automation can
+say so in words, or the call can go to a colleague.
+[Set it up](AUTOMATION_DIALPLAN.md#explain-a-refused-external-call).
 
 ## Send missed calls to a mobile
 
