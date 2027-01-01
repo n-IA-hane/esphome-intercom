@@ -296,6 +296,7 @@ const context = vm.createContext({{
   __cardView: {{
     buildMainCardSkeleton() {{}},
     buildUnconfiguredCardSkeleton() {{}},
+    destinationPhoto: url => url || "",
   }},
   EventTarget,
   Event,
@@ -479,7 +480,7 @@ function elements() {{
     "outdated", "prevBtn", "ringtoneCheckbox", "ringtoneRow", "runtimeControls",
     "microphoneAntiAliasCheckbox", "microphoneAntiAliasRow",
     "settingsBtn", "settingsPanel", "accountGroupsPanel", "stats",
-    "statusIndicator", "statusReason", "statusText", "videoCameraCheckbox",
+    "favoriteButtons", "statusIndicator", "statusReason", "statusRow", "statusText", "videoCameraCheckbox",
     "videoCameraRow", "videoCanvas", "nativeCameraHost", "videoShade",
   ];
   const result = Object.fromEntries(names.map((name) => [name, new FakeElement()]));

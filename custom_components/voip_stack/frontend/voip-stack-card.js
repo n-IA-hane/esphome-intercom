@@ -64,7 +64,7 @@ const [
     terminalPeerLabel, voicemailLabel,
   },
   { buildMainCardSkeleton, buildUnconfiguredCardSkeleton, buildMailboxList, buildMailboxReader, renderMailboxIndicator,
-    destinationPortraits, destinationPhoto, dashboardIconFor, decorateDestination },
+    destinationPortraits, destinationPhoto, dashboardIconFor, decorateDestination, renderFavoriteButtons },
   { AccountDirectory, openPhonebook, stillListed, dialableExtension, renderQuickContacts },
   { RouteFields },
 ] = await Promise.all([
@@ -1831,7 +1831,7 @@ class VoipStackCard extends HTMLElement {
   _targetFromRosterEntry(entry) {
     const target = targetFromRosterEntry(entry);
     const phone = voipStackEngine.phoneStateFor(target.endpoint_id, target.device_id);
-    if (destinationPortraits) target.portrait = destinationPhoto(this._favoritePhotos?.get(entry.id) || phone?.photo);
+    target.portrait = destinationPhoto(this._favoritePhotos?.get(entry.id) || phone?.photo);
     return { ...target, availability: phone?.availability || entry.metadata?.availability || "", state: phone?.state || "" };
   }
 
@@ -2413,7 +2413,8 @@ class VoipStackCard extends HTMLElement {
     const missed = accountMode ? this._busyNotice() : null;
     const callNotice = accountMode ? this._callNotice(monitored, missed) : "";
     this.bindBusyNotice(els.statusReason, missed?.occurrence);
-    els.renderCallPhoto(showPhoto ? monitored?.peer_photo || "" : "", showAnswer);
+    const compact = accountMode && !!this.config?.compact && !this._dashboardEmbedded && !this._incomingPopupMode;
+    els.renderCallPhoto(showPhoto ? monitored?.peer_photo || "" : "", showAnswer, compact);
     els.callBtn.hidden = !(showCall || transferring);
     els.placeholderBtn.hidden = showAnswer || showHangup || showCall;
     els.answerBtn.disabled = buttonDisabled || browserMediaBusy;
@@ -2617,6 +2618,22 @@ class VoipStackCard extends HTMLElement {
         ? voipStackEngine.audioLevel
         : 0,
     );
+
+    els.card.classList.toggle("compact-phone", compact);
+    els.card.classList.toggle("calls-idle", showCall);
+    els.statusRow.classList.toggle("ready", statusText === "Ready");
+    els.favoriteButtons.hidden = !compact || !showCall;
+    if (!els.favoriteButtons.hidden) {
+      renderFavoriteButtons(els.favoriteButtons, this._accountTargets(true), {
+        disabled: buttonDisabled || browserMediaBusy, label: this._t("Call"),
+        empty: !this._ordered ? "" : this._ordered.length ? this._t("None of your favorites can be called now.")
+          : this._t("Mark contacts with a star in the phonebook to call them from here."),
+        onCall: target => {
+          this._setAccountTarget(publicDialTarget(target), target.quickKey, target.id);
+          void this._startCall();
+        },
+      });
+    }
 
     // Stats line for audio and video requires Extended information on this card.
     const statsText = this._isSipAccountMode() && this.config?.show_extended_info &&
@@ -4752,12 +4769,16 @@ class VoipStackCard extends HTMLElement {
 
   getGridOptions() {
     if (this._isRemote()) return {columns:12,rows:8,min_columns:5,min_rows:5};
+    if (this._isSipAccountMode() && this.config?.compact) return {columns:12,rows:"auto",min_columns:3};
     return this._isPhonebookMode()
       ? { columns: 12, rows: 7, min_columns: 4, min_rows: 3, max_rows: 8 }
       : { columns: 12, rows: 7, min_columns: 6, min_rows: 4, max_rows: 8 };
   }
 
-  getCardSize() { return 7; }
+  getCardSize() {
+    if (this._isSipAccountMode() && this.config?.compact) return 2;
+    return 7;
+  }
 
   static async getConfigElement() {
     await import(`./voip-stack-card-editor.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`);

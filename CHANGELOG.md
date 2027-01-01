@@ -90,6 +90,13 @@
 - The **Phonebook** window shows the extension of each phone, for example 103.
   It used to show the SIP username.
 
+### A phone card the size of one row
+
+- Turn on **Compact version** in a SIP account card to see only the favorites
+  while the phone is idle. Tap one to call it. During a call, one row shows who
+  it is and the buttons you can use. Normal size stays the default.
+- [Use a smaller phone card](docs/USER_GUIDE.md#use-a-smaller-phone-card)
+
 ### Ask Assist for a number
 
 - **What is Alex's number?** now works on satellites, in internal phone calls

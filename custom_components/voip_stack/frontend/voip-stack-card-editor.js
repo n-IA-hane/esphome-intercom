@@ -159,6 +159,7 @@ class VoipStackCardEditor extends HTMLElement {
       remote_capture_status: "Capture status sensor",
       show_extended_info: "Extended information",
       show_recording_controls: "Show recording controls",
+      compact: "Compact version",
     }[name] || name);
   }
 
@@ -171,6 +172,7 @@ class VoipStackCardEditor extends HTMLElement {
       title: this._config.title ?? this._config.name ?? "",
       show_extended_info: !!this._config.show_extended_info,
       show_recording_controls: !!this._config.show_recording_controls,
+      compact: !!this._config.compact,
     };
     if (mode === "esp_mirror") {
       data.remote_control = this._config.remote_control === true;
@@ -245,6 +247,7 @@ class VoipStackCardEditor extends HTMLElement {
       ...(mode === "esp_mirror" ? [{ name: "remote_control", selector: { boolean: {} } }] : []),
       ...(remote ? Object.entries(REMOTE_FIELDS).map(([name, selector]) => ({ name, selector })) :
         [{ name: "show_extended_info", visible: controlVisible, selector: { boolean: {} } }]),
+      { name: "compact", visible: { field: "mode", value: "sip_account" }, selector: { boolean: {} } },
       { name: "show_recording_controls", visible: { field: "mode", value: "sip_account" }, selector: { boolean: {} } },
     ];
     els.form.data = this._formData();
@@ -268,6 +271,7 @@ class VoipStackCardEditor extends HTMLElement {
 
   _modeChanged(value) {
     const newConfig = { ...this._config };
+    if (value !== "sip_account") delete newConfig.compact;
     if (value === "sip_account" || value === "phonebook") {
       newConfig.mode = value;
       delete newConfig.remote_control;

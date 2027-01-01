@@ -11,7 +11,7 @@ line and ESP hardware are optional.
 
 - **[How the pieces fit together](#how-the-pieces-fit-together)**
 - **[Your first call](#your-first-call)** · [Install Home Assistant VoIP Stack](#install-home-assistant-voip-stack) · [Add more accounts](#add-more-accounts) · [Add the dashboard phone](#add-the-dashboard-phone) · [Call another extension](#call-another-extension)
-- **[Choose your phones](#choose-your-phones)** · [Choose a card view](#choose-a-card-view) · [Read the phone card](#read-the-phone-card) · [Share one account across your phones](#share-one-account-across-your-phones) · [Assign a person](#assign-a-person-to-a-sip-account) · [Account availability and closed browsers](#account-availability-and-closed-browsers) · [Receive calls over other Home Assistant views](#receive-calls-over-other-home-assistant-views) · [Android incoming calls](#android-incoming-calls) · [Add an ESPHome phone](#add-an-esphome-phone) · [Move an ESPHome phone](#move-an-esphome-phone-to-another-sip-account) · [Keep two SIP accounts](#keep-two-sip-accounts-on-the-same-esp) · [Register a SIP client or IP phone](#register-a-sip-client-or-ip-phone) · [Mobile SIP](#receive-calls-on-a-sleeping-sip-phone) · [Set up a managed desk phone](#set-up-a-managed-desk-phone) · [Connect a door station](#connect-a-door-station)
+- **[Choose your phones](#choose-your-phones)** · [Choose a card view](#choose-a-card-view) · [Read the phone card](#read-the-phone-card) · [Use a smaller phone card](#use-a-smaller-phone-card) · [Share one account across your phones](#share-one-account-across-your-phones) · [Assign a person](#assign-a-person-to-a-sip-account) · [Account availability and closed browsers](#account-availability-and-closed-browsers) · [Receive calls over other Home Assistant views](#receive-calls-over-other-home-assistant-views) · [Android incoming calls](#android-incoming-calls) · [Add an ESPHome phone](#add-an-esphome-phone) · [Move an ESPHome phone](#move-an-esphome-phone-to-another-sip-account) · [Keep two SIP accounts](#keep-two-sip-accounts-on-the-same-esp) · [Register a SIP client or IP phone](#register-a-sip-client-or-ip-phone) · [Mobile SIP](#receive-calls-on-a-sleeping-sip-phone) · [Set up a managed desk phone](#set-up-a-managed-desk-phone) · [Connect a door station](#connect-a-door-station)
 - **[Contacts and directories](#contacts-and-directories)** · [Add a contact](#add-a-contact) · [Caller photos](#show-a-callers-photo) · [Import contacts and sync an address book](#import-contacts-and-sync-an-address-book) · [Put the directory on a desk phone](#put-the-directory-on-a-desk-phone) · [Busy lamps on SIP phones](#busy-lamps-on-sip-phones)
 - **[Groups and queues](#groups-and-queues)** · [Ring groups](#ring-groups) · [Call queues](#call-queues) · [Paging groups](#paging-groups) · [Conferences](#conferences)
 - **[Outside lines](#outside-lines)** · [Configure a trunk](#configure-a-trunk) · [Route each incoming number](#route-each-incoming-number) · [Choose the outgoing caller ID](#choose-the-outgoing-caller-id) · [Control external calls](#control-external-calls)
@@ -185,6 +185,40 @@ editor fills this in for you.
   messages. Open the inbox to [read or listen](#read-and-listen-to-messages).
 
 <img src="images/phone-cards/card-options.png" width="360" alt="Phone options for sound, video, groups and call routing">
+
+### Use a smaller phone card
+
+Turn on **Compact version** in the editor of a **SIP account** card. It fits
+beside other tiles on a wall tablet. Normal size stays the default.
+
+- While the phone is idle, you see the account's
+  [favorites](CONTACT_SOURCES.md#keep-favorites-short). Tap one to call it.
+- During a call, one row shows who it is, the call time and the buttons you
+  can use, such as Answer, Decline or Hang up.
+
+<img src="images/phone-cards/compact-idle.png" width="360" alt="Compact card with four favorites: Raven, Kitchen, Workshop and Front door">
+
+<img src="images/phone-cards/compact-incoming.png" width="360" alt="Compact card with an incoming call from Raven and the Answer and Decline buttons">
+
+<img src="images/phone-cards/compact-in-call.png" width="360" alt="Compact card during a call with Raven, showing the call time and Hang up">
+
+The keypad, messages and options are on the normal card. To change them, open
+a normal card for the same account. Both follow the same calls and settings.
+
+To show a compact card only during a call, open the **Visibility** tab of its
+editor and add an **Entity state** condition. Choose the account's **Call state**
+sensor and set **State is not equal to** to idle. In YAML:
+
+```yaml
+type: custom:voip-stack-card
+mode: sip_account
+device_id: YOUR_KITCHEN_DEVICE
+compact: true
+visibility:
+  - condition: state
+    entity: sensor.kitchen_call_state
+    state_not: idle
+```
 
 ### Share one account across your phones
 

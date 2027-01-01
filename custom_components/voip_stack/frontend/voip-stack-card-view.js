@@ -15,8 +15,8 @@ export const OUTDATED_CARD = "An older version of this card is open. Refresh the
 const CONTACT_PHOTO = /^\/api\/voip_stack\/contact_photo\/[\w-]+\/[\w-]+\.jpg$/;
 export const destinationPortraits = typeof HTMLSelectedContentElement !== "undefined" &&
   CSS.supports("appearance", "base-select");
-const { dashboardIconFor } = destinationPortraits
-  ? await import(`./voip-stack-dashboard-model.js?v=${encodeURIComponent(new URL(import.meta.url).searchParams.get("v") || "dev")}`) : {};
+const { dashboardIconFor } = await import(
+  `./voip-stack-dashboard-model.js?v=${encodeURIComponent(new URL(import.meta.url).searchParams.get("v") || "dev")}`);
 export { dashboardIconFor };
 
 export function destinationPhoto(url) {
@@ -40,6 +40,31 @@ export function decorateDestination(option, target) {
     option.setAttribute("aria-label", option.textContent);
     option.replaceChildren(badge, target.name + " ", number);
   } else option.prepend(badge);
+}
+
+/** One button per favorite: a tap calls it, without a separate selection. */
+export function renderFavoriteButtons(root, targets, { disabled, label, empty, onCall }) {
+  const names = targets.map(target => target.name);
+  const key = JSON.stringify([label, targets.length ? "" : empty, targets.map(target => [target.id, target.quickKey,
+    target.name, target.quickLabel, target.portrait, target.icon])]);
+  if (root.dataset.rows !== key) {
+    root.dataset.rows = key;
+    if (!targets.length) root.textContent = empty;
+    else root.replaceChildren(...targets.map(target => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = target.name;
+      decorateDestination(button, target);
+      // Two numbers of one person need their number to tell them apart.
+      button.classList.toggle("numbered", names.indexOf(target.name) !== names.lastIndexOf(target.name));
+      button.setAttribute("aria-label", [label, target.name, target.quickLabel].filter(Boolean).join(" "));
+      return button;
+    }));
+  }
+  targets.forEach((target, index) => {
+    root.children[index].disabled = disabled;
+    root.children[index].onclick = () => onCall(target);
+  });
 }
 
 export function installWheelScrollHandoff(scroller) {
@@ -766,7 +791,7 @@ export function buildMainCardSkeleton(cardVersion) {
         margin-top: 10px;
       }
       .runtime-controls[hidden] { display: none; }
-      .card:not(.video-active) > .button-container:has(> .audio-call-summary:not([hidden])) {
+      .card:not(.video-active, .compact-phone) > .button-container:has(> .audio-call-summary:not([hidden])) {
         flex-direction: column;
         gap: 8px;
       }
@@ -1168,6 +1193,45 @@ export function buildMainCardSkeleton(cardVersion) {
         min-width: 0;
         font-size: 0.95em;
       }
+      .favorite-buttons { display: none; }
+      .compact-phone:not(.video-active) {
+        flex-flow: row wrap; align-items: center; gap: 8px 12px; padding: 10px; scrollbar-gutter: auto;
+      }
+      .compact-phone:not(.video-active) > :is(.header, .destination-row, .keypad-panel, .runtime-controls,
+        .phone-activity, .stats, .version, .error:empty),
+      .compact-phone:not(.video-active) .voip-button:not(.answer, .decline, .hangup),
+      .compact-phone:not(.video-active) .hangup-pulse { display: none; }
+      .compact-phone > .favorite-buttons, .compact-phone > :is(.status-reason, .error, .outdated) { flex: 1 0 100%; }
+      .compact-phone > .status { flex: 1 1 130px; min-width: 0; text-align: start; font-size: 1em;
+        color: var(--primary-text-color); overflow-wrap: anywhere; }
+      .compact-phone > .status-reason { order: 2; margin: 0; padding: 0; text-align: start; }
+      .compact-phone.calls-idle > .button-container, .compact-phone > .status.ready { display: none; }
+      .compact-phone:not(.video-active) > .button-container {
+        flex-direction: row; flex: 0 1 auto; flex-wrap: wrap; min-height: 0; margin: 0; padding: 0; gap: 8px; order: 1;
+      }
+      .compact-phone:not(.video-active) .voip-button {
+        width: auto; min-width: 0; min-height: 44px; aspect-ratio: auto; padding: 0 16px; border-radius: 22px;
+        font-size: .95em; animation: none;
+      }
+      .compact-phone:not(.video-active) .voip-button.hangup { background: #f44336; }
+      .compact-phone.layout-narrow:not(.video-active) > .button-container { flex: 1 0 100%; }
+      .compact-phone.layout-narrow:not(.video-active) .voip-button { flex: 1 1 auto; }
+      .compact-phone > .status > .call-photo { width: 40px; height: 40px; margin-inline-end: 10px; vertical-align: middle; }
+      .compact-phone > .favorite-buttons:not([hidden]) {
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr)); gap: 8px;
+        color: var(--secondary-text-color);
+      }
+      .favorite-buttons > button {
+        display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 52px; padding: 7px 10px;
+        border: 1px solid var(--divider-color, #ccc); border-radius: 14px; background: transparent;
+        color: var(--primary-text-color); font: inherit; font-weight: 500; text-align: start;
+        overflow-wrap: anywhere; cursor: pointer;
+      }
+      .favorite-buttons > button:enabled:hover { background: var(--voip-control-hover-surface); }
+      .favorite-buttons > button:disabled { opacity: .5; cursor: default; }
+      .favorite-buttons > button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+      .favorite-buttons > button:not(.numbered) > .destination-number { display: none; }
+      .favorite-buttons .destination-number { display: block; }
       .card.layout-compact { padding: 10px 12px; }
       .layout-compact .header { margin-bottom: 8px; }
       .layout-compact .destination-row { margin-bottom: 8px; }
@@ -1252,6 +1316,11 @@ export function buildMainCardSkeleton(cardVersion) {
     destRow.appendChild(nextBtn);
     card.appendChild(destRow);
 
+    const favoriteButtons = document.createElement("div");
+    favoriteButtons.className = "favorite-buttons";
+    favoriteButtons.hidden = true;
+    card.appendChild(favoriteButtons);
+
     const keypadPanel = document.createElement("div");
     keypadPanel.className = "keypad-panel";
     keypadPanel.id = "voip-keypad-panel";
@@ -1325,7 +1394,7 @@ export function buildMainCardSkeleton(cardVersion) {
     hangupPulse.setAttribute("aria-hidden", "true");
     hangupBtn.appendChild(hangupPulse);
     let photo;
-    function renderCallPhoto(url, incoming) {
+    function renderCallPhoto(url, incoming, compact = false) {
       // Only accept the local contact photo capability issued by HA.
       if (!CONTACT_PHOTO.test(url)) {
         photo?.remove();
@@ -1341,8 +1410,11 @@ export function buildMainCardSkeleton(cardVersion) {
         photo.onload = event => { event.currentTarget.hidden = false; };
         photo.src = url;
       }
-      if (incoming && photo.parentElement !== buttonContainer) declineBtn.before(photo);
-      if (!incoming && photo.parentElement !== hangupPulse) hangupPulse.append(photo);
+      const host = compact ? statusRow : incoming ? buttonContainer : hangupPulse;
+      if (photo.parentElement === host) return;
+      if (compact) statusRow.prepend(photo);
+      else if (incoming) declineBtn.before(photo);
+      else hangupPulse.append(photo);
     }
     const hangupLabel = document.createElement("span");
     hangupLabel.className = "hangup-label";
@@ -1799,7 +1871,7 @@ export function buildMainCardSkeleton(cardVersion) {
       header, headerName,
       destRow, destValueWrap, destLabel, destValue, destSelect, prevBtn, nextBtn, offlinePanel,
       keypadPanel, keypadInput, keypadKeys, keypadGrid,
-      renderCallPhoto, answerBtn, declineBtn, hangupBtn, hangupState, hangupPeer, hangupStats, hangupDuration, callBtn, placeholderBtn,
+      statusRow, renderCallPhoto, answerBtn, declineBtn, hangupBtn, hangupState, hangupPeer, hangupStats, hangupDuration, callBtn, placeholderBtn,
       statusIndicator, statusText, statusReason, videoOfferIcon, browserVideoHint,
       audioCallSummary, audioCallDuration, microphoneBtn, microphoneLabel, microphoneIcon, holdBtn, holdIcon, holdLabel,
       transferLabel: transferBtn.querySelector(".settings-label"),
@@ -1810,7 +1882,7 @@ export function buildMainCardSkeleton(cardVersion) {
       microphoneAntiAliasRow, microphoneAntiAliasCheckbox,
       videoCameraRow, videoCameraCheckbox,
       mediaDeviceViews: [idleMediaDevices],
-      accountGroupsPanel, groupSetup, pagingGroupHint, extensionRow, extensionInput, membershipControls, queueStates, quickContacts,
+      accountGroupsPanel, groupSetup, pagingGroupHint, extensionRow, extensionInput, membershipControls, queueStates, quickContacts, favoriteButtons,
       conferenceRingRow, conferenceRingCheckbox,
       stats, err, outdated,
     };

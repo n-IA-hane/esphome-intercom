@@ -26,7 +26,7 @@ def card_page():
             path = FRONTEND / name
             route.fulfill(
                 content_type="text/javascript" if path.is_file() else "text/html",
-                body=path.read_text() if path.is_file() else "<html><body></body></html>",
+                body=path.read_text() if path.is_file() else "<!doctype html><html><body></body></html>",
             )
 
         page.route("http://card.test/**", serve)
