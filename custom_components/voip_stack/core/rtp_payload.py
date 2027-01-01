@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from typing import Protocol, runtime_checkable
 
 from . import g711
@@ -223,24 +223,6 @@ class RtpPayloadEncoder:
     def has_pending_pcm(self) -> bool:
         """Keep a retired input fragment ahead of any direct payload relay."""
         return self._converter is not None and self._converter.has_pending_pcm
-
-    def prepare_retarget_input(self, input_format: AudioFormat) -> Callable[[], None]:
-        """Prepare input conversion without draining the current encoder FIFO."""
-        from copy import deepcopy
-        from .audio_pcm import PcmFrameConverter
-
-        if input_format == self.input_format:
-            return lambda: None
-        if not self._owns_codec:
-            return lambda: setattr(self, "input_format", input_format)
-        converter = PcmFrameConverter(input_format, self.fmt.audio_format)
-        previous = deepcopy(self._converter)
-        pending = previous.drain_pending_pcm() if previous is not None else b""
-        converter.prepend_pending_pcm(pending)
-        def commit() -> None:
-            self.input_format = input_format
-            self._converter = converter if input_format != self.fmt.audio_format or pending else None
-        return commit
 
     def follow_received(self, received: RtpPcmFormat, *, native_input: bool = False) -> bool:
         """Follow a valid received codec only through the negotiated TX mapping.

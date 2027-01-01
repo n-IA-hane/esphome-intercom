@@ -51,11 +51,6 @@ def available_audio_codecs():
     return tuple(name for name in AUDIO_CODECS if codec_available(name) and codec_available(name, receive=True))
 
 
-def available_video_codecs():
-    """Video encodings the RTP relay can carry; conversion is checked per route."""
-    return VIDEO_CODECS
-
-
 @dataclass(frozen=True, slots=True)
 class CodecPolicy:
     """Unordered codec filters; None keeps automatic selection."""

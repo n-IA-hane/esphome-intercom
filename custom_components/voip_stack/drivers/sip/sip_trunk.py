@@ -397,10 +397,6 @@ class SipTrunkClient:
         return self.registrar_target[0]
 
     @property
-    def registrar_port(self) -> int:
-        return self.registrar_target[1]
-
-    @property
     def domain(self) -> str:
         return self.config.domain or self.config.server
 
