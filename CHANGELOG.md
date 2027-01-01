@@ -107,6 +107,19 @@
 
 ### Calls and queues behave as you set them
 
+- When the first caller leaves a queue, the next caller can reach a free
+  operator even while the first caller's fallback phone is still ringing.
+- A call placed on hold from the card stays connected when the other phone
+  renews the session. Audio and video stay on hold until you resume.
+- If a local mailbox answers an automation call, asking a question or waiting
+  for a digit now returns without a reply. The automation can still leave a
+  message or try the next person.
+- An automation that only observes a call no longer prevents a separate
+  automation listening to the call event from routing it.
+- If restarting the audio process takes longer than the first caller can
+  wait, startup continues so the next call can connect.
+- Diagnostic downloads now hide incoming number ranges, routing destinations,
+  caller identities and receptionist greetings.
 - **Wait without operators** now also counts while the queue greeting plays. A
   long greeting could let the total wait expire first and skip the destination
   you chose for a queue without operators.
@@ -262,6 +275,9 @@ over if WebRTC cannot connect.
 [audio transport and troubleshooting](docs/ACCOUNTS_AND_CLIENTS.md#call-audio)
 
 ### Reach the right destination on incoming provider calls
+
+If a TCP or TLS provider connection drops, VoIP Stack looks up the servers
+again. It can return to the first server or follow a changed DNS address.
 
 An incoming call now uses the line's media address settings, including
 when you put the caller on hold and resume. Each registered UDP line can
