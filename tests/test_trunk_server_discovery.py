@@ -3,6 +3,7 @@
 import asyncio
 import ssl
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -162,6 +163,43 @@ async def test_stream_reconnect_rediscovers_the_provider_after_loss(stream_line,
     finally:
         await trunk.stop()
     assert primary.requests[-1].header("Expires") == "0"
+
+
+async def test_one_failed_refresh_keeps_the_connection_of_a_live_call(stream_line):
+    make_trunk, primary, backup = stream_line
+    trunk = make_trunk(fixed=True)
+    calls = {"incoming": object()}
+    trunk.inbound_endpoint = SimpleNamespace(
+        pending_invites=calls, active_dialogs={}, completed_invites={}, completed_byes={}, on_terminated=None)
+    try:
+        await trunk.start()
+        assert await trunk.wait_for_registration(timeout=2)
+        writer = trunk.writer
+        backup.status = 503
+        assert await trunk.register(timeout=1) != "registered"
+        assert trunk.writer is writer and not writer.is_closing()
+        calls.clear()
+        await trunk.register(timeout=1)
+        assert writer.is_closing()
+    finally:
+        await trunk.stop()
+
+
+async def test_stream_reconnects_to_the_known_server_while_dns_is_down(stream_line, provider, monkeypatch):
+    monkeypatch.setattr(sip_trunk, "_REGISTER_RETRY_INITIAL", 0.1)
+    make_trunk, _, backup = stream_line
+    trunk = make_trunk(fixed=True)
+    try:
+        await trunk.start()
+        assert await trunk.wait_for_registration(timeout=2)
+        provider.addresses.clear()
+        recovered = asyncio.Event()
+        trunk.on_state_change = lambda: trunk.ready and recovered.set()
+        backup.writer.close()
+        await asyncio.wait_for(recovered.wait(), 2)
+        assert [msg.method for msg in backup.requests] == ["REGISTER", "REGISTER"]
+    finally:
+        await trunk.stop()
 
 
 async def test_stream_retry_resolves_a_fixed_port_host_after_startup_failure(stream_line, provider, monkeypatch):

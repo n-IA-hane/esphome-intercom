@@ -349,7 +349,7 @@ class SipTrunkClient:
 
     def _can_use_registrar_address(self, address: str) -> bool:
         ipv6 = ":" in address
-        if self.transport is not None and self._udp_dialogs_active():
+        if self.transport is not None and self._dialogs_active():
             # A DNS refresh or retry must not retire an established call's socket.
             return ipv6 == (self.transport.get_extra_info("socket").family == socket.AF_INET6)
         return bool(self.local_ipv6) if ipv6 else ":" not in self.local_ip
@@ -826,7 +826,12 @@ class SipTrunkClient:
             # Only failover within one REGISTER continues an existing list.
             # A new connection attempt must rediscover even a fixed-port host.
             if candidate is None:
-                candidate = await self._resolve_registrar()
+                try:
+                    candidate = await self._resolve_registrar()
+                except OSError:
+                    # The known server can answer while DNS is down.
+                    if (candidate := self._registrar_candidate) is None:
+                        raise
             while True:
                 host, port = candidate.addresses[0], candidate.port
                 try:
@@ -921,7 +926,7 @@ class SipTrunkClient:
         elif transport is not None:
             transport.close()
 
-    def _udp_dialogs_active(self) -> bool:
+    def _dialogs_active(self) -> bool:
         endpoint = self.inbound_endpoint
         return bool(self._outbound_dialogs or (endpoint is not None and (
             endpoint.pending_invites or endpoint.active_dialogs)))
@@ -931,7 +936,7 @@ class SipTrunkClient:
 
         # Silence from the registrar fails this REGISTER, not the UDP socket.
         # Its existing dialog leases still need BYE and target refresh traffic.
-        if not self._udp_dialogs_active():
+        if not self._dialogs_active():
             self._close_udp_transport()
         while not self.responses.empty():
             with contextlib.suppress(asyncio.QueueEmpty):
@@ -942,8 +947,8 @@ class SipTrunkClient:
         candidate = await self._next_registrar_candidate()
         if self.transport_name in {"TCP", "TLS"}:
             # A failed registrar can keep its socket open after a 503 or
-            # timeout. Retire that flow even when the next try needs to wait.
-            if self.reader is not None:
+            # timeout. Retire that flow, but never the only one of a live call.
+            if self.reader is not None and (candidate is not None or not self._dialogs_active()):
                 await self._detach_tcp_flow(self.reader)
             if candidate is None:
                 return False
