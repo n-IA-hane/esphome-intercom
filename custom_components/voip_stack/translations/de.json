@@ -535,13 +535,15 @@
               "outbound_caller_id": "Ausgehende Rufnummer",
               "outbound_caller_name": "Ausgehender Anrufername",
               "allow_external_calls": "Kann externe Nummern anrufen",
-              "external_call_allowed_numbers": "Erlaubte Ausnahmen"
+              "external_call_allowed_numbers": "Erlaubte Ausnahmen",
+              "external_blocked_route": "Wenn ein externer Anruf nicht erlaubt ist"
             },
             "data_description": {
               "outbound_caller_id": "Rufnummer für ausgehende Anrufe. Leer lassen, um die übliche Identität zu verwenden. Die ausgehende Leitung kann eine eigene Rufnummer vorgeben.",
               "outbound_caller_name": "Name für ausgehende Anrufe. Leer lassen, um den üblichen Namen zu verwenden. Die ausgehende Leitung kann ihn ersetzen.",
               "allow_external_calls": "Diesem Konto ausgehende Anrufe über SIP-Trunks erlauben. Interne und eingehende Anrufe bleiben verfügbar.",
-              "external_call_allowed_numbers": "Bei gesperrten externen Anrufen sind nur diese exakten Nummern erlaubt. Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang. Führende Nullen bleiben erhalten."
+              "external_call_allowed_numbers": "Bei gesperrten externen Anrufen sind nur diese exakten Nummern erlaubt. Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang. Führende Nullen bleiben erhalten.",
+              "external_blocked_route": "Verbindet den Anruf mit einem internen Ziel, zum Beispiel einem Automationskontakt, der den Grund nennt. Bei Keine Regel wird der Anruf abgelehnt."
             }
           },
           "settings": {
@@ -810,13 +812,15 @@
                 "outbound_caller_id": "Ausgehende Rufnummer",
                 "outbound_caller_name": "Ausgehender Anrufername",
                 "allow_external_calls": "Kann externe Nummern anrufen",
-                "external_call_allowed_numbers": "Erlaubte Ausnahmen"
+                "external_call_allowed_numbers": "Erlaubte Ausnahmen",
+                "external_blocked_route": "Wenn ein externer Anruf nicht erlaubt ist"
               },
               "data_description": {
                 "outbound_caller_id": "Rufnummer für ausgehende Anrufe. Leer lassen, um die übliche Identität zu verwenden. Die ausgehende Leitung kann eine eigene Rufnummer vorgeben.",
                 "outbound_caller_name": "Name für ausgehende Anrufe. Leer lassen, um den üblichen Namen zu verwenden. Die ausgehende Leitung kann ihn ersetzen.",
                 "allow_external_calls": "Diesem Konto ausgehende Anrufe über SIP-Trunks erlauben. Interne und eingehende Anrufe bleiben verfügbar.",
-                "external_call_allowed_numbers": "Bei gesperrten externen Anrufen sind nur diese exakten Nummern erlaubt. Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang. Führende Nullen bleiben erhalten."
+                "external_call_allowed_numbers": "Bei gesperrten externen Anrufen sind nur diese exakten Nummern erlaubt. Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang. Führende Nullen bleiben erhalten.",
+                "external_blocked_route": "Verbindet den Anruf mit einem internen Ziel, zum Beispiel einem Automationskontakt, der den Grund nennt. Bei Keine Regel wird der Anruf abgelehnt."
               }
             },
             "settings": {
@@ -938,13 +942,15 @@
                 "outbound_caller_id": "Ausgehende Rufnummer",
                 "outbound_caller_name": "Ausgehender Anrufername",
                 "allow_external_calls": "Kann externe Nummern anrufen",
-                "external_call_allowed_numbers": "Erlaubte Ausnahmen"
+                "external_call_allowed_numbers": "Erlaubte Ausnahmen",
+                "external_blocked_route": "Wenn ein externer Anruf nicht erlaubt ist"
               },
               "data_description": {
                 "outbound_caller_id": "Rufnummer für ausgehende Anrufe. Leer lassen, um die übliche Identität zu verwenden. Die ausgehende Leitung kann eine eigene Rufnummer vorgeben.",
                 "outbound_caller_name": "Name für ausgehende Anrufe. Leer lassen, um den üblichen Namen zu verwenden. Die ausgehende Leitung kann ihn ersetzen.",
                 "allow_external_calls": "Diesem Konto ausgehende Anrufe über SIP-Trunks erlauben. Interne und eingehende Anrufe bleiben verfügbar.",
-                "external_call_allowed_numbers": "Bei gesperrten externen Anrufen sind nur diese exakten Nummern erlaubt. Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang. Führende Nullen bleiben erhalten."
+                "external_call_allowed_numbers": "Bei gesperrten externen Anrufen sind nur diese exakten Nummern erlaubt. Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang. Führende Nullen bleiben erhalten.",
+                "external_blocked_route": "Verbindet den Anruf mit einem internen Ziel, zum Beispiel einem Automationskontakt, der den Grund nennt. Bei Keine Regel wird der Anruf abgelehnt."
               }
             },
             "settings": {
@@ -1703,13 +1709,15 @@
                 "outbound_caller_id": "Ausgehende Rufnummer",
                 "outbound_caller_name": "Ausgehender Anrufername",
                 "allow_external_calls": "Kann externe Nummern anrufen",
-                "external_call_allowed_numbers": "Erlaubte Ausnahmen"
+                "external_call_allowed_numbers": "Erlaubte Ausnahmen",
+                "external_blocked_route": "Wenn ein externer Anruf nicht erlaubt ist"
               },
               "data_description": {
                 "outbound_caller_id": "Rufnummer für ausgehende Anrufe. Leer lassen, um die übliche Identität zu verwenden. Die ausgehende Leitung kann eine eigene Rufnummer vorgeben.",
                 "outbound_caller_name": "Name für ausgehende Anrufe. Leer lassen, um den üblichen Namen zu verwenden. Die ausgehende Leitung kann ihn ersetzen.",
                 "allow_external_calls": "Diesem Konto ausgehende Anrufe über SIP-Trunks erlauben. Interne und eingehende Anrufe bleiben verfügbar.",
-                "external_call_allowed_numbers": "Bei gesperrten externen Anrufen sind nur diese exakten Nummern erlaubt. Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang. Führende Nullen bleiben erhalten."
+                "external_call_allowed_numbers": "Bei gesperrten externen Anrufen sind nur diese exakten Nummern erlaubt. Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang. Führende Nullen bleiben erhalten.",
+                "external_blocked_route": "Verbindet den Anruf mit einem internen Ziel, zum Beispiel einem Automationskontakt, der den Grund nennt. Bei Keine Regel wird der Anruf abgelehnt."
               }
             },
             "settings": {

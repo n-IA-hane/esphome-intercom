@@ -60,6 +60,7 @@ from .phone_config import (
     validate_phone_subentry_data,
 )
 from ...pbx.account.phone_endpoint import EndpointKind, OfflinePolicy
+from ...pbx.account.phone_policy import DestinationKind, PhoneDestination
 from ...pbx.plan.trunk_policy import EXTERNAL_CALL_ALLOWED_NUMBERS, validate_external_numbers
 from ...drivers.sip.sip_registrar import generate_password, normalize_username
 from .form_fields import _group_route_values, flatten_form_sections, SectionedSchema
@@ -70,7 +71,8 @@ ACCOUNT_FORM_SECTIONS = {
                 "ringing_timeout", "inherit_ringing_timeout"},
     "membership": {CONF_PHONE_RING_GROUP, CONF_PHONE_QUEUES, CONF_PHONE_CONFERENCE_GROUP,
                    CONF_PHONE_CONFERENCE_RING},
-    "identity": {"outbound_caller_id", "outbound_caller_name", "allow_external_calls", EXTERNAL_CALL_ALLOWED_NUMBERS},
+    "identity": {"outbound_caller_id", "outbound_caller_name", "allow_external_calls", EXTERNAL_CALL_ALLOWED_NUMBERS,
+                 "external_blocked_route"},
     "settings": {CONF_PHONE_ENABLED, "follow_presence", CONF_PHONE_DND, CONF_PHONE_VIDEO_ENABLED,
                  CONF_PHONE_AUTO_ANSWER, "voicemail_enabled", CONF_VOICEMAIL_TRANSCRIPTION_ENABLED,
                  "voicemail_email_enabled", "voicemail_email_sender"},
@@ -249,7 +251,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         from homeassistant.helpers.translation import async_get_translations
         from .const import DOMAIN
         from .form_fields import phone_route_label, phone_route_menus, phone_route_selector, phone_route_value
-        from .route_choices import RULES, route_choices, route_rule
+        from .route_choices import ACCOUNT_RULES, route_choices, route_rule
 
         language = self.context.get("language") or self.hass.config.language
         translated = await async_get_translations(self.hass, language, "selector", [DOMAIN])
@@ -326,7 +328,12 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         submitted = self._submitted if self._submitted is not None and draft is None else {}
         own_targets = tuple(str(current.get(key) or "") for key in (CONF_PHONE_ENDPOINT_ID, CONF_PHONE_USERNAME))
         self._route_defaults = {}
-        for field, slot in RULES:
+        # Only a destination inside the PBX can replace a call that may not leave it.
+        hangup = phone_route_value(PhoneDestination(DestinationKind.HANGUP))
+        internal = {**menus, "action": [row for row in menus["action"] if row["value"] != hangup],
+                    "numbers": [], "phonebook": []}
+        route_fields = {}
+        for field, slot in ACCOUNT_RULES:
             key = field + "_route"
             rule = route_rule(entry, own_targets, getattr(policy, slot), destinations, viewer=account_ref)
             self._route_defaults[key] = phone_route_value(getattr(policy, slot), own_targets)
@@ -334,7 +341,10 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             label = (phone_route_label(rule, route_labels) if rule is not None and value == self._route_defaults[key]
                      else next((option["label"] for options in menus.values() for option in options
                                 if option["value"] == value), value))
-            fields[vol.Optional(key, default=value)] = phone_route_selector(menus, value, label)
+            route_fields[key] = (vol.Optional(key, default=value),
+                                 phone_route_selector(internal if field == "external_blocked" else menus, value, label))
+        blocked_field, blocked_selector = route_fields.pop("external_blocked_route")
+        fields.update(route_fields.values())
         fields[vol.Optional('inherit_ringing_timeout', default=policy.ringing_timeout is None)] = BooleanSelector()
         fields[visible_required('ringing_timeout',
                 default=policy.ringing_timeout if policy.ringing_timeout is not None else entry.data.get('default_ringing_timeout', 0),
@@ -364,6 +374,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 BooleanSelector(),
             vol.Optional(EXTERNAL_CALL_ALLOWED_NUMBERS, default=list(current.get(EXTERNAL_CALL_ALLOWED_NUMBERS, ()))):
                 TextSelector(TextSelectorConfig(multiple=True)),
+            blocked_field: blocked_selector,
             vol.Optional("outbound_caller_id", default=policy.outbound_caller_id): TextSelector(),
             vol.Optional("outbound_caller_name", default=policy.outbound_caller_name): TextSelector(),
             vol.Required(CONF_PHONE_AUTO_ANSWER, default=bool(current.get(CONF_PHONE_AUTO_ANSWER, False))): BooleanSelector(),
@@ -712,10 +723,10 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             runtime = getattr(self._get_entry(), 'runtime_data', None)
 
             from .form_fields import phone_route_destination, phone_route_value
-            from .route_choices import RULES
+            from .route_choices import ACCOUNT_RULES
             user_input = dict(user_input)
             saved_policy = existing_policy
-            for field, slot in RULES:
+            for field, slot in ACCOUNT_RULES:
                 key = field + "_route"
                 if key not in user_input:
                     continue
@@ -773,9 +784,10 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                         errors[field + '_to'] = 'phone_mailbox_required'
                 return {'kind': 'voicemail' if selected_action == 'voicemail' else 'contact', 'target': selected}
 
-            for field, slot in (('forward', 'always'), ('busy', 'busy'), ('unavailable', 'unavailable')):
+            for field, slot in ACCOUNT_RULES:
                 if field + '_action' in user_input or field + '_to' in user_input:
-                    selected = destination(field, user_input.get(field + '_action', 'forward'))
+                    selected = destination(field, user_input.get(
+                        field + '_action', 'none' if field == 'no_answer' else 'forward'))
                     if selected is None:
                         policy_data.pop(slot, None)
                     else:
@@ -788,13 +800,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                     policy_data['ringing_timeout'] = validate_ringing_timeout(user_input['ringing_timeout'])
                 except ValueError:
                     errors['ringing_timeout'] = 'phone_policy_invalid'
-            if 'no_answer_action' in user_input or 'no_answer_to' in user_input:
-                selected = destination('no_answer', user_input.get('no_answer_action', 'none'))
-                if selected is None:
-                    policy_data.pop('no_answer', None)
-                else:
-                    policy_data['no_answer'] = selected
-            for field in ("forward", "busy", "unavailable", "no_answer"):
+            for field, _slot in ACCOUNT_RULES:
                 if field + "_route" in user_input and field + "_to" in errors:
                     errors[field + "_route"] = errors.pop(field + "_to")
             try:

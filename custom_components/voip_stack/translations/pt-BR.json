@@ -535,13 +535,15 @@
               "outbound_caller_id": "Número de saída",
               "outbound_caller_name": "Nome de saída",
               "allow_external_calls": "Pode ligar para números externos",
-              "external_call_allowed_numbers": "Números permitidos como exceção"
+              "external_call_allowed_numbers": "Números permitidos como exceção",
+              "external_blocked_route": "Se uma chamada externa não for permitida"
             },
             "data_description": {
               "outbound_caller_id": "Número do chamador mostrado nas chamadas de saída. Deixe em branco para usar a identidade habitual. A linha de saída pode definir seu próprio número.",
               "outbound_caller_name": "Nome do chamador mostrado nas chamadas de saída. Deixe em branco para usar o nome habitual. A linha de saída pode substituí-lo.",
               "allow_external_calls": "Permita que esta conta faça chamadas de saída pelos troncos SIP. Chamadas internas e recebidas continuam disponíveis.",
-              "external_call_allowed_numbers": "Com chamadas externas bloqueadas, permita somente estes números exatos. Insira um por linha com dígitos e um + inicial opcional. Mantenha os zeros à esquerda."
+              "external_call_allowed_numbers": "Com chamadas externas bloqueadas, permita somente estes números exatos. Insira um por linha com dígitos e um + inicial opcional. Mantenha os zeros à esquerda.",
+              "external_blocked_route": "Conecta a chamada a um destino interno, como um contato de Automação que explica o motivo. Com Nenhuma regra, a chamada é recusada."
             }
           },
           "settings": {
@@ -810,13 +812,15 @@
                 "outbound_caller_id": "Número de saída",
                 "outbound_caller_name": "Nome de saída",
                 "allow_external_calls": "Pode ligar para números externos",
-                "external_call_allowed_numbers": "Números permitidos como exceção"
+                "external_call_allowed_numbers": "Números permitidos como exceção",
+                "external_blocked_route": "Se uma chamada externa não for permitida"
               },
               "data_description": {
                 "outbound_caller_id": "Número do chamador mostrado nas chamadas de saída. Deixe em branco para usar a identidade habitual. A linha de saída pode definir seu próprio número.",
                 "outbound_caller_name": "Nome do chamador mostrado nas chamadas de saída. Deixe em branco para usar o nome habitual. A linha de saída pode substituí-lo.",
                 "allow_external_calls": "Permita que esta conta faça chamadas de saída pelos troncos SIP. Chamadas internas e recebidas continuam disponíveis.",
-                "external_call_allowed_numbers": "Com chamadas externas bloqueadas, permita somente estes números exatos. Insira um por linha com dígitos e um + inicial opcional. Mantenha os zeros à esquerda."
+                "external_call_allowed_numbers": "Com chamadas externas bloqueadas, permita somente estes números exatos. Insira um por linha com dígitos e um + inicial opcional. Mantenha os zeros à esquerda.",
+                "external_blocked_route": "Conecta a chamada a um destino interno, como um contato de Automação que explica o motivo. Com Nenhuma regra, a chamada é recusada."
               }
             },
             "settings": {
@@ -938,13 +942,15 @@
                 "outbound_caller_id": "Número de saída",
                 "outbound_caller_name": "Nome de saída",
                 "allow_external_calls": "Pode ligar para números externos",
-                "external_call_allowed_numbers": "Números permitidos como exceção"
+                "external_call_allowed_numbers": "Números permitidos como exceção",
+                "external_blocked_route": "Se uma chamada externa não for permitida"
               },
               "data_description": {
                 "outbound_caller_id": "Número do chamador mostrado nas chamadas de saída. Deixe em branco para usar a identidade habitual. A linha de saída pode definir seu próprio número.",
                 "outbound_caller_name": "Nome do chamador mostrado nas chamadas de saída. Deixe em branco para usar o nome habitual. A linha de saída pode substituí-lo.",
                 "allow_external_calls": "Permita que esta conta faça chamadas de saída pelos troncos SIP. Chamadas internas e recebidas continuam disponíveis.",
-                "external_call_allowed_numbers": "Com chamadas externas bloqueadas, permita somente estes números exatos. Insira um por linha com dígitos e um + inicial opcional. Mantenha os zeros à esquerda."
+                "external_call_allowed_numbers": "Com chamadas externas bloqueadas, permita somente estes números exatos. Insira um por linha com dígitos e um + inicial opcional. Mantenha os zeros à esquerda.",
+                "external_blocked_route": "Conecta a chamada a um destino interno, como um contato de Automação que explica o motivo. Com Nenhuma regra, a chamada é recusada."
               }
             },
             "settings": {
@@ -1703,13 +1709,15 @@
                 "outbound_caller_id": "Número de saída",
                 "outbound_caller_name": "Nome de saída",
                 "allow_external_calls": "Pode ligar para números externos",
-                "external_call_allowed_numbers": "Números permitidos como exceção"
+                "external_call_allowed_numbers": "Números permitidos como exceção",
+                "external_blocked_route": "Se uma chamada externa não for permitida"
               },
               "data_description": {
                 "outbound_caller_id": "Número do chamador mostrado nas chamadas de saída. Deixe em branco para usar a identidade habitual. A linha de saída pode definir seu próprio número.",
                 "outbound_caller_name": "Nome do chamador mostrado nas chamadas de saída. Deixe em branco para usar o nome habitual. A linha de saída pode substituí-lo.",
                 "allow_external_calls": "Permita que esta conta faça chamadas de saída pelos troncos SIP. Chamadas internas e recebidas continuam disponíveis.",
-                "external_call_allowed_numbers": "Com chamadas externas bloqueadas, permita somente estes números exatos. Insira um por linha com dígitos e um + inicial opcional. Mantenha os zeros à esquerda."
+                "external_call_allowed_numbers": "Com chamadas externas bloqueadas, permita somente estes números exatos. Insira um por linha com dígitos e um + inicial opcional. Mantenha os zeros à esquerda.",
+                "external_blocked_route": "Conecta a chamada a um destino interno, como um contato de Automação que explica o motivo. Com Nenhuma regra, a chamada é recusada."
               }
             },
             "settings": {

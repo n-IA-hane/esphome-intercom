@@ -28,6 +28,7 @@ from ..runtime.entry import integration_services as _integration_services
 
 
 from dataclasses import dataclass, replace
+from functools import partial
 import logging
 from typing import TYPE_CHECKING, Any, Callable, Protocol
 from collections.abc import Awaitable
@@ -49,7 +50,7 @@ from .plan_execution import application_sip_result, execute_sip_route
 from ...pbx.plan.plan import ApplicationResult
 from ...pbx.plan.errors import PlanAdmissionError
 from ...drivers.sip.admission import phone_refusal_response, target_failure_response
-from ...pbx.plan.targets import resolve_phone_target
+from ...pbx.plan.targets import external_blocked_route, resolve_phone_target
 from ..directory.entries import registered_roster_entries as _registered_roster_entries
 from ...core.trace import trace_call
 from ...pbx.call.causes import TerminalReason
@@ -240,6 +241,14 @@ async def route_invite(
                 "Trunk destination %s; configured fallback is %s",
                 invite.routing_target, direct_fallback_target,
             )
+
+    def external_denied(selected: RouteDecision) -> str:
+        """Name the account or login whose restriction stops this external route."""
+        if selected.action is not RouteAction.TRUNK and not is_any_trunk_uri(require_runtime_data(hass), selected.sip_uri):
+            return ""
+        return registration_only or external_call_denied(runtime.config, source_endpoint_id,
+            session=registry.get_session(invite.call_id), number=external_number(selected))
+
     native_override = runtime.native_route_window(hass, invite, decision, trunk_invite=trunk_invite)
     automation_route = await runtime.request_route_override(
         runtime=runtime,
@@ -281,15 +290,22 @@ async def route_invite(
     if route_action != "answer_ha":
         from .linked_number import linked_number_resolver
 
-        target_resolution = resolve_phone_target(
+        resolve_target = partial(resolve_phone_target,
             linked_number_resolver=linked_number_resolver(hass, invite.outbound_trunk_id),
             call_id=invite.call_id,
-            decision=decision,
             endpoint_registry=endpoint_registry,
             roster_entries=roster_entries,
             route_resolver=_ha_router_decision,
-            apply_policy=not bool(route_action in {"forward", "bridge"} and route_destination),
         )
+        target_resolution = resolve_target(
+            decision=decision, apply_policy=not bool(route_action in {"forward", "bridge"} and route_destination))
+        if target_resolution.failure is None and (denied := external_denied(target_resolution.decision)):
+            alternative = external_blocked_route(source_endpoint, denied, endpoint_registry=endpoint_registry,
+                roster_entries=roster_entries, route_resolver=_ha_router_decision)
+            if alternative is not None:
+                trace_call(_LOGGER, invite.call_id, "External call not allowed for %s; continuing to %s",
+                           source_endpoint.name, alternative.target)
+                target_resolution = resolve_target(decision=alternative)
         if target_resolution.failure is not None:
             return target_failure_response(target_resolution.failure)
         decision = target_resolution.decision
@@ -332,12 +348,7 @@ async def route_invite(
             or invite.target
         ).strip()
 
-    if not force_browser_phone and (registration_only or external_call_denied(
-        runtime.config, source_endpoint_id, session=registry.get_session(invite.call_id), number=external_number(decision)
-    )) and (
-        decision.action is RouteAction.TRUNK
-        or is_any_trunk_uri(require_runtime_data(hass), decision.sip_uri)
-    ):
+    if not force_browser_phone and external_denied(decision):
         from ...core.trace import call_progress
         blocked = registry.get_session(invite.call_id)
         call_progress(_LOGGER, blocked.generation if blocked else 0,

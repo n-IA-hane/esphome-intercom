@@ -36,7 +36,7 @@ def _without_routes(raw, matches):
                 data.pop("offline_policy", None)
     if isinstance(policy := data.get("call_policy"), Mapping):
         data["call_policy"] = {key: value for key, value in policy.items()
-            if not (key in {"always", "busy", "unavailable", "no_answer"}
+            if not (key in {"always", "busy", "unavailable", "no_answer", "external_blocked"}
                     and isinstance(value, Mapping) and value.get("kind", "contact") in {"contact", "voicemail"}
                     and matches(value.get("target")))}
     return data

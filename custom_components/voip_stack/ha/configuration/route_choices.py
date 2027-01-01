@@ -16,6 +16,8 @@ from .linked_numbers import linked_numbers
 from .quick_contacts import choices as directory_choices
 
 RULES = (("forward", "always"), ("busy", "busy"), ("unavailable", "unavailable"), ("no_answer", "no_answer"))
+# The last rule acts on calls the account makes. The editor shows it with the external-call permission.
+ACCOUNT_RULES = (*RULES, ("external_blocked", "external_blocked"))
 
 
 def _choice(section, kind, name, detail, action, destination, **extra):

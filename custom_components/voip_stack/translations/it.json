@@ -535,13 +535,15 @@
               "outbound_caller_id": "Numero in uscita",
               "outbound_caller_name": "Nome in uscita",
               "allow_external_calls": "Può chiamare numeri esterni",
-              "external_call_allowed_numbers": "Numeri esterni consentiti come eccezioni"
+              "external_call_allowed_numbers": "Numeri esterni consentiti come eccezioni",
+              "external_blocked_route": "Se la chiamata esterna non è consentita"
             },
             "data_description": {
               "outbound_caller_id": "Numero del chiamante da mostrare nelle chiamate in uscita. Lascia vuoto per usare l'identità abituale. La linea in uscita può applicare il proprio numero.",
               "outbound_caller_name": "Nome del chiamante da mostrare nelle chiamate in uscita. Lascia vuoto per usare il nome abituale. La linea in uscita può sostituirlo.",
               "allow_external_calls": "Consenti a questo account di effettuare chiamate in uscita tramite i trunk SIP. Le chiamate interne e in ingresso restano disponibili.",
-              "external_call_allowed_numbers": "Quando le chiamate esterne sono bloccate, consenti solo questi numeri esatti. Inserisci un numero per riga con sole cifre e un eventuale + iniziale. Mantieni gli zeri iniziali."
+              "external_call_allowed_numbers": "Quando le chiamate esterne sono bloccate, consenti solo questi numeri esatti. Inserisci un numero per riga con sole cifre e un eventuale + iniziale. Mantieni gli zeri iniziali.",
+              "external_blocked_route": "Collega la chiamata a una destinazione interna, per esempio un contatto Automazione che spiega il motivo. Con Nessuna regola la chiamata viene rifiutata."
             }
           },
           "settings": {
@@ -810,13 +812,15 @@
                 "outbound_caller_id": "Numero in uscita",
                 "outbound_caller_name": "Nome in uscita",
                 "allow_external_calls": "Può chiamare numeri esterni",
-                "external_call_allowed_numbers": "Numeri esterni consentiti come eccezioni"
+                "external_call_allowed_numbers": "Numeri esterni consentiti come eccezioni",
+                "external_blocked_route": "Se la chiamata esterna non è consentita"
               },
               "data_description": {
                 "outbound_caller_id": "Numero del chiamante da mostrare nelle chiamate in uscita. Lascia vuoto per usare l'identità abituale. La linea in uscita può applicare il proprio numero.",
                 "outbound_caller_name": "Nome del chiamante da mostrare nelle chiamate in uscita. Lascia vuoto per usare il nome abituale. La linea in uscita può sostituirlo.",
                 "allow_external_calls": "Consenti a questo account di effettuare chiamate in uscita tramite i trunk SIP. Le chiamate interne e in ingresso restano disponibili.",
-                "external_call_allowed_numbers": "Quando le chiamate esterne sono bloccate, consenti solo questi numeri esatti. Inserisci un numero per riga con sole cifre e un eventuale + iniziale. Mantieni gli zeri iniziali."
+                "external_call_allowed_numbers": "Quando le chiamate esterne sono bloccate, consenti solo questi numeri esatti. Inserisci un numero per riga con sole cifre e un eventuale + iniziale. Mantieni gli zeri iniziali.",
+                "external_blocked_route": "Collega la chiamata a una destinazione interna, per esempio un contatto Automazione che spiega il motivo. Con Nessuna regola la chiamata viene rifiutata."
               }
             },
             "settings": {
@@ -938,13 +942,15 @@
                 "outbound_caller_id": "Numero in uscita",
                 "outbound_caller_name": "Nome in uscita",
                 "allow_external_calls": "Può chiamare numeri esterni",
-                "external_call_allowed_numbers": "Numeri esterni consentiti come eccezioni"
+                "external_call_allowed_numbers": "Numeri esterni consentiti come eccezioni",
+                "external_blocked_route": "Se la chiamata esterna non è consentita"
               },
               "data_description": {
                 "outbound_caller_id": "Numero del chiamante da mostrare nelle chiamate in uscita. Lascia vuoto per usare l'identità abituale. La linea in uscita può applicare il proprio numero.",
                 "outbound_caller_name": "Nome del chiamante da mostrare nelle chiamate in uscita. Lascia vuoto per usare il nome abituale. La linea in uscita può sostituirlo.",
                 "allow_external_calls": "Consenti a questo account di effettuare chiamate in uscita tramite i trunk SIP. Le chiamate interne e in ingresso restano disponibili.",
-                "external_call_allowed_numbers": "Quando le chiamate esterne sono bloccate, consenti solo questi numeri esatti. Inserisci un numero per riga con sole cifre e un eventuale + iniziale. Mantieni gli zeri iniziali."
+                "external_call_allowed_numbers": "Quando le chiamate esterne sono bloccate, consenti solo questi numeri esatti. Inserisci un numero per riga con sole cifre e un eventuale + iniziale. Mantieni gli zeri iniziali.",
+                "external_blocked_route": "Collega la chiamata a una destinazione interna, per esempio un contatto Automazione che spiega il motivo. Con Nessuna regola la chiamata viene rifiutata."
               }
             },
             "settings": {
@@ -1703,13 +1709,15 @@
                 "outbound_caller_id": "Numero in uscita",
                 "outbound_caller_name": "Nome in uscita",
                 "allow_external_calls": "Può chiamare numeri esterni",
-                "external_call_allowed_numbers": "Numeri esterni consentiti come eccezioni"
+                "external_call_allowed_numbers": "Numeri esterni consentiti come eccezioni",
+                "external_blocked_route": "Se la chiamata esterna non è consentita"
               },
               "data_description": {
                 "outbound_caller_id": "Numero del chiamante da mostrare nelle chiamate in uscita. Lascia vuoto per usare l'identità abituale. La linea in uscita può applicare il proprio numero.",
                 "outbound_caller_name": "Nome del chiamante da mostrare nelle chiamate in uscita. Lascia vuoto per usare il nome abituale. La linea in uscita può sostituirlo.",
                 "allow_external_calls": "Consenti a questo account di effettuare chiamate in uscita tramite i trunk SIP. Le chiamate interne e in ingresso restano disponibili.",
-                "external_call_allowed_numbers": "Quando le chiamate esterne sono bloccate, consenti solo questi numeri esatti. Inserisci un numero per riga con sole cifre e un eventuale + iniziale. Mantieni gli zeri iniziali."
+                "external_call_allowed_numbers": "Quando le chiamate esterne sono bloccate, consenti solo questi numeri esatti. Inserisci un numero per riga con sole cifre e un eventuale + iniziale. Mantieni gli zeri iniziali.",
+                "external_blocked_route": "Collega la chiamata a una destinazione interna, per esempio un contatto Automazione che spiega il motivo. Con Nessuna regola la chiamata viene rifiutata."
               }
             },
             "settings": {

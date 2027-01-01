@@ -535,13 +535,15 @@
               "outbound_caller_id": "Numéro présenté pour les appels sortants",
               "outbound_caller_name": "Nom présenté pour les appels sortants",
               "allow_external_calls": "Peut appeler des numéros externes",
-              "external_call_allowed_numbers": "Numéros autorisés par exception"
+              "external_call_allowed_numbers": "Numéros autorisés par exception",
+              "external_blocked_route": "Si un appel externe n'est pas autorisé"
             },
             "data_description": {
               "outbound_caller_id": "Numéro d'appelant à afficher pour les appels sortants. Laissez vide pour utiliser l'identité habituelle. La ligne sortante peut appliquer sa propre identité d'appelant.",
               "outbound_caller_name": "Nom d'appelant à afficher pour les appels sortants. Laissez vide pour utiliser le nom habituel. La ligne sortante peut le remplacer.",
               "allow_external_calls": "Autoriser ce compte à passer des appels sortants via les trunks SIP. Les appels internes et entrants restent disponibles.",
-              "external_call_allowed_numbers": "Lorsque les appels externes sont bloqués, seuls ces numéros exacts sont autorisés. Saisissez un numéro par ligne avec des chiffres et un éventuel + initial. Conservez les zéros initiaux."
+              "external_call_allowed_numbers": "Lorsque les appels externes sont bloqués, seuls ces numéros exacts sont autorisés. Saisissez un numéro par ligne avec des chiffres et un éventuel + initial. Conservez les zéros initiaux.",
+              "external_blocked_route": "Dirige l'appel vers une destination interne, par exemple un contact Automatisation qui explique pourquoi. Avec Aucune règle, l'appel est refusé."
             }
           },
           "settings": {
@@ -810,13 +812,15 @@
                 "outbound_caller_id": "Numéro présenté pour les appels sortants",
                 "outbound_caller_name": "Nom présenté pour les appels sortants",
                 "allow_external_calls": "Peut appeler des numéros externes",
-                "external_call_allowed_numbers": "Numéros autorisés par exception"
+                "external_call_allowed_numbers": "Numéros autorisés par exception",
+                "external_blocked_route": "Si un appel externe n'est pas autorisé"
               },
               "data_description": {
                 "outbound_caller_id": "Numéro d'appelant à afficher pour les appels sortants. Laissez vide pour utiliser l'identité habituelle. La ligne sortante peut appliquer sa propre identité d'appelant.",
                 "outbound_caller_name": "Nom d'appelant à afficher pour les appels sortants. Laissez vide pour utiliser le nom habituel. La ligne sortante peut le remplacer.",
                 "allow_external_calls": "Autoriser ce compte à passer des appels sortants via les trunks SIP. Les appels internes et entrants restent disponibles.",
-                "external_call_allowed_numbers": "Lorsque les appels externes sont bloqués, seuls ces numéros exacts sont autorisés. Saisissez un numéro par ligne avec des chiffres et un éventuel + initial. Conservez les zéros initiaux."
+                "external_call_allowed_numbers": "Lorsque les appels externes sont bloqués, seuls ces numéros exacts sont autorisés. Saisissez un numéro par ligne avec des chiffres et un éventuel + initial. Conservez les zéros initiaux.",
+                "external_blocked_route": "Dirige l'appel vers une destination interne, par exemple un contact Automatisation qui explique pourquoi. Avec Aucune règle, l'appel est refusé."
               }
             },
             "settings": {
@@ -938,13 +942,15 @@
                 "outbound_caller_id": "Numéro présenté pour les appels sortants",
                 "outbound_caller_name": "Nom présenté pour les appels sortants",
                 "allow_external_calls": "Peut appeler des numéros externes",
-                "external_call_allowed_numbers": "Numéros autorisés par exception"
+                "external_call_allowed_numbers": "Numéros autorisés par exception",
+                "external_blocked_route": "Si un appel externe n'est pas autorisé"
               },
               "data_description": {
                 "outbound_caller_id": "Numéro d'appelant à afficher pour les appels sortants. Laissez vide pour utiliser l'identité habituelle. La ligne sortante peut appliquer sa propre identité d'appelant.",
                 "outbound_caller_name": "Nom d'appelant à afficher pour les appels sortants. Laissez vide pour utiliser le nom habituel. La ligne sortante peut le remplacer.",
                 "allow_external_calls": "Autoriser ce compte à passer des appels sortants via les trunks SIP. Les appels internes et entrants restent disponibles.",
-                "external_call_allowed_numbers": "Lorsque les appels externes sont bloqués, seuls ces numéros exacts sont autorisés. Saisissez un numéro par ligne avec des chiffres et un éventuel + initial. Conservez les zéros initiaux."
+                "external_call_allowed_numbers": "Lorsque les appels externes sont bloqués, seuls ces numéros exacts sont autorisés. Saisissez un numéro par ligne avec des chiffres et un éventuel + initial. Conservez les zéros initiaux.",
+                "external_blocked_route": "Dirige l'appel vers une destination interne, par exemple un contact Automatisation qui explique pourquoi. Avec Aucune règle, l'appel est refusé."
               }
             },
             "settings": {
@@ -1642,13 +1648,15 @@
                 "outbound_caller_id": "Numéro présenté pour les appels sortants",
                 "outbound_caller_name": "Nom présenté pour les appels sortants",
                 "allow_external_calls": "Peut appeler des numéros externes",
-                "external_call_allowed_numbers": "Numéros autorisés par exception"
+                "external_call_allowed_numbers": "Numéros autorisés par exception",
+                "external_blocked_route": "Si un appel externe n'est pas autorisé"
               },
               "data_description": {
                 "outbound_caller_id": "Numéro d'appelant à afficher pour les appels sortants. Laissez vide pour utiliser l'identité habituelle. La ligne sortante peut appliquer sa propre identité d'appelant.",
                 "outbound_caller_name": "Nom d'appelant à afficher pour les appels sortants. Laissez vide pour utiliser le nom habituel. La ligne sortante peut le remplacer.",
                 "allow_external_calls": "Autoriser ce compte à passer des appels sortants via les trunks SIP. Les appels internes et entrants restent disponibles.",
-                "external_call_allowed_numbers": "Lorsque les appels externes sont bloqués, seuls ces numéros exacts sont autorisés. Saisissez un numéro par ligne avec des chiffres et un éventuel + initial. Conservez les zéros initiaux."
+                "external_call_allowed_numbers": "Lorsque les appels externes sont bloqués, seuls ces numéros exacts sont autorisés. Saisissez un numéro par ligne avec des chiffres et un éventuel + initial. Conservez les zéros initiaux.",
+                "external_blocked_route": "Dirige l'appel vers une destination interne, par exemple un contact Automatisation qui explique pourquoi. Avec Aucune règle, l'appel est refusé."
               }
             },
             "settings": {

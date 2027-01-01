@@ -120,8 +120,9 @@ def transfer_allowed(runtime, decision, selected: frozenset[str]) -> bool:
     def safe_member(endpoint, visited):
         if endpoint is None:
             return False
-        for _, destination in endpoint.policy.destinations():
-            if destination is None or destination.kind is DestinationKind.HANGUP:
+        for name, destination in endpoint.policy.destinations():
+            # That rule acts on calls the phone makes, never on a transfer to it.
+            if name == "external_blocked" or destination is None or destination.kind is DestinationKind.HANGUP:
                 continue
             if destination.kind is not DestinationKind.CONTACT or not safe_redirect(destination.target, visited):
                 return False

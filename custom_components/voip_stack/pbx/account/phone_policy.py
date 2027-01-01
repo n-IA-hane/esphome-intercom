@@ -64,6 +64,7 @@ class PhonePolicy:
     busy: PhoneDestination | None = None
     unavailable: PhoneDestination | None = None
     no_answer: PhoneDestination | None = None
+    external_blocked: PhoneDestination | None = None
     ringing_timeout: float | None = None
     outbound_trunk_id: str = ""
     outbound_caller_id: str = ""
@@ -93,7 +94,7 @@ class PhonePolicy:
     def from_data(cls, data: object | None) -> PhonePolicy:
         if data is None:
             return cls()
-        allowed = {"always", "busy", "unavailable", "no_answer", "ringing_timeout", "outbound_trunk_id",
+        allowed = {"always", "busy", "unavailable", "no_answer", "external_blocked", "ringing_timeout", "outbound_trunk_id",
                    "outbound_caller_id", "outbound_caller_name"}
         if not isinstance(data, Mapping) or set(data) - allowed:
             raise ValueError("invalid phone policy fields")
@@ -103,12 +104,13 @@ class PhonePolicy:
 
         return cls(always=destination("always"), busy=destination("busy"),
             unavailable=destination("unavailable"), no_answer=destination("no_answer"),
+            external_blocked=destination("external_blocked"),
             ringing_timeout=data.get("ringing_timeout"), outbound_trunk_id=data.get("outbound_trunk_id", ""),
             outbound_caller_id=data.get("outbound_caller_id", ""), outbound_caller_name=data.get("outbound_caller_name", ""))
 
     def destinations(self) -> tuple[tuple[str, PhoneDestination | None], ...]:
         return (("always", self.always), ("busy", self.busy), ("unavailable", self.unavailable),
-                ("no_answer", self.no_answer))
+                ("no_answer", self.no_answer), ("external_blocked", self.external_blocked))
 
     def rekey_destinations(self, mapping: Mapping[str, str]) -> PhonePolicy:
         def moved(value: PhoneDestination | None) -> PhoneDestination | None:
@@ -117,7 +119,7 @@ class PhonePolicy:
             return replace(value, target=mapping[value.target])
 
         return replace(self, always=moved(self.always), busy=moved(self.busy),
-            unavailable=moved(self.unavailable), no_answer=moved(self.no_answer))
+            unavailable=moved(self.unavailable), no_answer=moved(self.no_answer), external_blocked=moved(self.external_blocked))
 
     def as_data(self) -> dict[str, object]:
         values: dict[str, object] = {name: value.as_data() for name, value in self.destinations()

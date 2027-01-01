@@ -535,13 +535,15 @@
               "outbound_caller_id": "Číslo odchozího volajícího",
               "outbound_caller_name": "Jméno odchozího volajícího",
               "allow_external_calls": "Může volat na externí čísla",
-              "external_call_allowed_numbers": "Povolené výjimky pro čísla"
+              "external_call_allowed_numbers": "Povolené výjimky pro čísla",
+              "external_blocked_route": "Pokud externí hovor není povolen"
             },
             "data_description": {
               "outbound_caller_id": "Číslo zobrazované u odchozích hovorů. Prázdné pole použije obvyklou identitu. Odchozí trunk může nastavit vlastní číslo.",
               "outbound_caller_name": "Jméno zobrazované u odchozích hovorů. Prázdné pole použije obvyklé jméno. Odchozí trunk ho může nahradit.",
               "allow_external_calls": "Povolit tomuto účtu odchozí hovory přes SIP trunky. Interní a příchozí hovory zůstávají dostupné.",
-              "external_call_allowed_numbers": "Při zákazu externích hovorů povolit pouze tato přesná čísla. Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku. Zachovejte počáteční nuly."
+              "external_call_allowed_numbers": "Při zákazu externích hovorů povolit pouze tato přesná čísla. Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku. Zachovejte počáteční nuly.",
+              "external_blocked_route": "Spojí hovor s interním cílem, například s kontaktem automatizace, který vysvětlí důvod. Při volbě Žádné pravidlo se hovor odmítne."
             }
           },
           "settings": {
@@ -810,13 +812,15 @@
                 "outbound_caller_id": "Číslo odchozího volajícího",
                 "outbound_caller_name": "Jméno odchozího volajícího",
                 "allow_external_calls": "Může volat na externí čísla",
-                "external_call_allowed_numbers": "Povolené výjimky pro čísla"
+                "external_call_allowed_numbers": "Povolené výjimky pro čísla",
+                "external_blocked_route": "Pokud externí hovor není povolen"
               },
               "data_description": {
                 "outbound_caller_id": "Číslo zobrazované u odchozích hovorů. Prázdné pole použije obvyklou identitu. Odchozí trunk může nastavit vlastní číslo.",
                 "outbound_caller_name": "Jméno zobrazované u odchozích hovorů. Prázdné pole použije obvyklé jméno. Odchozí trunk ho může nahradit.",
                 "allow_external_calls": "Povolit tomuto účtu odchozí hovory přes SIP trunky. Interní a příchozí hovory zůstávají dostupné.",
-                "external_call_allowed_numbers": "Při zákazu externích hovorů povolit pouze tato přesná čísla. Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku. Zachovejte počáteční nuly."
+                "external_call_allowed_numbers": "Při zákazu externích hovorů povolit pouze tato přesná čísla. Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku. Zachovejte počáteční nuly.",
+                "external_blocked_route": "Spojí hovor s interním cílem, například s kontaktem automatizace, který vysvětlí důvod. Při volbě Žádné pravidlo se hovor odmítne."
               }
             },
             "settings": {
@@ -938,13 +942,15 @@
                 "outbound_caller_id": "Číslo odchozího volajícího",
                 "outbound_caller_name": "Jméno odchozího volajícího",
                 "allow_external_calls": "Může volat na externí čísla",
-                "external_call_allowed_numbers": "Povolené výjimky pro čísla"
+                "external_call_allowed_numbers": "Povolené výjimky pro čísla",
+                "external_blocked_route": "Pokud externí hovor není povolen"
               },
               "data_description": {
                 "outbound_caller_id": "Číslo zobrazované u odchozích hovorů. Prázdné pole použije obvyklou identitu. Odchozí trunk může nastavit vlastní číslo.",
                 "outbound_caller_name": "Jméno zobrazované u odchozích hovorů. Prázdné pole použije obvyklé jméno. Odchozí trunk ho může nahradit.",
                 "allow_external_calls": "Povolit tomuto účtu odchozí hovory přes SIP trunky. Interní a příchozí hovory zůstávají dostupné.",
-                "external_call_allowed_numbers": "Při zákazu externích hovorů povolit pouze tato přesná čísla. Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku. Zachovejte počáteční nuly."
+                "external_call_allowed_numbers": "Při zákazu externích hovorů povolit pouze tato přesná čísla. Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku. Zachovejte počáteční nuly.",
+                "external_blocked_route": "Spojí hovor s interním cílem, například s kontaktem automatizace, který vysvětlí důvod. Při volbě Žádné pravidlo se hovor odmítne."
               }
             },
             "settings": {
@@ -1703,13 +1709,15 @@
                 "outbound_caller_id": "Číslo odchozího volajícího",
                 "outbound_caller_name": "Jméno odchozího volajícího",
                 "allow_external_calls": "Může volat na externí čísla",
-                "external_call_allowed_numbers": "Povolené výjimky pro čísla"
+                "external_call_allowed_numbers": "Povolené výjimky pro čísla",
+                "external_blocked_route": "Pokud externí hovor není povolen"
               },
               "data_description": {
                 "outbound_caller_id": "Číslo zobrazované u odchozích hovorů. Prázdné pole použije obvyklou identitu. Odchozí trunk může nastavit vlastní číslo.",
                 "outbound_caller_name": "Jméno zobrazované u odchozích hovorů. Prázdné pole použije obvyklé jméno. Odchozí trunk ho může nahradit.",
                 "allow_external_calls": "Povolit tomuto účtu odchozí hovory přes SIP trunky. Interní a příchozí hovory zůstávají dostupné.",
-                "external_call_allowed_numbers": "Při zákazu externích hovorů povolit pouze tato přesná čísla. Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku. Zachovejte počáteční nuly."
+                "external_call_allowed_numbers": "Při zákazu externích hovorů povolit pouze tato přesná čísla. Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku. Zachovejte počáteční nuly.",
+                "external_blocked_route": "Spojí hovor s interním cílem, například s kontaktem automatizace, který vysvětlí důvod. Při volbě Žádné pravidlo se hovor odmítne."
               }
             },
             "settings": {

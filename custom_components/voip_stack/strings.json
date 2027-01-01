@@ -535,13 +535,15 @@
               "outbound_caller_id": "Outgoing caller number",
               "outbound_caller_name": "Outgoing caller name",
               "allow_external_calls": "Can call external numbers",
-              "external_call_allowed_numbers": "Allowed number exceptions"
+              "external_call_allowed_numbers": "Allowed number exceptions",
+              "external_blocked_route": "If an external call is not allowed"
             },
             "data_description": {
               "outbound_caller_id": "Caller number to show on outgoing calls. Leave empty to use the usual identity. The outgoing line may apply its own caller ID.",
               "outbound_caller_name": "Caller name to show on outgoing calls. Leave empty to use the usual name. The outgoing line may replace it.",
               "allow_external_calls": "Allow this account to make outgoing calls through SIP trunks. Internal and incoming calls remain available.",
-              "external_call_allowed_numbers": "When external calls are off, allow these exact numbers. Enter one per row with digits and an optional leading +. Keep leading zeros."
+              "external_call_allowed_numbers": "When external calls are off, allow these exact numbers. Enter one per row with digits and an optional leading +. Keep leading zeros.",
+              "external_blocked_route": "Connect the call to an internal destination, such as an Automation contact that explains why. With No rule, the call is refused."
             }
           },
           "settings": {
@@ -810,13 +812,15 @@
                 "outbound_caller_id": "Outgoing caller number",
                 "outbound_caller_name": "Outgoing caller name",
                 "allow_external_calls": "Can call external numbers",
-                "external_call_allowed_numbers": "Allowed number exceptions"
+                "external_call_allowed_numbers": "Allowed number exceptions",
+                "external_blocked_route": "If an external call is not allowed"
               },
               "data_description": {
                 "outbound_caller_id": "Caller number to show on outgoing calls. Leave empty to use the usual identity. The outgoing line may apply its own caller ID.",
                 "outbound_caller_name": "Caller name to show on outgoing calls. Leave empty to use the usual name. The outgoing line may replace it.",
                 "allow_external_calls": "Allow this account to make outgoing calls through SIP trunks. Internal and incoming calls remain available.",
-                "external_call_allowed_numbers": "When external calls are off, allow these exact numbers. Enter one per row with digits and an optional leading +. Keep leading zeros."
+                "external_call_allowed_numbers": "When external calls are off, allow these exact numbers. Enter one per row with digits and an optional leading +. Keep leading zeros.",
+                "external_blocked_route": "Connect the call to an internal destination, such as an Automation contact that explains why. With No rule, the call is refused."
               }
             },
             "settings": {
@@ -938,13 +942,15 @@
                 "outbound_caller_id": "Outgoing caller number",
                 "outbound_caller_name": "Outgoing caller name",
                 "allow_external_calls": "Can call external numbers",
-                "external_call_allowed_numbers": "Allowed number exceptions"
+                "external_call_allowed_numbers": "Allowed number exceptions",
+                "external_blocked_route": "If an external call is not allowed"
               },
               "data_description": {
                 "outbound_caller_id": "Caller number to show on outgoing calls. Leave empty to use the usual identity. The outgoing line may apply its own caller ID.",
                 "outbound_caller_name": "Caller name to show on outgoing calls. Leave empty to use the usual name. The outgoing line may replace it.",
                 "allow_external_calls": "Allow this account to make outgoing calls through SIP trunks. Internal and incoming calls remain available.",
-                "external_call_allowed_numbers": "When external calls are off, allow these exact numbers. Enter one per row with digits and an optional leading +. Keep leading zeros."
+                "external_call_allowed_numbers": "When external calls are off, allow these exact numbers. Enter one per row with digits and an optional leading +. Keep leading zeros.",
+                "external_blocked_route": "Connect the call to an internal destination, such as an Automation contact that explains why. With No rule, the call is refused."
               }
             },
             "settings": {
@@ -1703,13 +1709,15 @@
                 "outbound_caller_id": "Outgoing caller number",
                 "outbound_caller_name": "Outgoing caller name",
                 "allow_external_calls": "Can call external numbers",
-                "external_call_allowed_numbers": "Allowed number exceptions"
+                "external_call_allowed_numbers": "Allowed number exceptions",
+                "external_blocked_route": "If an external call is not allowed"
               },
               "data_description": {
                 "outbound_caller_id": "Caller number to show on outgoing calls. Leave empty to use the usual identity. The outgoing line may apply its own caller ID.",
                 "outbound_caller_name": "Caller name to show on outgoing calls. Leave empty to use the usual name. The outgoing line may replace it.",
                 "allow_external_calls": "Allow this account to make outgoing calls through SIP trunks. Internal and incoming calls remain available.",
-                "external_call_allowed_numbers": "When external calls are off, allow these exact numbers. Enter one per row with digits and an optional leading +. Keep leading zeros."
+                "external_call_allowed_numbers": "When external calls are off, allow these exact numbers. Enter one per row with digits and an optional leading +. Keep leading zeros.",
+                "external_blocked_route": "Connect the call to an internal destination, such as an Automation contact that explains why. With No rule, the call is refused."
               }
             },
             "settings": {

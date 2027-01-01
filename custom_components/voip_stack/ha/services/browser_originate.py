@@ -210,17 +210,32 @@ async def _async_resolve_browser_call_route(
             route = plan.lookup(target, contacts, source_endpoint_id=endpoint_id, trunk_id=trunk_selection.identity)
         route = admit_outgoing_route_choice(hass, route, override)
         routing_call_id = session.call_id
-    from ...pbx.plan.targets import resolve_phone_target
+    from ...pbx.plan.targets import external_blocked_route, resolve_phone_target
 
     from ..sip.linked_number import linked_number_resolver
-    resolved = resolve_phone_target(
+    endpoints = endpoint_directory(hass)
+    route_resolver = partial(plan.lookup, source_endpoint_id=endpoint_id, trunk_id=trunk_selection.identity)
+    resolve_target = partial(resolve_phone_target,
         linked_number_resolver=linked_number_resolver(hass, trunk_selection.identity),
-        decision=route,
-        endpoint_registry=endpoint_directory(hass),
+        endpoint_registry=endpoints,
         roster_entries=contacts,
-        route_resolver=partial(plan.lookup, source_endpoint_id=endpoint_id, trunk_id=trunk_selection.identity),
-        call_id=routing_call_id or "", apply_policy=not explicit_route,
+        route_resolver=route_resolver,
+        call_id=routing_call_id or "",
     )
+    resolved = resolve_target(decision=route, apply_policy=not explicit_route)
+
+    def denied(result) -> str:
+        """Name the account whose restriction stops this external route."""
+        selected = result.decision
+        if result.failure is not None or (selected.action is not RouteAction.TRUNK
+                and not is_any_trunk_uri(require_runtime_data(hass), selected.sip_uri)):
+            return ""
+        return external_call_denied(cfg, endpoint_id, *result.forwarded_endpoint_ids, number=external_number(selected))
+
+    if (restricted := denied(resolved)) and (alternative := external_blocked_route(
+            endpoints.get(endpoint_id), restricted, endpoint_registry=endpoints, roster_entries=contacts,
+            route_resolver=route_resolver)) is not None:
+        resolved = resolve_target(decision=alternative)
     if resolved.failure is not None:
         raise _service_error(
             f"Phone routing failed: {resolved.failure.detail}",
@@ -232,11 +247,8 @@ async def _async_resolve_browser_call_route(
     route = replace(resolved.decision, ringing_timeout=route.ringing_timeout)
     if route.reason is RouteReason.TRUNK_UNAVAILABLE:
         raise trunk_selection.unavailable_error()
-    policy_endpoint_ids = getattr(resolved, "forwarded_endpoint_ids", ())
-    if external_call_denied(cfg, endpoint_id, *policy_endpoint_ids, number=external_number(route)) and (
-        route.action is RouteAction.TRUNK
-        or is_any_trunk_uri(require_runtime_data(hass), route.sip_uri)
-    ):
+    policy_endpoint_ids = resolved.forwarded_endpoint_ids
+    if denied(resolved):
         from ...core.trace import call_progress
         call_progress(_LOGGER, 0, "Blocked: %s -> %s | External calls disabled", local_name, external_number(route) or target)
         raise _service_error("External calls are disabled for this phone", "external_calls_disabled")

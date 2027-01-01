@@ -7,14 +7,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import logging
 from typing import TYPE_CHECKING, Callable
 
 from ..call.causes import TerminalReason
 from ..account.phone_endpoint import EndpointAvailability, PhoneEndpoint
 from .routing import RouteAction, RouteReason
-from ..account.phone_policy import DestinationKind
+from ..account.phone_policy import DestinationKind, PhoneDestination
 from ...core.trace import trace_call
 
 if TYPE_CHECKING:
@@ -86,7 +86,6 @@ def initial_phone_fallback(
     choice: RouteChoice, decision: RouteDecision, endpoints: EndpointRegistry, call_id: str,
 ) -> RouteChoice:
     """Select one alternative before Dial, never on a busy, declined or forbidden call."""
-    from dataclasses import replace
     from ..call.route_selection import RouteChoice
 
     endpoint = _decision_endpoint(endpoints, decision)
@@ -105,6 +104,35 @@ def initial_phone_fallback(
         return replace(choice, selection=choice.selection.redirected(choice.fallback_destination),
             fallback_destination="")
     return choice
+
+
+def _policy_route(rule: PhoneDestination, endpoints: EndpointRegistry | None,
+                  roster_entries: list[RosterEntry],
+                  route_resolver: Callable[[str, list[RosterEntry]], RouteDecision]) -> RouteDecision:
+    """Resolve a saved rule to its current public alias before using the dial plan."""
+    from ..call.route_selection import DestinationSelection
+
+    target = f"voicemail.{rule.target}" if rule.kind is DestinationKind.VOICEMAIL else rule.target
+    # Persisted endpoint references survive display-name/extension changes.
+    endpoint = endpoints.get(target) if endpoints is not None else None
+    if endpoint is not None:
+        target = endpoint.username
+    return replace(route_resolver(target, roster_entries), selection=DestinationSelection.configured(target))
+
+
+def external_blocked_route(
+    caller: PhoneEndpoint | None, denied: str, *, endpoint_registry: EndpointRegistry | None,
+    roster_entries: list[RosterEntry],
+    route_resolver: Callable[[str, list[RosterEntry]], RouteDecision],
+) -> RouteDecision | None:
+    """Select the caller's own alternative to an external call it may not make.
+
+    A restriction inherited from a forwarding phone keeps its plain refusal.
+    """
+    rule = caller.policy.external_blocked if caller is not None and denied == caller.endpoint_id else None
+    if rule is None or rule.kind not in {DestinationKind.CONTACT, DestinationKind.VOICEMAIL}:
+        return None
+    return _policy_route(rule, endpoint_registry, roster_entries, route_resolver)
 
 
 def resolve_phone_target(
@@ -134,29 +162,25 @@ def resolve_phone_target(
             busy=bool(candidate.dnd or (candidate.active_call_id and candidate.active_call_id != call_id)),
             unavailable=candidate.availability is not EndpointAvailability.AVAILABLE,
         )
-        forward_target = ""
-        if fallback is not None:
-            policy_reason = (
-                "unconditional forwarding" if candidate.policy.always is not None
-                else "do not disturb" if candidate.dnd
-                else "busy" if candidate.active_call_id and candidate.active_call_id != call_id
-                else "unavailable"
-            )
-            if fallback.kind is DestinationKind.HANGUP:
-                trace_call(_LOGGER, call_id, "Phone %s policy rejects the call: %s",
-                    candidate.name, policy_reason)
-                return TargetResolution(decision, candidate, TargetRefusal(TerminalReason.BUSY, "phone_policy"))
-            if fallback.kind is DestinationKind.MOBILE:
-                visited_endpoint_ids.add(candidate.endpoint_id)
-                selected = linked_number_resolver(candidate, fallback.target) if linked_number_resolver else None
-                if selected is None or selected.action is not RouteAction.TRUNK:
-                    cause = route_rejection_cause(selected) if selected else TerminalReason.UNAVAILABLE
-                    return TargetResolution(decision, None, TargetRefusal(cause, "linked_number_unavailable"))
-                return TargetResolution(selected, None, forwarded_endpoint_ids=tuple(sorted(visited_endpoint_ids)))
-            forward_target = (f"voicemail.{fallback.target}"
-                              if fallback.kind is DestinationKind.VOICEMAIL else fallback.target)
-        if not forward_target:
+        if fallback is None:
             return TargetResolution(decision, candidate, forwarded_endpoint_ids=tuple(sorted(visited_endpoint_ids)))
+        policy_reason = (
+            "unconditional forwarding" if candidate.policy.always is not None
+            else "do not disturb" if candidate.dnd
+            else "busy" if candidate.active_call_id and candidate.active_call_id != call_id
+            else "unavailable"
+        )
+        if fallback.kind is DestinationKind.HANGUP:
+            trace_call(_LOGGER, call_id, "Phone %s policy rejects the call: %s",
+                candidate.name, policy_reason)
+            return TargetResolution(decision, candidate, TargetRefusal(TerminalReason.BUSY, "phone_policy"))
+        if fallback.kind is DestinationKind.MOBILE:
+            visited_endpoint_ids.add(candidate.endpoint_id)
+            selected = linked_number_resolver(candidate, fallback.target) if linked_number_resolver else None
+            if selected is None or selected.action is not RouteAction.TRUNK:
+                cause = route_rejection_cause(selected) if selected else TerminalReason.UNAVAILABLE
+                return TargetResolution(decision, None, TargetRefusal(cause, "linked_number_unavailable"))
+            return TargetResolution(selected, None, forwarded_endpoint_ids=tuple(sorted(visited_endpoint_ids)))
         if candidate.endpoint_id in visited_endpoint_ids:
             _LOGGER.warning(
                 "Phone forward loop rejected call_id=%s endpoint=%s visited=%s",
@@ -170,20 +194,11 @@ def resolve_phone_target(
                 TargetRefusal(TerminalReason.ROUTE_FAILED, "forward_loop"),
             )
         visited_endpoint_ids.add(candidate.endpoint_id)
-        # Persisted endpoint references survive display-name/extension changes.
-        # Resolve them to the current public alias before using the dial plan.
-        target_endpoint = endpoint_registry.get(forward_target) if endpoint_registry is not None else None
-        if target_endpoint is not None:
-            forward_target = target_endpoint.username
-        from dataclasses import replace
-        from ..call.route_selection import DestinationSelection
-
-        decision = replace(route_resolver(forward_target, roster_entries),
-                           selection=DestinationSelection.configured(forward_target))
+        decision = _policy_route(fallback, endpoint_registry, roster_entries, route_resolver)
         trace_call(
             _LOGGER, call_id,
             "Phone %s redirects to %s: %s policy, route=%s",
             candidate.name,
-            decision.entry.display_name if decision.entry is not None else forward_target,
+            decision.entry.display_name if decision.entry is not None else decision.target,
             policy_reason, decision.action.value,
         )
