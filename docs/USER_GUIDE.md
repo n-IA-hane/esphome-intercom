@@ -220,6 +220,25 @@ visibility:
     state_not: idle
 ```
 
+The hidden card still receives calls and appears when one arrives. Add it to
+every view where you want to answer, or use
+[call popups](#receive-calls-over-other-home-assistant-views) instead.
+
+You can also start a call from your own button. Any card with a tap action can
+do it. The call then appears in the compact card on the same view:
+
+```yaml
+type: button
+name: Call the office
+icon: mdi:phone
+tap_action:
+  action: perform-action
+  perform_action: voip_stack.call
+  data:
+    device_id: YOUR_KITCHEN_DEVICE
+    destination: Office
+```
+
 ### Share one account across your phones
 
 A call to the kitchen can ring the tablet, a desk phone and the ESP on the
