@@ -1530,7 +1530,7 @@
           },
           "data_description": {
             "interval_minutes": "Od 5 minut do 24 hodin (1440 minut).",
-            "share_mode": "Při volbě „Pouze identifikace volajícího“ se tyto kontakty nezobrazí na telefonech. Jména volajících se podle nich určují i nadále.",
+            "share_mode": "Při volbě \"Pouze identifikace volajícího\" se tyto kontakty nezobrazí na telefonech. Jména volajících se podle nich určují i nadále.",
             "share_categories": "Používá se pouze při sdílení podle kategorií. Sdílejí se kontakty z kterékoli uvedené kategorie.",
             "enabled": "Vypnutím se synchronizované kontakty odeberou, dokud volbu znovu nezapnete."
           }
@@ -1540,7 +1540,7 @@
         "cannot_connect": "Z této adresy se nepodařilo načíst adresář. Zkontrolujte adresu a dostupnost serveru.",
         "invalid_auth": "Server odmítl uživatelské jméno nebo heslo.",
         "tls_error": "Zabezpečené připojení selhalo. Zkontrolujte certifikát, nebo u serveru s certifikátem podepsaným sebou samým vypněte ověřování certifikátu.",
-        "http_not_allowed": "Pro adresu http:// je nutné zapnout volbu „Povolit nešifrované HTTP“.",
+        "http_not_allowed": "Pro adresu http:// je nutné zapnout volbu \"Povolit nešifrované HTTP\".",
         "password_required": "Zadejte heslo znovu. Uložené heslo se zachová pouze pro stejný server a uživatelské jméno.",
         "no_collection_selected": "Vyberte alespoň jeden adresář."
       },
