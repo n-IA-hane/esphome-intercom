@@ -46,11 +46,8 @@ async def request_route_override(
 ) -> AutomationRoute:
     """Open one bounded automation window or keep the dialplan default."""
 
-    if (
-        (authenticated_account and not native_override)
-        or not caller_is_trusted_endpoint
-        or not automation_routing_enabled
-    ):
+    event_override = automation_routing_enabled and not authenticated_account
+    if not caller_is_trusted_endpoint or not (native_override or event_override):
         trace_call(
             _LOGGER, invite.call_id,
             "Using the central dialplan without a routing-action window: %s",
@@ -69,5 +66,6 @@ async def request_route_override(
     )
     if session is None:
         return AutomationRoute()
-    payload = await request_route_window(hass, session, invite=invite, decision=decision)
+    payload = await request_route_window(hass, session, invite=invite, decision=decision,
+                                         wait_for_event_routing=event_override)
     return AutomationRoute.from_payload(payload)

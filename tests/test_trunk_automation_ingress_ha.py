@@ -9,7 +9,7 @@ from homeassistant.helpers.script import Script
 from homeassistant.helpers.trigger import TriggerConfig
 from custom_components.voip_stack.ha.composition.native_services import register_native_services
 from custom_components.voip_stack import trigger
-from .test_automation_originate_ha import lab as lab
+from .test_automation_originate_ha import assert_call_resources_released, lab as lab
 from .test_peer_trunk_ingress_ha import bind_peer, peer_client
 
 pytestmark = pytest.mark.ha
@@ -54,6 +54,59 @@ async def test_authenticated_trunk_automation_native_ingress_filter(lab, protoco
         async with asyncio.timeout(3):
             while lab.calls.sessions:
                 await asyncio.sleep(.005)
+
+
+@pytest.mark.parametrize("native_line", ["another", "remote"])
+async def test_event_routing_can_choose_after_native_rules_abstain(lab, enable_custom_integrations, native_line):
+    from datetime import timedelta
+    import logging
+    from homeassistant.helpers.entity_platform import EntityPlatform
+    from homeassistant.setup import async_setup_component
+    from custom_components.voip_stack.event import VoipStackCallEvent
+    from custom_components.voip_stack.ha.configuration.entry import config_entry
+    from custom_components.voip_stack.ha.runtime.entry import registration_data
+
+    hass = lab.hass
+    await register_native_services(hass)
+    bind_peer(lab)
+    lab.runtime.trunk_configs["remote"].update(
+        automation_routing_enabled=True, trunk_inbound_default_target="bedroom1")
+    assert await async_setup_component(hass, "event", {})
+    platform = EntityPlatform(hass=hass, logger=logging.getLogger(__name__), domain="event",
+        platform_name="voip_stack", platform=None, scan_interval=timedelta(seconds=30), entity_namespace=None)
+    platform.config_entry = config_entry(hass)
+    await platform.async_add_entities([VoipStackCallEvent(hass, platform.config_entry)])
+    caller = peer_client("UDP", host="127.0.0.1")
+    try:
+        assert await async_setup_component(hass, "automation", {"automation": [{
+            "id": "observer",
+            "triggers": [{"trigger": "voip_stack.route_requested", "options": {"trunk": native_line}}],
+            "actions": [{"event": "route_observation"}],
+        }, {
+            "id": "event_routing",
+            "triggers": [{"trigger": "event.received", "target": {"entity_id": "event.voip_stack_call"},
+                          "options": {"event_type": ["route_requested"]}}],
+            "actions": [{"delay": {"milliseconds": 75}}, {"action": "voip_stack.select_inbound_destination",
+                         "data": {"call_id": "{{ trigger.to_state.attributes.call_id }}", "destination": "bedroom0"}}],
+        }]})
+        await hass.async_start()
+        await hass.async_block_till_done()
+        filters = registration_data(hass).route_trigger_filters.values()
+        assert any(options.get("trunk") == native_line for options in filters)
+        result = await caller.invite(target="8500", remote_host="127.0.0.1",
+            remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
+        if result == "ringing":
+            result = await caller.wait_for_final(timeout=3)
+        assert result == "in_call"
+        assert len(lab.phones[0].invites) == 1 and not lab.phones[1].invites
+    finally:
+        await caller.terminate()
+        await caller.close()
+        async with asyncio.timeout(3):
+            while lab.calls.sessions:
+                await asyncio.sleep(.005)
+        await platform.async_reset()
+    assert_call_resources_released(lab)
 
 
 @pytest.mark.parametrize("action,status", [("decline", 603), ("busy", 486), ("cancel", 487)])

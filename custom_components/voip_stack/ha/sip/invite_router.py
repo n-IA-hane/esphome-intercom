@@ -257,11 +257,8 @@ async def route_invite(
         authenticated_account=bool(invite.authenticated_username) and not trunk_invite,
         native_override=native_override,
         caller_is_trusted_endpoint=bool(source_endpoint or registration_only or trunk_invite),
-        automation_routing_enabled=native_override or bool(
-            _get_inbound_trunk_config(hass).get(
-                CONF_AUTOMATION_ROUTING_ENABLED,
-                False,
-            )
+        automation_routing_enabled=bool(
+            (trunk_cfg if trunk_invite else _get_inbound_trunk_config(hass)).get(CONF_AUTOMATION_ROUTING_ENABLED)
         ),
         trunk_invite=trunk_invite,
     )

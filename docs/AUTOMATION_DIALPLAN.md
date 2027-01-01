@@ -733,8 +733,10 @@ overrides of the default directory route; without a submitted override, the
 normal exact-extension and configured-route precedence still applies.
 
 This proposal ordering is specific to native `route_requested` triggers.
-The legacy event/service API remains an explicit direct decision. Other call
-controls, such as hanging up an active call, retain their normal semantics.
+If you also enabled routing through the call event on a line, that automation
+can still choose a destination when none of the native rules does. It has
+the remainder of the original decision window. A native rule that only
+sends a notification leaves that window open.
 
 ### Route a door phone to P4 when home, otherwise use the default phone
 

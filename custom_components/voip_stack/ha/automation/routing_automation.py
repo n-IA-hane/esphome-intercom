@@ -53,7 +53,7 @@ def admit_outgoing_route_choice(
     return admit_selection(hass, choice.selection, replace(decision, ringing_timeout=choice.ringing_timeout))
 
 
-async def request_route_window(hass, session, *, invite=None, decision=None,
+async def request_route_window(hass, session, *, invite=None, decision=None, wait_for_event_routing=False,
                                timeout=SIP_ROUTE_DECISION_TIMEOUT, stage="initial", timeout_result=None):
     """Share the original future, deadline and accepted result without a registry."""
     registry = call_registry(hass)
@@ -69,6 +69,7 @@ async def request_route_window(hass, session, *, invite=None, decision=None,
         if existing.decision_scope == scope:
             return result
         return await request_route_window(hass, session, invite=invite, decision=decision,
+            wait_for_event_routing=wait_for_event_routing,
             timeout=timeout, stage=stage, timeout_result=timeout_result)
     if existing is not None:
         raise RuntimeError("Another route operation owns this call's decision")
@@ -117,9 +118,13 @@ async def request_route_window(hass, session, *, invite=None, decision=None,
                     severity=ir.IssueSeverity.WARNING, translation_key=issue_id,
                     translation_placeholders=placeholders)
 
+    def exhausted():
+        future.set_result(RouteChoice.from_payload(timeout_result))
+
+    # Event Entity automations can still decide after all native triggers abstain.
     proposals = RouteProposalWindow(dict(registration_data(hass).route_trigger_filters),
                                     valid=valid, ambiguous=ambiguous,
-                                    exhausted=lambda: future.set_result(RouteChoice.from_payload(timeout_result)))
+                                    exhausted=None if wait_for_event_routing else exhausted)
     route.proposals = proposals
 
     async def settle():
