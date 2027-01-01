@@ -490,9 +490,7 @@ async def test_queue_busy_agent_waits_then_first_waiting_call_gets_the_freed_age
     await wait_until(lambda: lab.calls.get_session(client.dialog_ids.call_id) is None)
 
 
-@pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_two_real_waiting_callers_reach_the_same_agent_in_fifo_order(queue_lab):
-    lab = queue_lab
+async def _two_waiting_callers(lab):
     lab.manager.policies[lab.identity] = replace(lab.manager.policies[lab.identity], wrap_up=0)
     lab.manager.agent_states[lab.identity]["bedroom1"] = "paused"
     lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="source2", name="Other", username="other", kind=EndpointKind.SIP_ACCOUNT,
@@ -507,6 +505,35 @@ async def test_two_real_waiting_callers_reach_the_same_agent_in_fifo_order(queue
         result = await second.wait_for_final(timeout=3)
     assert result == "in_call"
     assert [ticket.call_id for ticket in lab.manager.waiting[lab.identity]] == [first.dialog_ids.call_id, second.dialog_ids.call_id]
+    return first, second
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_exiting_caller_frees_a_place_and_the_next_turn_while_fallback_rings(queue_lab):
+    lab = queue_lab
+    lab.manager.policies[lab.identity] = replace(lab.manager.policy(lab.identity), max_wait=0,
+                                                fallback_timeout="bedroom1", max_waiting=2)
+    lab.phones[1].auto_answer = False
+    first, second = await _two_waiting_callers(lab)
+    head = lab.manager.waiting[lab.identity][0]
+    head.deadline = lab.manager.clock()
+    head.changed.set()
+    await wait_until(lambda: bool(lab.phones[1].invites))
+    assert lab.manager.get_state(lab.identity)["waiting"] == 1
+    assert lab.manager.admission_rejection(lab.identity) is None
+    await lab.calls.terminate_call_wait("already-busy", intent=legacy_intent_for(lab.calls.terminate_call_wait, "done"))
+    lab.manager._changed()
+    await wait_for_bridge(lab, second.dialog_ids.call_id)
+    assert lab.calls.get_session(first.dialog_ids.call_id).live
+    await first.terminate()
+    await second.terminate()
+    await wait_until(lambda: not lab.calls.sessions)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_two_real_waiting_callers_reach_the_same_agent_in_fifo_order(queue_lab):
+    lab = queue_lab
+    first, second = await _two_waiting_callers(lab)
     await lab.calls.terminate_call_wait("already-busy", intent=legacy_intent_for(lab.calls.terminate_call_wait, "done"))
     lab.manager._changed()
     await wait_for_bridge(lab, first.dialog_ids.call_id)

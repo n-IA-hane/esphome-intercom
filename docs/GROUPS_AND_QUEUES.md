@@ -192,6 +192,9 @@ defaults to off and is also available as `waiting_tone` in `voip_stack.configure
 Under **Hold audio**, add a row in **Caller messages and operator confirmations**.
 Choose an audio file or enter a message and select the text-to-speech provider.
 Speech can include `{queue}` and `{position}`. The first caller is number 1.
+When a caller leaves the queue, the next caller moves up immediately. An
+operator can take that call while the previous caller hears the exit message
+or waits for the fallback phone to answer.
 
 <img src="images/queue-caller-messages.png" width="400" alt="Hold audio with a voice, a welcome, the caller's position and an operator confirmation">
 

@@ -204,11 +204,11 @@ class QueueManager(EntryQueue):
                 reasons.append("wrap_up")
             row["unavailable_reasons"] = reasons
             row["unavailable_reason"] = reasons[0] if reasons else None
+        waiting = tuple(self.waiting_tickets(queue.queue_id))
         return {"queue_id": queue.queue_id, "name": queue.name,
                 "policy": asdict(self.policies[queue.queue_id]),
-                "waiting": len(self.waiting.get(queue.queue_id, ())), "members": members,
-                "oldest_wait_seconds": max((max(0, self.clock() - ticket.enqueued)
-                    for ticket in self.waiting.get(queue.queue_id, ())), default=0)}
+                "waiting": len(waiting), "members": members,
+                "oldest_wait_seconds": waiting[0].wait_seconds(self.clock()) if waiting else 0}
 
     def phone_summary(self, endpoint_id):
         rows = []

@@ -129,7 +129,7 @@ class QueueTicketLifecycle:
 
     def position(self) -> int:
         """Read the current FIFO position without evaluating an offer."""
-        waiting = self.manager.waiting.get(self.ticket.queue_id, ())
+        waiting = self.manager.waiting_tickets(self.ticket.queue_id)
         return next((index for index, row in enumerate(waiting, 1) if row is self.ticket), 0)
 
     def snapshot(self) -> QueueSnapshot:
@@ -171,7 +171,7 @@ class QueueTicketLifecycle:
 
     def record_exit(self, reason: str, destination: str) -> None:
         self.call.require_current()
-        self.ticket.exit = QueueExit(reason, destination=destination)
+        self.manager.record_exit(self.ticket, QueueExit(reason, destination=destination))
 
     def finish(self, reason: str | None = None) -> None:
         self.manager.finish(self.ticket, reason="abandoned" if reason is None else reason)

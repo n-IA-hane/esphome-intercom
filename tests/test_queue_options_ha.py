@@ -269,6 +269,7 @@ async def test_queue_waiting_tone_on_caller_rtp_stops_when_agent_answers(queue_l
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_queue_audio_reads_the_current_position_without_opening_a_level(queue_lab, monkeypatch):
     from types import SimpleNamespace
+    from custom_components.voip_stack.apps.queue.coordinator import QueueExit
     from custom_components.voip_stack.apps.queue.policy import AgentLevel
     from custom_components.voip_stack.ha.composition.queue.queue_services import QueueServices
     from tests.support.virtual_clock import VirtualClock
@@ -292,6 +293,12 @@ async def test_queue_audio_reads_the_current_position_without_opening_a_level(qu
         assert manager.next_escalation(second) is None
         assert second.open_level == 0
         assert services.position() == 2
+        second.changed.clear()
+        manager.record_exit(first, QueueExit("timeout"))
+        assert second.changed.is_set()
+        assert services.position() == 1
+        clock.advance(.5)
+        assert first.wait_seconds(clock.time()) == 4
         manager.finish(first)
         assert services.position() == 1
         assert manager.claim_turn(second) == ("bedroom0", "bedroom1")

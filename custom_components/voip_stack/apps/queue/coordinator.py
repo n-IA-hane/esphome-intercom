@@ -172,6 +172,7 @@ class QueueTicket:
     adopted_agent: str = ""
     forward_destination: str = ""
     exit: QueueExit | None = None
+    exit_started: float | None = None
     source_endpoint_id: str = ""
     previous_queues: frozenset[str] = frozenset()
     open_level: int = 0
@@ -180,6 +181,11 @@ class QueueTicket:
         self.forward_destination = destination
         if self.exit is not None:
             self.exit = replace(self.exit, destination=destination)
+
+    def wait_seconds(self, now: float) -> float:
+        """Stop the wait before an exit announcement or a fallback rings."""
+        end = self.exit_started if self.exit_started is not None else now
+        return max(0, end - self.enqueued)
 
 
 class QueueCoordinator:
@@ -347,6 +353,17 @@ class QueueCoordinator:
             return ()
         return tuple(self._matching_members(queue, QUEUE_EXCLUSIONS))
 
+    def waiting_tickets(self, queue_id: str) -> Iterator[QueueTicket]:
+        """An exiting ticket still owns its handoff, but no longer occupies a place."""
+        return (ticket for ticket in self.waiting.get(queue_id, ()) if ticket.exit is None)
+
+    def record_exit(self, ticket: QueueTicket, cause: QueueExit) -> None:
+        if ticket.closed or ticket.exit is not None:
+            return
+        ticket.exit = cause
+        ticket.exit_started = self.clock()
+        self._changed(queue_ids={ticket.queue_id})
+
     def admission_rejection(self, ref: str, *, retained_queue: str = "",
                             source_endpoint_id: str = "") -> QueueExit | None:
         """Return the same admission policy before routing and at commit."""
@@ -358,9 +375,9 @@ class QueueCoordinator:
         policy = self.policy(ref)
         if self.closed or not policy.enabled:
             return QueueExit("queue_disabled", "rejected", "" if self.closed else policy.fallback_for("queue_disabled"))
-        pending = self.waiting.get(queue.queue_id, ())
+        pending = sum(1 for _ in self.waiting_tickets(queue.queue_id))
         held = sum(ticket.queue_id == queue.queue_id for ticket in self.staged_admissions.values())
-        if len(pending) + held >= policy.max_waiting:
+        if pending + held >= policy.max_waiting:
             return QueueExit("queue_full", "rejected", policy.fallback_for("queue_full"))
         if not policy.join_wait and not self.has_matching_agents(
                 ref, policy.join_when, policy.join_exclude, exclude_endpoint_id=source_endpoint_id):
@@ -507,7 +524,7 @@ class QueueCoordinator:
         departure = previous.exit or QueueExit("queue_transfer", destination=f"queue:{prepared.queue_id}")
         previous.exit = QueueExit(departure.cause, "forwarded", departure.destination)
         self._event(QueueEventKind.EXITED, previous, **previous.exit.event_fields(),
-                    wait_seconds=max(0, self.clock() - previous.enqueued))
+                    wait_seconds=previous.wait_seconds(self.clock()))
         self._event(QueueEventKind.ENTERED, prepared)
         members = tuple(member for key in (previous.queue_id, prepared.queue_id)
                         if (queue := self.definitions.get(key)) is not None for member in queue.members)
@@ -545,9 +562,9 @@ class QueueCoordinator:
 
     def claim_turn(self, ticket: QueueTicket) -> tuple[str, ...]:
         """The FIFO head atomically reserves agents across all queues."""
-        pending = self.waiting.get(ticket.queue_id, ())
+        head = next(self.waiting_tickets(ticket.queue_id), None)
         definition = self.resolve(ticket.queue_id)
-        if (ticket.closed or definition is None or not pending or pending[0] is not ticket
+        if (ticket.closed or definition is None or head is not ticket
                 or (ticket.deadline is not None and ticket.deadline <= self.clock())):
             return ()
         if ticket.reserved:
@@ -648,7 +665,7 @@ class QueueCoordinator:
         if ticket.admitted and ticket.connected_at is None:
             ticket.exit = queue_exit or ticket.exit or QueueExit(reason)
             self._event(QueueEventKind.EXITED, ticket, **ticket.exit.event_fields(),
-                        wait_seconds=max(0, self.clock() - ticket.enqueued))
+                        wait_seconds=ticket.wait_seconds(self.clock()))
         if connected_endpoint:
             self.start_wrap_up(ticket.queue_id, connected_endpoint, duration=ticket.policy.wrap_up, notify=False)
         if notify:
