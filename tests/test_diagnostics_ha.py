@@ -1,0 +1,47 @@
+"""The diagnostic download keeps routing identities out of support requests."""
+
+import json
+
+from homeassistant.config_entries import ConfigSubentry
+import pytest
+
+from custom_components.voip_stack.diagnostics import async_get_config_entry_diagnostics
+from custom_components.voip_stack.ha.configuration.assist_profiles import AssistProfile
+from custom_components.voip_stack.pbx.plan.inbound_numbers import number_plan
+
+from .test_managed_phones_ha import custom_integration_path as custom_integration_path, phone_lab as phone_lab
+
+pytestmark = pytest.mark.ha
+
+
+@pytest.mark.parametrize("loaded", [True, False])
+async def test_download_redacts_the_number_plan_and_receptionist(phone_lab, loaded, monkeypatch):
+    hass, entry = phone_lab.hass, phone_lab.entry
+    plan = number_plan({
+        "trunk_did_blocks": [{"prefix": "+120255501", "digits": 2, "extension_prefix": "2"}],
+        "trunk_did_exceptions": [{"number": "+12025550127", "destination": "private-desk"}],
+        "trunk_did_unassigned": "private-fallback",
+    })
+    profile = AssistProfile.from_data("desk", {
+        "name": "Reception", "extension": "202", "mode": "receptionist", "pipeline": "private-pipeline",
+        "greeting": "Welcome to Private Studio", "tools": ["transfer"], "destinations": ["phone:private-desk"],
+    })
+    for kind, data in (
+        ("trunk", {**plan, "trunk_did_fixed": "+12025550125", "trunk_inbound_account": "private-account",
+                   "trunk_did_prefix_rules": [{"prefix": "+120255501", "replacement": "2"}],
+                   "trunk_caller_id": "+12025550128", "trunk_caller_name": "private-company", "trunk_transport": "tcp"}),
+        ("phone", {"outbound_caller_id": "+12025550129", "outbound_caller_name": "private-caller",
+                   "person": "person.private", "phone_policy": {"no_answer": {"target": "private-mailbox"}}}),
+        ("physical_phone", {"keys": [{"label": "private-key", "target": "private-target"}]}),
+        ("assist", profile.as_data()),
+    ):
+        hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+            subentry_type=kind, title="Example", unique_id=kind, data=data))
+    with monkeypatch.context() as patch:
+        if not loaded:
+            patch.setattr(entry, "runtime_data", None)
+        report = await async_get_config_entry_diagnostics(hass, entry)
+    encoded = json.dumps(report).casefold()
+    assert "private" not in encoded and "+120255501" not in encoded
+    assert report["config_entry"]["subentries"][0]["data"]["trunk_transport"] == "tcp"
+    assert bool(report["runtime"]) is loaded

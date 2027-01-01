@@ -55,6 +55,8 @@ TO_REDACT = {
     "caller",
     "contact",
     "contacts",
+    "destination",
+    "destinations",
     "device_id",
     "discovery_keys",
     "display_name",
@@ -66,10 +68,12 @@ TO_REDACT = {
     "esphome_mailboxes",
     "esphome_phone_memberships",
     "extension",
+    "greeting",
     LEGACY_INITIAL_ACCOUNT_CONFERENCE_GROUP_KEY,
     LEGACY_INITIAL_ACCOUNT_EXTENSION_KEY,
     LEGACY_INITIAL_ACCOUNT_RING_GROUP_KEY,
     "host",
+    "label",
     "mac",
     "membership_observed",
     "membership_pending",
@@ -78,8 +82,12 @@ TO_REDACT = {
     "external_call_allowed_numbers",
     "offline_forward_target",
     "origin_entry_id",
+    "outbound_caller_id",
+    "outbound_caller_name",
     "outbound_proxy",
     "password",
+    "person",
+    "pipeline",
     "provisioning_token",
     "pin",
     "pin_hash",
@@ -103,10 +111,20 @@ TO_REDACT = {
     "phone_services",
     "sip_uri",
     "subentry_id",
+    "target",
     "title",
     "trunk_auth_username",
     "trunk_allowed_ips",
+    "trunk_caller_id",
+    "trunk_caller_name",
+    "trunk_did_blocks",
+    "trunk_did_exceptions",
+    "trunk_did_fixed",
+    "trunk_did_header",
+    "trunk_did_prefix_rules",
+    "trunk_did_unassigned",
     "trunk_domain",
+    "trunk_inbound_account",
     "trunk_inbound_default_target",
     "trunk_outbound_proxy",
     "trunk_outbound_media_address",
@@ -180,7 +198,7 @@ def _signaling_summary(hass: HomeAssistant) -> dict[str, Any]:
     }
 
 
-def _trunk_summary(hass: HomeAssistant, bucket: dict[str, Any], trunk_id: str | None = None) -> dict[str, Any]:
+def _trunk_summary(hass: HomeAssistant, trunk_id: str | None = None) -> dict[str, Any]:
     """Return registration health without the provider identity."""
 
     trunk = sip_trunk(hass, trunk_id) if trunk_id is not None else sip_trunk(hass)
@@ -201,23 +219,25 @@ def _trunk_summary(hass: HomeAssistant, bucket: dict[str, Any], trunk_id: str | 
     }
 
 
-def _runtime_summary(hass: HomeAssistant, bucket: dict[str, Any]) -> dict[str, Any]:
+def _runtime_summary(hass: HomeAssistant) -> dict[str, Any]:
     runtime = runtime_data(hass)
+    if runtime is None:
+        return {}
     return {
         "endpoints": _endpoint_summary(hass),
         "signaling": _signaling_summary(hass),
-        "trunk": _trunk_summary(hass, bucket),
+        "trunk": _trunk_summary(hass),
         "trunks": [
             {"index": index, "default": identity == runtime.default_trunk_id,
-             **_trunk_summary(hass, bucket, identity)}
+             **_trunk_summary(hass, identity)}
             for index, identity in enumerate(getattr(runtime, "trunk_configs", {}), start=1)
         ],
         "resources": runtime_resource_snapshot(
             call_projection(hass),
             detailed=False,
-            rtp_port_pool=runtime.rtp_port_pool if runtime is not None else None,
-            call_artifacts=runtime.sip if runtime is not None else None,
-            browser_media=runtime.media if runtime is not None else None,
+            rtp_port_pool=runtime.rtp_port_pool,
+            call_artifacts=runtime.sip,
+            browser_media=runtime.media,
             runtime_tasks=getattr(runtime, "tasks", ()),
         ),
     }
@@ -278,14 +298,13 @@ async def async_get_config_entry_diagnostics(
     if is_contacts_entry(entry):
         return {"integration": {"version": INTEGRATION_VERSION},
                 "phonebook_devices": len(dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id))}
-    bucket = hass.data.get(DOMAIN, {})
     return {
         "integration": {
             "version": INTEGRATION_VERSION,
             "entry_state": _enum_value(getattr(entry, "state", "unknown")),
         },
         "config_entry": async_redact_data(entry.as_dict(), TO_REDACT),
-        "runtime": _runtime_summary(hass, bucket),
+        "runtime": _runtime_summary(hass),
     }
 
 
@@ -300,7 +319,7 @@ async def async_get_device_diagnostics(
             "version": INTEGRATION_VERSION,
             "entry_state": _enum_value(getattr(entry, "state", "unknown")),
         },
-        "phone": _device_summary(hass, device),
+        "phone": _device_summary(hass, device) if runtime is not None else {"found": False},
         "resources": runtime_resource_snapshot(
             call_projection(hass),
             detailed=False,
