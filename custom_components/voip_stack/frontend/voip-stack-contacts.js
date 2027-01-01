@@ -472,12 +472,12 @@ class ContactsPanel extends HTMLElement {
     }
   }
 
-  async loadList({ append = false, keep = false } = {}) {
+  async loadList({ append = false, keep = false, more = 0 } = {}) {
     if (!this._hass) return;
     const token = this.begin("list");
     const connection = this.connection;
     const offset = append ? this.items.length : 0;
-    const limit = keep ? Math.min(MAX_PAGE, Math.max(PAGE, this.items.length)) : PAGE;
+    const limit = keep ? Math.min(MAX_PAGE, Math.max(PAGE, this.items.length) + more) : PAGE;
     const payload = { ...this.filters(), offset, limit, include_quick: true };
     this.listBusy = true;
     this.renderList();
@@ -485,12 +485,9 @@ class ContactsPanel extends HTMLElement {
       const result = await this.call("list", payload);
       if (!this.live("list", token, connection)) return;
       if (append && (this.quickRevision !== result.quick_revision || this.visibilityRevision !== result.visibility_revision)) {
-        return this.loadList({keep: true});
+        return this.loadList({keep: true, more: PAGE});
       }
-      if (this.visibilityRevision !== result.visibility_revision) {
-        this.allResults = false;
-        this.selected.clear();
-      }
+      if (this.visibilityRevision !== result.visibility_revision) this.allResults = false;
       this.visibilityRevision = result.visibility_revision;
       const counts = result.categories;
       this.categories = counts && {
@@ -860,7 +857,7 @@ class ContactsPanel extends HTMLElement {
     const actions = [];
     const synced = !managed && (!manual || this.sourcesData?.settings?.manual_share_mode === "caller_id_only");
     const open = favorites => this.openVisibility(item, name, synced, {configurable, favorites});
-    let visibility = configurable ? this.visibilityButton(item, name, synced, open) : null;
+    const visibility = configurable ? this.visibilityButton(item, name, synced, open) : null;
     let quick;
     if (item.assignments?.length) {
       const {selected, total, summary} = this.favoriteSummary(item.assignments,
@@ -889,9 +886,6 @@ class ContactsPanel extends HTMLElement {
         class: "button", href, onclick: navigate, title: label, "aria-label": `${label} · ${name}`,
       }, icon("cog-outline")));
     } else if (!managed) {
-      if (item.enabled && !configurable && !this.accountOnly(item)) {
-        if (this.sourcesData && (!manual || this.hasPublicNumber(item))) visibility = this.shareSelect(item, name);
-      }
       if (!manual && this.sourcesData?.entry_id) {
         const sound = this.soundPicker(item.ringtone_id, value => this.updateVisibility([item], {ringtone_id: value}));
         if (sound) actions.push(sound);
@@ -1354,33 +1348,6 @@ class ContactsPanel extends HTMLElement {
   hasPublicNumber(contact) {
     return Boolean(contact.extension?.trim() || contact.sip_uris?.some(uri => uri.trim())
       || contact.numbers?.some(number => number.raw.trim() && !number.private));
-  }
-
-  shareSelect(item, name) {
-    const t = (text) => this.translate(text);
-    const manual = item.source_id === MANUAL;
-    const visibility = () => manual ? (item.share_override === "hide" ? "hide" : "share") : item.share_override;
-    const label = this.fmt("Phonebook visibility for {name}", { name });
-    const select = h("select", { "aria-label": label, title: label },
-      manual ? null : h("option", { value: "inherit", textContent: t("Use address book settings") }),
-      h("option", { value: "share", textContent: t("Visible in the phonebook") }),
-      h("option", { value: "hide", textContent: t("Hidden from the phonebook") }));
-    select.value = visibility();
-    select.onchange = async () => {
-      const value = select.value;
-      select.disabled = true;
-      try {
-        await this.call("set_share", { contact_id: item.id, value });
-        item.share_override = value;
-        this.loadList({ keep: true });
-        this.loadSources();
-      } catch (error) {
-        select.disabled = false;
-        select.value = visibility();
-        this.say(this.errorText(error));
-      }
-    };
-    return select;
   }
 
   async deleteSelected() {
@@ -2016,7 +1983,7 @@ class ContactsPanel extends HTMLElement {
 
   contactSnapshot(draft, includeIdentity = true) {
     return JSON.stringify([draft.name.trim(), draft.email.trim(), draft.organization.trim(), draft.extension.trim(), draft.sip_uris,
-      draft.categories, draft.share_override, includeIdentity && draft.person,
+      draft.categories, draft.enabled, draft.share_override, includeIdentity && draft.person,
       draft.links,
       draft.visibility.mode, visibleTo(draft.visibility), draft.ringtone,
       draft.numbers.filter(n => n.raw.trim()).map(n => [n.raw.trim(), n.label, n.preferred, n.number_id, n.private])]);
@@ -2079,8 +2046,13 @@ class ContactsPanel extends HTMLElement {
     const privateOnly = h("p", {class: "muted", textContent:
       [t("All numbers are hidden. To share a number, clear its checkbox and choose who can find it in Phonebook."),
         draft.links.length && t("Linked extensions keep their own visibility and favorites settings.")].filter(Boolean).join(" ")});
-    const disabledHelp = h("p", {class: "muted", textContent:
-      t("Disabled contacts stay saved but no longer identify callers or appear in phone directories.")});
+    const disabled = h("div", {class: "notice"},
+      h("p", {textContent: t("Disabled contacts stay saved but no longer identify callers or appear in phone directories.")}),
+      h("button", {type: "button", textContent: t("Enable this contact"), onclick: () => {
+        draft.enabled = true;
+        refreshPrivacy();
+        this.editDialog.querySelector(".buttons .primary").focus();
+      }}));
 
     const numbers = draft.numbers.map((entry, index) => {
       // Only untouched, newly added numbers follow mode and label changes.
@@ -2148,7 +2120,7 @@ class ContactsPanel extends HTMLElement {
         : "Only the link is removed. The account, phones and voicemail stay in place.");
       const onlyPrivate = !this.hasPublicNumber(draft) && draft.numbers.some(row => row.private && row.raw.trim());
       privateOnly.hidden = !draft.enabled || !onlyPrivate;
-      disabledHelp.hidden = draft.enabled;
+      disabled.hidden = draft.enabled;
       visibility.node.hidden = blank && draft.accountMode !== "contact";
       visibility.refresh(!draft.enabled || onlyPrivate);
     };
@@ -2187,7 +2159,7 @@ class ContactsPanel extends HTMLElement {
         ontoggle: event => { draft.linksOpen = event.target.open; }},
         h("summary", {textContent: t("SIP accounts")}), accounts) : accounts || "", unlinked,
       ...mailboxAccounts.map(row => this.mailboxFields(draft, row)),
-      visibility.node, privateOnly, disabledHelp,
+      visibility.node, privateOnly, disabled,
       !draft.id && !draft.links.length && draft.accountMode === "contact" && h("p", {class: "muted",
         textContent: t("A new contact starts as a favorite of every account. Change its stars in the list.")}),
       h("details", {class: "extra", open: draft.moreOpen ?? (!draft.options || !!(draft.organization || draft.categories.length || draft.ringtone)),

@@ -101,7 +101,9 @@ async def test_non_admin_rejected(hass, ws, hass_ws_client, hass_read_only_acces
     client = await hass_ws_client(hass, hass_read_only_access_token)
     requests = {
         "list": {}, "save": {"contact": {"name": "X", "numbers": ["1"]}}, "delete": {"ids": ["keep"]},
-        "set_share": {"contact_id": "keep", "value": "hide"}, "import_preview": {"format": "vcf", "content": ""},
+        "set_contact_visibility": {"contact_id": "keep", "source_id": "manual", "value": "hide",
+                                   "visible_to": [], "previous_visible_to": []},
+        "import_preview": {"format": "vcf", "content": ""},
         "import_commit": {"contacts": [], "mode": "replace"}, "sources": {}, "sync_now": {"source_id": ws.source_id},
         "reorder_sources": {"source_ids": [ws.source_id]}, "settings": {"esp_reserve": 0},
         "set_photo": {"contact_id": "keep", "data": None},
@@ -197,7 +199,8 @@ async def test_list_unifies_directory_and_native_contacts(hass, ws):
         "reserve": 8, "budget": 56, "over": []}
     failed(await ws.call("save", contact=items["Office 0"]), "not_address_book")
     assert ok(await ws.call("delete", ids=[items["Office 0"]["id"]])) == {"removed": 0}
-    failed(await ws.call("set_share", contact_id=items["Office 0"]["id"], value="hide"), "not_found")
+    failed(await ws.call("set_contact_visibility", contact_id=items["Office 0"]["id"], source_id="subentry",
+                         value="hide", visible_to=[], previous_visible_to=[]), "contact_changed")
     assert ws.store.contacts() == () and ws.runtime.directory.snapshot() == snapshot
 
 
@@ -383,14 +386,23 @@ async def test_save_rejects_non_address_book_and_read_only_ids(hass, ws):
         {"id": "Doorbell", "name": "Hijack", "numbers": ["+9613000001"]},
     ):
         failed(await ws.call("save", contact=contact), "not_address_book")
-    failed(await ws.call("save", contact={"name": "", "numbers": ["+9613000001"]}), "invalid_contact")
-    failed(await ws.call("save", contact={"name": "Empty"}), "invalid_contact")
+    for contact, message in (
+        ({"name": "", "numbers": ["+9613000001"]}, "Enter a name."),
+        ({"name": "Empty"}, "Enter a name and at least one number, extension or SIP address."),
+        ({"name": "Letters", "numbers": ["home"]}, "A phone number needs at least one digit."),
+        ({"name": "Address", "sip_uris": ["desk"]}, "Enter a valid SIP address."),
+    ):
+        assert failed(await ws.call("save", contact=contact), "invalid_contact")["message"] == message
     failed(await ws.call("save", contact={"name": "Bad", "numbers": ["+96", 5]}), "invalid_contact")
     failed(await ws.call("save", contact={"name": "Bad", "numbers": ["1"], "share_override": "maybe"}), "invalid_contact")
     assert ws.store.contacts("manual") == ()
 
 
-async def test_delete_and_set_share(hass, ws):
+async def test_delete_and_set_visibility(hass, ws):
+    def choice(identity, source, value):
+        return ws.call("set_contact_visibility", contact_id=identity, source_id=source, value=value,
+                       visible_to=[], previous_visible_to=[])
+
     ws.store.upsert_manual([manual(f"m{i}", f"M{i}", f"+961300000{i}") for i in range(4)])
     ws.store.replace_partition(ws.source_id, [remote(ws.source_id, "r1", "Remote", "+9613000009")])
     ws.writes.clear()
@@ -398,12 +410,12 @@ async def test_delete_and_set_share(hass, ws):
     assert len(ws.writes) == 1
     assert {c.id for c in ws.store.contacts()} == {"m2", "m3", f"{ws.source_id}:r1"}
 
-    assert ok(await ws.call("set_share", contact_id="m2", value="hide")) == {}
-    assert ok(await ws.call("set_share", contact_id=f"{ws.source_id}:r1", value="share")) == {}
+    assert ok(await choice("m2", "manual", "hide")) == {}
+    assert ok(await choice(f"{ws.source_id}:r1", ws.source_id, "share")) == {}
     shared = {c.id for c in ws.runtime.directory.contact_book.shared()}
     assert shared == {"m3", f"{ws.source_id}:r1"}
-    failed(await ws.call("set_share", contact_id="ghost", value="share"), "not_found")
-    failed(await ws.call("set_share", contact_id="m2", value="maybe"), "invalid_format")
+    failed(await choice("ghost", "manual", "share"), "contact_changed")
+    failed(await choice("m2", "manual", "maybe"), "invalid_format")
 
 
 VCF = """BEGIN:VCARD

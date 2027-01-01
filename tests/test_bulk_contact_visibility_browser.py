@@ -138,3 +138,29 @@ def test_full_category_counts_separate_controls_and_bulk_actions_on_mobile_and_d
             assert "targets" not in payload and "visible_to" not in payload
         assert not calls(page, "bulk_visibility")
         browser.close()
+
+
+def test_ticked_contacts_and_more_results_survive_a_changed_list():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("""() => {
+            window.version = 1;
+            window.people = Array.from({length: 260}, (_, i) => ({...fixtures.mom, source_id: "manual",
+              id: "p" + i, name: "Person " + i, display_name: "Person " + i}));
+            handlers.list = async req => ({visibility_revision: "v" + version, quick_revision: "stars",
+              total: people.length, items: people.slice(req.offset, req.offset + req.limit)});
+        }""")
+        mount(page)
+        rows = page.locator('li[data-id^="p"]')
+        expect(rows).to_have_count(100)
+        for name in ("Person 1", "Person 2"):
+            page.get_by_role("checkbox", name="Select " + name, exact=True).check()
+        # An address book finished syncing and one ticked contact is gone.
+        page.evaluate("version = 2; people.splice(2, 1)")
+        page.get_by_role("button", name="Load more").click()
+        expect(rows).to_have_count(200)
+        expect(page.get_by_role("checkbox", name="Select Person 1", exact=True)).to_be_checked()
+        assert page.evaluate("[...panel.selected].length") == 1
+        browser.close()

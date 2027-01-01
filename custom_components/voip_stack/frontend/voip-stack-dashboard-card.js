@@ -234,9 +234,9 @@ class VoipStackDashboardCard extends HTMLElement {
     const endpoint = this.isConnected && this._store.ready && control ? owner.endpoint_id : "";
     const scope = this._accountDirectory.sync(this._hass, this._common.version, endpoint);
     if (scope) scope.name = owner.name;
-    if (!refresh && this._directoryScope === scope && this._quick === scope?.quick) return;
-    const changed = this._directoryScope !== scope;
-    if (changed) {
+    const changed = this._directoryRows !== scope?.contacts;
+    if (!refresh && this._directoryScope === scope && !changed && this._quick === scope?.quick) return;
+    if (this._directoryScope !== scope) {
       this._picker?.close();
       if (this._tileData.get(this._detailKey)?.kind === "contact") {
         this._els.dialog.close();
@@ -246,6 +246,7 @@ class VoipStackDashboardCard extends HTMLElement {
       }
       this._directoryScope = scope;
     }
+    this._directoryRows = scope?.contacts;
     const rows = scope?.contacts.length ? [...this._common.rows, ...scope.contacts] : this._common.rows;
     if (refresh || changed) this._directory = AccountDirectory.bookRows(rows, scope);
     this._quick = scope?.quick;
@@ -682,7 +683,7 @@ class VoipStackDashboardCard extends HTMLElement {
     if (action === "call" && !dashboardCanCall(owner, target, this._store.ready)) return;
     if (action === "pickup" && (!this._store.ready || owner.state !== "idle" || !call?.pickup_available)) return;
     const epoch = this._epoch;
-    const directory = AccountDirectory.forTarget(this._directoryScope, target);
+    const directory = AccountDirectory.offers(this._directoryScope, target) ? this._directoryScope : null;
     const selected = call && action !== "pickup" ? this._callSnapshot(owner, call) : null;
     const operation = {action};
     if (interrupted) interrupted.cancelled = true;
@@ -692,7 +693,7 @@ class VoipStackDashboardCard extends HTMLElement {
       if (action === "call") await voipStackEngine.dashboardStartCall(owner, target, {
         canDial,
         shouldAbort: () => operation.cancelled === true || cancelled?.() === true ||
-          (directory !== null && AccountDirectory.forTarget(this._directoryScope, target) !== directory),
+          directory !== null && (this._directoryScope !== directory || !AccountDirectory.offers(directory, target)),
       });
       else if (action === "pickup") await voipStackEngine.dashboardPickup(owner, target, call);
       else if (action === "answer" || action === "answer_video") {

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -261,3 +263,21 @@ for (const [language, table] of Object.entries(tables)) {{
 }}
 """
     subprocess.run(["node", "--input-type=module", "-e", script], check=True, text=True, capture_output=True)
+
+
+def test_contact_editor_errors_have_a_translation() -> None:
+    """Everything the contact commands refuse in the editor is shown in the administrator's language."""
+    source = (MODULE.parents[1] / "ha/contacts/websocket.py").read_text(encoding="utf-8")
+    refusals = set(re.findall(r'_(?:Invalid|Changed)\("([A-Z][^"]+)"\)', source))
+    # Imported files are developer input, never typed into the editor.
+    refusals.discard("Account links and local number settings cannot be imported.")
+    assert {"Enter a name.", "Enter a valid SIP address."} <= refusals
+    script = f"""
+import {{ readFileSync }} from "node:fs";
+const source = readFileSync({str(MODULE)!r}, "utf8");
+const table = new Function(source.slice(0, source.indexOf("const DYNAMIC_MESSAGES")) + ";return IT")();
+const missing = {json.dumps(sorted(refusals))}.filter(message => !(message in table));
+if (missing.length) throw new Error(JSON.stringify(missing));
+"""
+    done = subprocess.run(["node", "--input-type=module", "-e", script], text=True, capture_output=True)
+    assert not done.returncode, done.stderr

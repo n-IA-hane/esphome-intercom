@@ -920,6 +920,118 @@ def install_quick_contacts(page, *, dashboard=False, custom=False):
     page.wait_for_function("watchers.length===1 && card._directoryScope?.quick")
 
 
+def directory_versions(page, *, dashboard=False):
+    """Publish a new directory version, as when another phone registers."""
+    page.evaluate("""dashboard => {
+      const client=dashboard?hass:card._hass;
+      const send=client.callWS;
+      client.callWS=async request=>{
+        const reply=await send(request);
+        if(!request.type.endsWith('/for_account'))return reply;
+        reply.account_directory=window.currentVersion;
+        if(window.slow)await new Promise(resolve=>{window.answer=resolve;});
+        return reply;
+      };
+      window.register=version=>{window.slow=true; installBook(version,JSON.parse(
+        (dashboard?hass.states['sensor.renamed_phonebook']:card._hass.states['sensor.contacts']).attributes.roster_json).contacts);};
+      window.arrive=async()=>{window.slow=false; answer(); await new Promise(resolve=>setTimeout(resolve,20));};
+    }""", dashboard)
+
+
+@pytest.mark.parametrize("chosen", [None, "Alex · 222", "Phonebook"])
+def test_another_phone_registering_keeps_the_destination_ready_to_call(card_page, chosen):
+    page = card_page
+    install_quick_contacts(page, custom=True)
+    directory_versions(page)
+    menu = page.locator(".destination-select")
+    if chosen == "Phonebook":
+        menu.select_option(label="Phonebook…")
+        page.locator(".directory-person").filter(has_text="Kitchen").click()
+        page.wait_for_function("!card._picker")
+    elif chosen:
+        menu.select_option(label=chosen)
+    target = page.evaluate("card._getAccountTargetDevice().name")
+    shown = menu.locator("option:checked").inner_text()
+    options = menu.locator("option").all_text_contents()
+
+    def ready():
+        assert page.evaluate("card._getAccountTargetDevice()?.name") == target
+        assert menu.locator("option:checked").inner_text() == shown
+        assert menu.locator("option").all_text_contents() == options
+        assert page.evaluate("!card._els.callBtn.disabled")
+
+    page.evaluate("register('B')")
+    ready()
+    page.evaluate("arrive()")
+    ready()
+    # The connection returns after Home Assistant restarts or a tablet wakes.
+    page.evaluate("card._hass.connection.dispatchEvent(new Event('disconnected'))")
+    assert page.evaluate("card._els.callBtn.disabled")
+    page.evaluate("card._hass.connection.dispatchEvent(new Event('ready'))")
+    page.wait_for_function("card._directoryScope?.ready")
+    ready()
+
+
+def test_a_removed_favorite_is_not_replaced_by_another_destination(card_page):
+    page = card_page
+    install_quick_contacts(page, custom=True)
+    directory_versions(page)
+    page.locator(".destination-select").select_option(label="Alex · 222")
+    page.evaluate("register('B'); setList(['kitchen','first'])")
+    page.evaluate("arrive()")
+    page.wait_for_function("!card._quick.items.some(item=>item.key==='second')")
+    assert page.evaluate("card._getAccountTargetDevice()") is None
+    assert page.evaluate("card._els.callBtn.disabled")
+
+
+def test_phonebook_and_favorite_editor_stay_open_while_phones_register(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    install_quick_contacts(page, custom=True)
+    directory_versions(page)
+    page.locator(".destination-select").select_option(label="Phonebook…")
+    page.locator(".directory-person").filter(has_text="Alex").click()
+    page.evaluate("register('B')")
+    page.evaluate("arrive()")
+    expect(page.locator(".directory-numbers .directory-star")).to_have_count(2)
+    page.locator(".directory-numbers .directory-star").first.click()
+    page.wait_for_function("writes.length===1")
+    page.evaluate("register('C')")
+    page.evaluate("arrive()")
+    # Undo belongs to the change just made, not to the directory version.
+    page.get_by_role("button", name="Undo", exact=True).click()
+    page.wait_for_function("writes.length===2")
+    assert page.evaluate("writes.map(item=>item.action)") == ["remove", "undo"]
+
+
+@pytest.mark.parametrize("dashboard", [False, True])
+def test_a_starting_call_ignores_registrations_but_stops_for_a_removed_favorite(request, dashboard):
+    page = request.getfixturevalue("dashboard_page" if dashboard else "card_page")
+    install_quick_contacts(page, dashboard=dashboard, custom=True)
+    directory_versions(page, dashboard=dashboard)
+    tiles = page.locator('[data-key^="contact:"] .tile-name')
+    names = tiles.all_text_contents() if dashboard else []
+    page.evaluate("""async dashboard => {
+      const {voipStackEngine: engine}=await import('/voip-stack-engine.js?v=dev');
+      engine[dashboard?'dashboardStartCall':'originatePhone']=(owner,target,options)=>new Promise(resolve=>{
+        window.starting={name:target.name,stopped:options.shouldAbort,finish:resolve};
+      });
+      if(!dashboard){card._setAccountTarget('222','second');void card._startCall();}
+    }""", dashboard)
+    if dashboard:
+        page.locator(".tile.contact").filter(has_text="222").get_by_role("button", name="Call").first.click()
+    page.wait_for_function("window.starting?.name==='Alex'")
+    page.evaluate("register('B')")
+    assert page.evaluate("starting.stopped()") is False
+    if dashboard:
+        assert tiles.all_text_contents() == names
+    page.evaluate("arrive()")
+    assert page.evaluate("starting.stopped()") is False
+    page.evaluate("setList(['first','kitchen'])")
+    page.wait_for_function("starting.stopped()===true")
+
+
 def test_sip_phonebook_stars_explicit_numbers_and_keeps_dialing_separate(card_page):
     from playwright.sync_api import expect
 

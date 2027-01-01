@@ -1556,7 +1556,7 @@ class VoipStackCard extends HTMLElement {
       return matches.length === 1 ? matches[0] : null;
     }
     const choice = this._directoryChoice;
-    if (choice !== undefined) return choice;
+    if (choice !== undefined) return choice && stillListed(this._directory, choice) ? choice : null;
     const targets = available || this._accountTargets();
     if (targets.length === 0) return null;
     const wanted = this._accountDestination;
@@ -1758,15 +1758,20 @@ class VoipStackCard extends HTMLElement {
       scope = this._accountDirectory.sync(this._hass, this._directoryVersion, endpoint);
       if (scope) scope.name = snapshot.name || this._cardPeerName();
     }
-    const previous = this._directoryScope;
-    if (!refresh && previous === scope) {
+    if (!refresh && this._directoryScope === scope && this._directoryRows === scope?.contacts) {
       if (this._quick !== scope?.quick) this._setFavorites(scope?.quick);
       return;
     }
-    if (previous !== scope) {
-      this._picker?.close();
+    if (this._directoryScope !== scope) this._picker?.close();
+    this._directoryScope = scope;
+    this._directoryRows = scope?.contacts;
+    // A choice belongs to one account and user. It survives a refresh or a
+    // reconnection, and can be called only while that account still lists it.
+    const previous = this._directoryOwner;
+    if (scope) this._directoryOwner = scope;
+    if (scope && previous && ["endpoint", "user", "connection"].some(key => previous[key] !== scope[key])) {
       if (this._directoryChoice) this._directoryChoice = null;
-      const wasPrivate = address => address && previous?.contacts.some(row => publicDialTarget(row) === address);
+      const wasPrivate = address => address && previous.contacts.some(row => publicDialTarget(row) === address);
       if (this._accountQuickKey || wasPrivate(this._accountDestination)) {
         this._accountQuickKey = "";
         this._accountDestination = "";
@@ -1778,13 +1783,13 @@ class VoipStackCard extends HTMLElement {
         draft.directoryChoice = null;
         draft.destination = "";
       }
-      this._directoryScope = scope;
     }
     const contacts = scope?.contacts.length ? [...this._commonContacts, ...scope.contacts] : this._commonContacts;
     const rosterEntries = [];
     this._directory = AccountDirectory.bookRows(contacts, scope);
     for (const owner of [this, this._transferDraft]) {
       const field = owner === this ? "_directoryChoice" : "directoryChoice";
+      if (owner === this && (scope ? !scope.ready : this._directoryVersion != null)) continue;
       if (owner?.[field] && !stillListed(this._directory, owner[field])) owner[field] = null;
     }
     // Group membership edits replace the whole selection, including groups
@@ -3199,6 +3204,13 @@ class VoipStackCard extends HTMLElement {
     }
   }
 
+  // Report a starting call whose destination the account no longer offers.
+  _watchDestination(target) {
+    const scope = this._directoryScope;
+    const offered = AccountDirectory.offers(scope, target);
+    return () => offered && (this._directoryScope !== scope || !AccountDirectory.offers(scope, target));
+  }
+
   async _startCall(destination = "", options = {}) {
     if (this._isSipAccountMode() && this._accountSnapshot?.can_control === false) return;
     if (this._starting || this._stopping) return;
@@ -3206,7 +3218,7 @@ class VoipStackCard extends HTMLElement {
     const manualDial = accountAction && !destination && this._accountKeypadOpen;
     const selection = accountAction && !destination && !this._accountKeypadOpen && this._directoryScope
       ? this._getAccountTargetDevice() : null;
-    const directory = AccountDirectory.forTarget(this._directoryScope, selection);
+    const withdrawn = this._watchDestination(selection);
     const lifecycle = this._lifecycleGeneration;
     const operationId = ++this._callOperationId;
     const current = () => lifecycle === this._lifecycleGeneration &&
@@ -3218,7 +3230,7 @@ class VoipStackCard extends HTMLElement {
     try {
       const deviceInfo = await this._getDeviceInfo();
       if (!current()) return;
-      if (directory && AccountDirectory.forTarget(this._directoryScope, selection) !== directory) return;
+      if (withdrawn()) return;
       if (accountAction) {
         return await this._startAccountCall(deviceInfo, operationId, destination, options);
       }
@@ -3273,10 +3285,9 @@ class VoipStackCard extends HTMLElement {
       name: this._getHaName(), browser_client: true,
       microphone_anti_alias: this._microphoneAntiAliasEnabled() };
     this._activeDeviceInfo = owner;
-    const directory = AccountDirectory.forTarget(this._directoryScope, target);
+    const withdrawn = this._watchDestination(target);
     const reply = await voipStackEngine.originatePhone(owner, target, {
-      ...options, shouldAbort: () => operationId !== this._callOperationId ||
-        (directory !== null && AccountDirectory.forTarget(this._directoryScope, target) !== directory),
+      ...options, shouldAbort: () => operationId !== this._callOperationId || withdrawn(),
     });
     if (target === this._directoryChoice && !reply?.superseded) delete this._directoryChoice;
     if (reply && !reply.superseded && operationId === this._callOperationId) {

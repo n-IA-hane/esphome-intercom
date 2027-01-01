@@ -48,7 +48,6 @@ window.handlers = {
     list: async (req) => ({items: req.query ? [pizza] : [pizza, mom, desk], total: req.query ? 1 : 3}),
     save: async (req) => ({contact: req.contact}),
     delete: async (req) => ({removed: req.ids.length}),
-    set_share: async () => ({}),
     import_preview: async () => ({contacts: [], duplicates: [], conflicts: [], errors: []}),
     import_commit: async () => ({added: 0, updated: 0, removed: 0, skipped: []}),
     sources: async () => sources(),
@@ -453,7 +452,38 @@ def test_forwarding_warning_can_cancel_before_a_number_is_removed():
         browser.close()
 
 
-def test_search_edit_and_share_override():
+@pytest.mark.parametrize("language,action,save,name_error", [
+    ("en", "Enable this contact", "Save", "Enter a name."),
+    ("it", "Abilita questo contatto", "Salva", "Inserisci un nome."),
+])
+def test_a_disabled_contact_can_be_enabled_and_errors_are_translated(language, action, save, name_error):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner, language)
+        page.evaluate("fixtures.pizza.enabled = false")
+        mount(page, language)
+        row = page.get_by_role("listitem").filter(has_text="Pizza")
+        row.get_by_role("button").first.click()
+        dialog = page.get_by_role("dialog")
+        enable = dialog.get_by_role("button", name=action, exact=True)
+        # Saving something else never enables the contact by itself.
+        dialog.get_by_role("button", name=save, exact=True).click()
+        expect(dialog).to_have_count(0)
+        assert calls(page, "save")[0]["contact"]["enabled"] is False
+        row.get_by_role("button").first.click()
+        enable.click()
+        expect(enable).not_to_be_visible()
+        page.evaluate("() => { handlers.save = async () => { throw {code: 'invalid_contact', message: 'Enter a name.'}; }; }")
+        dialog.get_by_role("button", name=save, exact=True).click()
+        expect(dialog.get_by_role("alert")).to_contain_text(name_error)
+        assert calls(page, "save")[1]["contact"]["enabled"] is True
+        # The choice survives a refused save, and an enabled contact has no such action.
+        expect(enable).not_to_be_visible()
+        browser.close()
+
+
+def test_search_and_edit():
     from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as runner:
@@ -462,9 +492,9 @@ def test_search_edit_and_share_override():
         rows = page.get_by_role("listitem")
         expect(rows).to_have_count(3)
 
-        # Synced rows offer only the share override. Subentry rows link to the editor.
+        # A synced row has nothing to edit here. Subentry rows link to the editor.
         mom = rows.filter(has_text="Mom")
-        expect(mom.get_by_role("combobox", name="Phonebook visibility for Mom", exact=True)).to_be_visible()
+        expect(mom.get_by_role("combobox")).to_have_count(0)
         expect(mom.get_by_role("button")).to_have_count(0)
         expect(mom.get_by_role("checkbox")).to_have_count(0)
         desk = rows.filter(has_text="Desk")
@@ -475,13 +505,6 @@ def test_search_edit_and_share_override():
             "href", "/config/integrations/integration/voip_stack"
         )
 
-        mom.get_by_role("combobox", name="Phonebook visibility for Mom", exact=True).select_option("share")
-        page.wait_for_function("requests.some(r => r.type.endsWith('/set_share'))")
-        assert calls(page, "set_share")[0] == {
-            "type": "voip_stack/contacts/set_share", "contact_id": "mom", "value": "share",
-        }
-
-        page.wait_for_function("requests.filter(r => r.type.endsWith('/list')).length === 2")
         # Typing "pi" sends one debounced request, never one for "p".
         before = len(calls(page, "list"))
         page.get_by_role("searchbox", name="Search contacts").press_sequentially("pi")

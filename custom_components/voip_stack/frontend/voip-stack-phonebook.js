@@ -50,9 +50,11 @@ export class AccountDirectory {
     this.offline = false;
   }
 
-  static forTarget(scope, target) {
-    if (target?.quickKey) return scope?.quick ?? null;
-    return target?.id && scope?.contacts.some(row => row.id === target.id) ? scope : null;
+  // Favorites and private rows belong to one account. The same destination
+  // stays available when that account's list is refreshed.
+  static offers(scope, target) {
+    if (target?.quickKey) return !!scope?.quick?.items.some(item => item.key === target.quickKey);
+    return !!target?.id && !!scope?.contacts.some(row => row.id === target.id);
   }
 
   static bookRows(rows, scope) {
@@ -103,32 +105,53 @@ export class AccountDirectory {
       return null;
     }
     const user = hass.user?.id;
-    if (this.scope?.version !== version || this.scope.endpoint !== endpoint || this.scope.user !== user) {
+    if (this.scope?.endpoint !== endpoint || this.scope.user !== user) {
       this.release();
-      this.scope = {version, endpoint, user, connection:hass.connection, contacts:[]};
-      void this.load(hass, this.scope);
+      this.scope = this.account({endpoint, user, connection:hass.connection});
+    }
+    if (this.scope.version !== version) {
+      // A phone registered or a contact changed. Keep the rows on screen
+      // until the new list of the same account replaces them.
+      this.scope.version = version;
+      void this.load(hass, this.scope, version);
     }
     return this.scope;
   }
 
-  async load(hass, request) {
-    let response;
-    try {
-      response = await hass.callWS({type:"voip_stack/phonebook/for_account", endpoint_id:request.endpoint, include_quick:true});
-    } catch { /* Leave only the common sensor rows available. */ }
-    if (request !== this.scope) return;
-    const ready = response?.account_directory === request.version && Array.isArray(response?.contacts);
-    const scope = {...request, ready, contacts:ready ? response.contacts.filter(row => row && row.enabled !== false) : []};
-    if (ready && response.links) scope.links = new Map(Object.entries(response.links));
+  account(identity) {
+    const scope = {...identity, contacts:[]};
     scope.revoke = () => {
       if (this.scope !== scope) return;
       this.release();
-      this.scope = {...request, ready:false};
+      this.scope = Object.assign(this.account(identity), {version:scope.version, ready:false});
       this.changed();
     };
-    this.scope = scope;
-    if (ready && Array.isArray(response.quick?.items)) {
-      scope.quick = response.quick;
+    return scope;
+  }
+
+  async load(hass, scope, version) {
+    let response;
+    try {
+      response = await hass.callWS({type:"voip_stack/phonebook/for_account", endpoint_id:scope.endpoint, include_quick:true});
+    } catch { /* Leave only the common sensor rows available. */ }
+    if (scope !== this.scope || version !== scope.version) return;
+    const ready = response?.account_directory === version && Array.isArray(response?.contacts);
+    if (!ready && scope.ready) {
+      // A newer list is already on its way. Without an answer, the account
+      // can no longer be confirmed.
+      if (!response) scope.revoke();
+      return;
+    }
+    scope.ready = ready;
+    scope.contacts = ready ? response.contacts.filter(row => row && row.enabled !== false) : [];
+    scope.links = ready && response.links ? new Map(Object.entries(response.links)) : undefined;
+    const quick = ready && Array.isArray(response.quick?.items) ? response.quick : undefined;
+    if (!scope.busy && JSON.stringify(quick) !== JSON.stringify(scope.quick)) {
+      clearTimeout(scope.undoTimer);
+      scope.undo = null;
+      scope.quick = quick;
+    }
+    if (scope.quick && !scope.changeQuick) {
       scope.changeQuick = (action, keys, t) => this.changeQuick(hass, scope, action, keys, t);
       if (scope.connection?.subscribeMessage) void this.watch(hass, scope);
     }

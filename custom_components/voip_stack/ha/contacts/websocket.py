@@ -148,7 +148,7 @@ def async_register_contact_commands(hass: HomeAssistant, ports: ContactCommandPo
     for handler in (
         websocket_list, websocket_assign_quick, websocket_accounts, websocket_set_voicemail, websocket_remove_recipient,
         websocket_export, websocket_create_destination,
-        websocket_save, websocket_delete, websocket_set_share, websocket_set_presentation, websocket_bulk_visibility,
+        websocket_save, websocket_delete, websocket_set_presentation, websocket_bulk_visibility,
         websocket_bulk_presentation,
         websocket_set_destination_visibility, websocket_set_contact_visibility, websocket_import_preview, websocket_import_commit, websocket_sources,
         websocket_sync_now, websocket_reorder_sources, websocket_settings, websocket_set_photo,
@@ -189,7 +189,7 @@ def _command(schema: dict) -> Callable:
             if resolved is None:
                 return
             if (not resolved[1].contacts.manual_readable and
-                    (handler in (websocket_assign_quick, websocket_save, websocket_set_voicemail, websocket_delete, websocket_set_share, websocket_set_photo, websocket_set_presentation,
+                    (handler in (websocket_assign_quick, websocket_save, websocket_set_voicemail, websocket_delete, websocket_set_photo, websocket_set_presentation,
                                  websocket_set_destination_visibility, websocket_set_contact_visibility, websocket_bulk_visibility,
                                  websocket_bulk_presentation,
                                  websocket_export, websocket_create_destination)
@@ -520,7 +520,7 @@ def _numbers(value: Any, region: str, previous: Contact | None, *, linked: bool)
             raise _Invalid("each number must be text or an object")
         raw = _text(item.get("raw"), "number", limit=64, required=True)
         if not any(ch.isdigit() for ch in raw):
-            raise _Invalid("a number needs at least one digit")
+            raise _Invalid("A phone number needs at least one digit.")
         label = _text(item.get("label") or "other", "label", limit=32) or "other"
         number_id = _text(item.get("number_id"), "number_id", limit=64)
         if number_id:
@@ -569,18 +569,18 @@ def _checked(contact: Contact, *, creating_account: bool = False, previous: Cont
     if not contact.display_name().strip() or not (
         contact.numbers or contact.sip_uris or extension or contact.account_links or creating_account or retained
     ):
-        raise _Invalid("A contact needs a name and a dial target")
+        raise _Invalid("Enter a name and at least one number, extension or SIP address.")
     if contact.share_override not in _OVERRIDES:
         raise _Invalid("share_override must be inherit, share or hide")
     if len(contact.numbers) > _MAX_NUMBERS or len(contact.sip_uris) > _MAX_URIS or len(contact.categories) > _MAX_CATEGORIES:
         raise _Invalid("too many numbers, SIP URIs or categories")
     for number in contact.numbers:
         if not any(ch.isdigit() for ch in _text(number.raw, "number", limit=64, required=True)):
-            raise _Invalid("a number needs at least one digit")
+            raise _Invalid("A phone number needs at least one digit.")
         _text(number.label, "label", limit=32)
     for uri in contact.sip_uris:
         if not valid_sip_uri(_text(uri, "sip_uris", required=True)):
-            raise _Invalid("Invalid SIP URI")
+            raise _Invalid("Enter a valid SIP address.")
     for category in contact.categories:
         _text(category, "categories")
     return contact
@@ -601,7 +601,8 @@ def _incoming_contact(raw: dict[str, Any], region: str, previous: Contact | None
         numbers = _numbers([extra["number"]], region, previous, linked=linked)
     if not sip_uris and extra.get("sip_uri"):
         sip_uris = _strings([extra["sip_uri"]], "sip_uri", limit=1)
-    name = _text(raw.get("name"), "name", limit=_MAX_NAME, required=True)
+    if not (name := _text(raw.get("name"), "name", limit=_MAX_NAME)):
+        raise _Invalid("Enter a name.")
     extension = _text(raw.get("extension"), "extension", limit=64)
     override = raw.get("share_override", previous.share_override if previous else "inherit")
     if override not in _OVERRIDES:
@@ -726,8 +727,10 @@ def _panel_matches(hass, entry, runtime, filters, rows, accounts, *, counts=None
     return displayed, grouped
 
 
-def _visibility_revision(entry, runtime):
-    return token(runtime.contacts.revision, str(entry.modified_at), str(getattr(runtime.directory, "generation", 0)))
+def _visibility_revision(entry, runtime, rows):
+    """Change with what the panel lists, never because a phone registered."""
+    return token(runtime.contacts.revision, str(entry.modified_at),
+                 repr([row for row in rows if row.category != "phonebook"]))
 
 
 @_command({
@@ -760,7 +763,7 @@ async def websocket_list(hass, connection, msg, entry, runtime):
         **({"quick_accounts": [{"subentry_id": k, "name": a["name"], "extension": a["extension"]}
                            for k, a in accounts.items() if k in active],
         "quick_revision": store.quick_revision,
-        "visibility_revision": _visibility_revision(entry, runtime),
+        "visibility_revision": _visibility_revision(entry, runtime, rows),
         "revision": store.revision} if active is not None else {}),
         "total": len(matched),
     })
@@ -1118,10 +1121,11 @@ _BULK_SELECTION = {
 def _bulk_selection(hass, entry, runtime, msg, accounts):
     """Resolve the panel's selection on the current full result, across pages."""
     all_results = msg["all_results"]
-    if (msg["revision"] != _visibility_revision(entry, runtime)
+    listed = _rows(hass, entry, runtime)
+    if (msg["revision"] != _visibility_revision(entry, runtime, listed)
             or all_results == bool(msg["targets"]) or (not all_results and msg["exclude"])):
         raise _Changed
-    rows, _ = _panel_matches(hass, entry, runtime, msg["filters"], _rows(hass, entry, runtime), accounts)
+    rows, _ = _panel_matches(hass, entry, runtime, msg["filters"], listed, accounts)
     refs = {(r["source_id"], r["id"]) for r in (msg["exclude"] if all_results else msg["targets"])}
     matched = {(r.contact.source_id, r.subentry_id or r.contact.id): r for r in rows}
     if len(matched) != len(rows) or not refs.issubset(matched):
@@ -1365,20 +1369,6 @@ async def websocket_set_destination_visibility(hass, connection, msg, entry, run
         return
     store.set_destination_visibility(identity, msg["visibility"], viewers)
     await _finish_visibility(hass, connection, msg, runtime)
-
-
-@_command({
-    # Not "id": that key is the websocket message id.
-    vol.Required("contact_id"): str,
-    vol.Required("value"): vol.In(_OVERRIDES),
-})
-async def websocket_set_share(hass, connection, msg, entry, runtime):
-    try:
-        runtime.contacts.set_share_override(msg["contact_id"], msg["value"])
-    except KeyError:
-        connection.send_error(msg["id"], "not_found", "Unknown contact")
-        return
-    connection.send_result(msg["id"], {})
 
 
 @_command({

@@ -167,7 +167,8 @@ async def test_only_shared_numbers_can_match_and_leave_the_picker(
         }
     )
     failed(await client.receive_json(), "unauthorized")
-    ok(await ws.call("set_share", contact_id=item["id"], value="hide"))
+    ok(await ws.call("set_contact_visibility", contact_id=item["id"], source_id="manual", value="hide",
+                         visible_to=[], previous_visible_to=[]))
     assert not ok(await search(client))["items"]
     assert ws.runtime.directory.caller_display_name("+12025550001") == "Test"
 
@@ -653,7 +654,8 @@ async def test_quick_order_is_per_account_and_per_number(hass, ws, hass_ws_clien
     assert [r["key"] for r in saved["items"]] == [b, other, a] and saved["custom"]
     failed(await command("set_quick", **edit), "phonebook_changed")
     assert starred(ws, second.subentry_id) == (a,)
-    ok(await ws.call("set_share", contact_id=row["id"], value="hide"))
+    ok(await ws.call("set_contact_visibility", contact_id=row["id"], source_id=row["source_id"], value="hide",
+                         visible_to=[], previous_visible_to=[]))
     await async_refresh_directory(hass, peers=[])
     hidden = ok(await command())["quick"]
     assert [r["key"] for r in hidden["items"]] == [other]
@@ -661,7 +663,8 @@ async def test_quick_order_is_per_account_and_per_number(hass, ws, hass_ws_clien
     removed = ok(await command("set_quick", revision=hidden["revision"], action="remove", keys=[other]))["quick"]
     restored = ok(await command("set_quick", revision=removed["revision"], action="undo"))["quick"]
     assert restored["items"] == hidden["items"] and starred(ws, first.subentry_id) == (b, other, a)
-    ok(await ws.call("set_share", contact_id=row["id"], value="share"))
+    ok(await ws.call("set_contact_visibility", contact_id=row["id"], source_id=row["source_id"], value="share",
+                         previous_override="hide", visible_to=[], previous_visible_to=[]))
     await async_refresh_directory(hass, peers=[])
     again = ok(await command())["quick"]
     assert [r["key"] for r in again["items"]] == [b, other, a]

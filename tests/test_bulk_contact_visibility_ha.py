@@ -1,13 +1,16 @@
 """Bulk visibility shares the admin list filters and the existing address book policies."""
 
 from dataclasses import replace
+import time
 
 import pytest
 
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount, SipRegistration
 from custom_components.voip_stack.ha.configuration.quick_contacts import quick_view
 from custom_components.voip_stack.ha.contacts.runtime import build_book
 from custom_components.voip_stack.ha.contacts.store import ContactStore
 from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+from custom_components.voip_stack.ha.runtime.entry import sip_registrar
 from .favorite_lists import arrange
 from .test_contacts_websocket_ha import book_lab as book_lab, lab as lab, ws as ws, manual, remote, ok, failed
 from .test_group_configuration_native_ha import add_account
@@ -52,6 +55,32 @@ async def test_whole_carddav_source_saves_one_rule_and_an_exclusion_beyond_page_
     assert len(current) == 903 and fresh.id in {c.id for c in current}
     assert last.id not in {c.id for c in current}
     assert not ws.store.quick.snapshot()
+
+
+async def test_a_phone_that_registers_does_not_discard_the_selected_contacts(ws):
+    add_account(ws, "mobile", extension="201")
+    await ws.hass.async_block_till_done()
+    registrar = sip_registrar(ws.hass)
+    registrar.enabled = True
+    registrar.accounts["mobile"] = SipAccount("mobile", "Mobile", "fixture-only-password", extension="201")
+    ws.store.upsert_manual([manual(str(i), f"Person {i}", f"+1202555000{i}") for i in range(4)])
+    await async_refresh_directory(ws.hass, peers=[])
+    chosen = {"filters": {"source_id": "manual"}, "value": "hide", "all_results": False,
+              "targets": [{"source_id": "manual", "id": "1"}]}
+    for contacts in ({"k": 5060}, {"k": 5099}, {}):
+        revision = ok(await ws.call("list", include_quick=True))["visibility_revision"]
+        before = ws.runtime.directory.generation
+        registrar.registrations.clear()
+        for key, port in contacts.items():
+            registrar.registrations[key] = SipRegistration(
+                "mobile", f"sip:mobile@192.0.2.9:{port}", "192.0.2.9", port, "UDP", time.time() + 600)
+        await async_refresh_directory(ws.hass, peers=[])
+        assert ws.runtime.directory.generation > before
+        assert ok(await ws.call("bulk_visibility", **chosen, revision=revision))["selected"] == 1
+    # A new destination still asks for a second look at the list.
+    add_account(ws, "workshop", extension="202")
+    await async_refresh_directory(ws.hass, peers=[])
+    failed(await ws.call("bulk_visibility", **chosen, revision=revision), "contact_changed")
 
 
 async def test_local_rule_survives_reload_and_current_only_filter_never_changes_the_rule(ws):

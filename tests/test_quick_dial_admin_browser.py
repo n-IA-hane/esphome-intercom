@@ -93,7 +93,7 @@ def test_internal_destination_visibility_follows_the_server_in_all_languages():
                 "favorites": [],
             }
             previous = value
-        assert not calls(page, "set_share") and not calls(page, "set_presentation")
+        assert not calls(page, "set_presentation")
         browser.close()
 
 
@@ -514,7 +514,7 @@ def test_contact_visibility_is_independent_of_linked_accounts_and_source_rules(c
         command = calls(page, "set_contact_visibility")[-1]
         assert command["value"] == reset and command["visible_to"] == [] and command["previous_visible_to"] == ["other"]
         assert command["previous_override"] == "share"
-        assert not calls(page, "set_share") and not calls(page, "set_presentation")
+        assert not calls(page, "set_presentation")
         browser.close()
 
 
