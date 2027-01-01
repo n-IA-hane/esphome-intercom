@@ -297,8 +297,6 @@ async def test_queue_audio_reads_the_current_position_without_opening_a_level(qu
         manager.record_exit(first, QueueExit("timeout"))
         assert second.changed.is_set()
         assert services.position() == 1
-        clock.advance(.5)
-        assert first.wait_seconds(clock.time()) == 4
         manager.finish(first)
         assert services.position() == 1
         assert manager.claim_turn(second) == ("bedroom0", "bedroom1")

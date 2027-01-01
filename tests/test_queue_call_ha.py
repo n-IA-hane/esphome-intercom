@@ -27,7 +27,7 @@ from homeassistant.core import Context, callback
 
 from custom_components.voip_stack.apps.queue.coordinator import QueueDefinition
 from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
-from custom_components.voip_stack.apps.queue.policy import QueuePolicy
+from custom_components.voip_stack.apps.queue.policy import QueuePolicy, QueuePrompt
 from custom_components.voip_stack.ha.configuration.queue_config import initial_queue_policy
 from custom_components.voip_stack.core import rtp
 from custom_components.voip_stack.core.audio_format import AudioFormat
@@ -524,6 +524,37 @@ async def test_exiting_caller_frees_a_place_and_the_next_turn_while_fallback_rin
     await lab.calls.terminate_call_wait("already-busy", intent=legacy_intent_for(lab.calls.terminate_call_wait, "done"))
     lab.manager._changed()
     await wait_for_bridge(lab, second.dialog_ids.call_id)
+    assert lab.calls.get_session(first.dialog_ids.call_id).live
+    await first.terminate()
+    await second.terminate()
+    await wait_until(lambda: not lab.calls.sessions)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_exiting_caller_hears_its_position_and_rings_an_operator_of_the_same_queue(queue_lab, monkeypatch):
+    from custom_components.voip_stack.ha.automation.automation_services import AutomationServices
+
+    lab, said = queue_lab, []
+
+    async def silence():
+        yield bytes(640)
+
+    monkeypatch.setattr(AutomationServices, "speech", lambda self, message, *_, **__: said.append(message) or silence())
+    lab.manager.policies[lab.identity] = replace(
+        lab.manager.policy(lab.identity), max_wait=0, fallback_timeout="bedroom0", announcement_tts="tts.home",
+        announcements=(QueuePrompt("timeout", "You were number {position}"),))
+    for phone in lab.phones:
+        phone.auto_answer = False
+    first, second = await _two_waiting_callers(lab)
+    await lab.calls.terminate_call_wait("already-busy", intent=legacy_intent_for(lab.calls.terminate_call_wait, "done"))
+    lab.manager._changed()
+    await wait_until(lambda: len(lab.phones[0].invites) == 1)
+    head = lab.manager.waiting[lab.identity][0]
+    head.deadline = lab.manager.clock()
+    head.changed.set()
+    await wait_until(lambda: len(lab.phones[0].invites) == 2)
+    assert said == ["You were number 1"]
+    assert lab.runtime.endpoints.get("bedroom0").active_call_id == first.dialog_ids.call_id
     assert lab.calls.get_session(first.dialog_ids.call_id).live
     await first.terminate()
     await second.terminate()

@@ -174,11 +174,12 @@ class Queue:
             return
         destination = policy.fallback_for(reason)
         queue_id = self.services.snapshot().queue_id
-        self.services.record_exit(reason, destination)
         await self._stop_input()
         await self.call.stop_hold_music()
         if policy.prompt(reason.removeprefix("queue_")) is not None:
             await self.services.announce(reason.removeprefix("queue_"))
+        # Keep the turn until the fallback starts. It may ring the same operators.
+        self.services.record_exit(reason, destination)
         if destination:
             task = await self.call.forward(destination, on_failure="terminate",
                 selection=DestinationSelection.configured(destination, queue_id=queue_id, queue_exit_reason=reason))

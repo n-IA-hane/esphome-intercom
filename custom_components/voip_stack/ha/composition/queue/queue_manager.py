@@ -208,7 +208,7 @@ class QueueManager(EntryQueue):
         return {"queue_id": queue.queue_id, "name": queue.name,
                 "policy": asdict(self.policies[queue.queue_id]),
                 "waiting": len(waiting), "members": members,
-                "oldest_wait_seconds": waiting[0].wait_seconds(self.clock()) if waiting else 0}
+                "oldest_wait_seconds": max(0, self.clock() - waiting[0].enqueued) if waiting else 0}
 
     def phone_summary(self, endpoint_id):
         rows = []

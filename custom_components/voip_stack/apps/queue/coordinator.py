@@ -172,7 +172,6 @@ class QueueTicket:
     adopted_agent: str = ""
     forward_destination: str = ""
     exit: QueueExit | None = None
-    exit_started: float | None = None
     source_endpoint_id: str = ""
     previous_queues: frozenset[str] = frozenset()
     open_level: int = 0
@@ -181,11 +180,6 @@ class QueueTicket:
         self.forward_destination = destination
         if self.exit is not None:
             self.exit = replace(self.exit, destination=destination)
-
-    def wait_seconds(self, now: float) -> float:
-        """Stop the wait before an exit announcement or a fallback rings."""
-        end = self.exit_started if self.exit_started is not None else now
-        return max(0, end - self.enqueued)
 
 
 class QueueCoordinator:
@@ -358,10 +352,7 @@ class QueueCoordinator:
         return (ticket for ticket in self.waiting.get(queue_id, ()) if ticket.exit is None)
 
     def record_exit(self, ticket: QueueTicket, cause: QueueExit) -> None:
-        if ticket.closed or ticket.exit is not None:
-            return
         ticket.exit = cause
-        ticket.exit_started = self.clock()
         self._changed(queue_ids={ticket.queue_id})
 
     def admission_rejection(self, ref: str, *, retained_queue: str = "",
@@ -524,7 +515,7 @@ class QueueCoordinator:
         departure = previous.exit or QueueExit("queue_transfer", destination=f"queue:{prepared.queue_id}")
         previous.exit = QueueExit(departure.cause, "forwarded", departure.destination)
         self._event(QueueEventKind.EXITED, previous, **previous.exit.event_fields(),
-                    wait_seconds=previous.wait_seconds(self.clock()))
+                    wait_seconds=max(0, self.clock() - previous.enqueued))
         self._event(QueueEventKind.ENTERED, prepared)
         members = tuple(member for key in (previous.queue_id, prepared.queue_id)
                         if (queue := self.definitions.get(key)) is not None for member in queue.members)
@@ -665,7 +656,7 @@ class QueueCoordinator:
         if ticket.admitted and ticket.connected_at is None:
             ticket.exit = queue_exit or ticket.exit or QueueExit(reason)
             self._event(QueueEventKind.EXITED, ticket, **ticket.exit.event_fields(),
-                        wait_seconds=ticket.wait_seconds(self.clock()))
+                        wait_seconds=max(0, self.clock() - ticket.enqueued))
         if connected_endpoint:
             self.start_wrap_up(ticket.queue_id, connected_endpoint, duration=ticket.policy.wrap_up, notify=False)
         if notify:
