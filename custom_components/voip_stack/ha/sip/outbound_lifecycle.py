@@ -13,6 +13,7 @@ import logging
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
+from ...drivers.sip.termination import SipTerminationPreparation
 from ...pbx.call.observations import CallState
 from ..runtime.entry import call_runtime_artifacts as call_registry, endpoint_directory
 
@@ -51,7 +52,8 @@ async def async_prepare_ha_outbound_call(
         for session in tuple(registry.sessions.values()):
             if session.participants.endpoint_id != endpoint_id or session.live:
                 continue
-            if getattr(session.termination_preparation, "redial_endpoint_id", "") == endpoint_id:
+            prepared = session.termination_preparation
+            if isinstance(prepared, SipTerminationPreparation) and prepared.released(endpoint_id):
                 continue
             try:
                 await registry.terminate_call_wait(session.call_id,

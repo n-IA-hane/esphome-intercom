@@ -162,8 +162,9 @@ class SipTerminationPreparation:
     _ran: bool = False
     outgoing: tuple[Any, Any] | None = None
     bye_sent: asyncio.Future[bool] | None = None
-    redial_endpoint_id: str = ""
-    accounts: tuple[tuple[CallLeg, EndpointClaimReceipt], ...] = ()
+    accounts: tuple[tuple[EndpointClaimReceipt, tuple[CallLeg, ...]], ...] = ()
+    connected: frozenset[str] = frozenset()
+    response_delegated: bool = False
 
     def validate(self, session):
         registry = session.state_runtime
@@ -177,16 +178,45 @@ class SipTerminationPreparation:
     def observations(self):
         return self.received + tuple(self.sent)
 
-    async def _release_accounts(self, observations, errors):
-        """Only release a captured account once its dialog received or sent BYE."""
-        ended = {item.call_id for item in observations if item.event is SipTerminalEvent.BYE}
-        for leg, claim in self.accounts:
-            if (leg.sip_call_id not in ended or not claim.retained
-                    or self.session.legs.get(leg.leg_id) is not leg):
+    def released(self, endpoint_id):
+        """Whether this ending call already gave the account back."""
+        return any(claim.endpoint_id == endpoint_id and not claim.retained for claim, _legs in self.accounts)
+
+    def _abandon_offers(self, errors):
+        """Withdraw every unanswered offer and return the legs it ends.
+
+        A phone that never replied cannot receive CANCEL (RFC 3261, 9.1).
+        Its client keeps listening for a late reply, without the account.
+        """
+        ended = set()
+        for _claim, legs in self.accounts:
+            for leg in legs:
+                client = leg.dialog
+                if client is None or client.dialog is not None or self.session.legs.get(leg.leg_id) is not leg:
+                    continue
+                try:
+                    client.request_cancel()
+                    ended.add(leg.sip_call_id)
+                except Exception as error:
+                    errors.append(error)
+        return ended
+
+    async def _release_accounts(self, ended, errors):
+        """Release an account once none of its legs can still carry a call.
+
+        A card has no dialog of its own: it stays in the call until every
+        connected phone has been told that the call is over.
+        """
+        for claim, legs in self.accounts:
+            awaited = {leg.sip_call_id for leg in legs if leg.sip_call_id}
+            if any(not leg.sip_call_id for leg in legs):
+                awaited |= self.connected
+            if not claim.retained or not awaited <= ended:
                 continue
             try:
-                if leg.media is not None:
-                    leg.media.quiesce()
+                for leg in legs:
+                    if leg.sip_call_id and leg.media is not None:
+                        leg.media.quiesce()
                 await claim.resource.close(self.session.terminal_reason)
             except BaseException as error:
                 errors.append(error)
@@ -196,7 +226,12 @@ class SipTerminationPreparation:
             return
         self._ran = True
         errors = []
-        await self._release_accounts(self.received, errors)
+        ended = {item.call_id for item in self.received
+                 if item.event in {SipTerminalEvent.BYE, SipTerminalEvent.CANCEL}}
+        if self.response_delegated:
+            ended.add(self.session.call_id)
+        ended |= self._abandon_offers(errors)
+        await self._release_accounts(ended, errors)
         observing_bye = False
         # A silent losing INVITE can retain its sockets until Timer B.
         # Start the selected client's single BYE owner before draining Dial.
@@ -223,7 +258,8 @@ class SipTerminationPreparation:
                     self.sent.append(observed)
             except BaseException as error:
                 errors.append(error)
-        await self._release_accounts(self.sent, errors)
+        ended.update(item.call_id for item in self.sent)
+        await self._release_accounts(ended, errors)
         if errors:
             raise BaseExceptionGroup("Terminal SIP signaling failed", errors)
 
@@ -263,7 +299,7 @@ def prepare_termination(session, intent, *, servers=(), response=None,
                 incoming.append(_IncomingTermination(endpoint, identity, dialog, True, response, intent.reason))
             elif pending is not None and not (source_response_delegated and identity == session.call_id):
                 incoming.append(_IncomingTermination(endpoint, identity, pending, False, response, intent.reason))
-    from ...pbx.call.phases import LegKind, LegPhase, SessionPhase
+    from ...pbx.call.phases import LegKind, LegPhase
 
     outgoing = None
     selected = getattr(session.artifacts.dial_attempt, "selected_payload", None)
@@ -275,20 +311,20 @@ def prepare_termination(session, intent, *, servers=(), response=None,
                                 and item.call_id == leg.sip_call_id for item in received)):
                 outgoing = leg, client
                 break
-    accounts = ()
+    accounts = []
     registry = session.state_runtime
-    if (registry is not None and intent.reason is TerminalReason.REMOTE_HANGUP
-            and session.answer_committed and session.control.application is None
-            and session.phase in {SessionPhase.ESTABLISHED, SessionPhase.HELD}
-            and any(item.remote and item.event is SipTerminalEvent.BYE for item in received)):
-        accounts = tuple((leg, claim) for leg in legs
-            if leg.kind is LegKind.SIP and leg.phase in {LegPhase.ANSWERED, LegPhase.HELD}
-            and leg.endpoint_id and leg.sip_call_id
-            and not any(other is not leg and other.endpoint_id == leg.endpoint_id for other in legs)
-            and (claim := registry.endpoint_claim_receipt(session.call_id, leg.endpoint_id)) is not None
-            and claim.session is session)
+    for endpoint_id in dict.fromkeys(leg.endpoint_id for leg in legs if leg.endpoint_id):
+        owned = tuple(leg for leg in legs if leg.endpoint_id == endpoint_id)
+        claim = registry.endpoint_claim_receipt(session.call_id, endpoint_id) if registry is not None else None
+        if (claim is not None and claim.session is session
+                and all(leg.kind is LegKind.BROWSER or leg.kind is LegKind.SIP and leg.sip_call_id
+                        for leg in owned)):
+            accounts.append((claim, owned))
     return SipTerminationPreparation(session, session.control, legs, tuple(incoming), tuple(received),
-                                     outgoing=outgoing, accounts=accounts)
+                                     outgoing=outgoing, accounts=tuple(accounts),
+                                     connected=frozenset(leg.sip_call_id for leg in legs if leg.sip_call_id
+                                                         and leg.phase in {LegPhase.ANSWERED, LegPhase.HELD}),
+                                     response_delegated=source_response_delegated)
 
 
 def observed_termination(session):

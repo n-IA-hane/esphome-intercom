@@ -164,7 +164,6 @@ class _EndpointTerminationHandler:
                         # Keep physical ports and late responses with the old generation.
                         for resource in claims:
                             await resource.close(intent.reason.value)
-                        prepared.redial_endpoint_id = session.participants.source_endpoint_id
                         return
         await registry.terminate_call_wait(call_id, intent=intent, generation=generation)
 

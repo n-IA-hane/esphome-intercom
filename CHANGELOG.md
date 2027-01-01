@@ -280,6 +280,10 @@ leaves the dashboard on the contact list.
   when they call and when you call their registered account. VoIP Stack now
   answers in the codec the station uses. No setting is required.
   [Guide](docs/DAHUA.md#dahua-registered-with-home-assistant)
+- A phone in standby that never replies no longer keeps the other lines busy.
+  As soon as the call ends, the doorbell, the caller, the called phones and
+  their cards can call or ring again. Before, they could stay busy for up to
+  32 seconds.
 
 **Select inbound call destination** can send a caller straight to a mailbox
 or use it if the selected phone is offline. When equally ranked automations
