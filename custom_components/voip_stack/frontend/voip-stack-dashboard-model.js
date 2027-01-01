@@ -33,8 +33,6 @@ export function dashboardRoster(value) {
   } catch (_) { return {rows:[], version:null}; }
 }
 
-export function parseDashboardRoster(value) { return dashboardRoster(value).rows; }
-
 function phoneForDevice(phones, deviceId) {
   if (!deviceId) return null;
   const rows = [...phones.values()];
