@@ -51,7 +51,7 @@ def finalize_reinvite(
 
 
 def local_hold_answer(offer: str, message: sip.SipMessage) -> sip.SipMessage:
-    """Clamp an overbroad answer only for a locally initiated hold re-INVITE.
+    """Clamp an overbroad answer to our hold or session refresh re-INVITE.
 
     Some phones echo sendrecv even for inactive media. Pass one restricted
     description through normal validation and media admission so neither the

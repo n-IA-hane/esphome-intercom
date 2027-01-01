@@ -268,7 +268,7 @@ class SipLocalOffers:
                     final_addr = (next_host, next_port)
 
                     def candidate_from_answer(message: sip.SipMessage):
-                        if local_hold:
+                        if local_hold or session_refresh:
                             message = local_hold_answer(offer, message)
                         return self._dialog_candidate_from_answer(
                             current, offer, message, local_video_rtp_port=local_video_port,

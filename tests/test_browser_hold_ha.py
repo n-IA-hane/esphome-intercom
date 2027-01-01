@@ -149,6 +149,9 @@ async def test_outgoing_sip_hold_uses_same_dialog_and_rejected_offer_is_inert(la
                 port = document_audio_port(find_document_participant(session, "browser"))
                 assert not port.can_send and not port.can_receive
                 assert not port.document.send(bytes(port.input_format.nominal_frame_bytes))
+                refreshed = await client._send_session_refresh("INVITE")
+                assert refreshed.status_code == 200 and session.live
+                assert not port.can_send and not port.can_receive
         await exchange_sip_pcm(lab, document.socket, client, peer, level=8000, peer_level=4000)
     finally:
         if session is not None and session.live:
@@ -317,6 +320,11 @@ async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(
                 port = document_audio_port(find_document_participant(session, "desk"))
                 assert not port.can_send and not port.can_receive
                 assert not port.document.send(bytes(port.input_format.nominal_frame_bytes))
+                owner = lab.runtime.services.get("udp_listener").dialog_owner(session.call_id)
+                refreshed = await owner._send_session_refresh(
+                    session.call_id, owner.active_dialogs[session.call_id], "INVITE")
+                assert refreshed.status_code == 200 and session.live
+                assert not port.can_send and not port.can_receive
                 await refresh_held_call(lab, peer, listener, session, port)
             else:
                 assert port.can_send and port.can_receive

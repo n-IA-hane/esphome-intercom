@@ -186,7 +186,7 @@ class SipServerOffers:
                         call_id, dialog, previous, offer, message,
                         current_audio_formats=current_audio_formats,
                         local_video_rtp_port=local_video_rtp_port,
-                        video_formats=video_formats, deadline=deadline, local_hold=local_hold,
+                        video_formats=video_formats, deadline=deadline, local_hold=local_hold or session_refresh,
                     )
                     if early_candidate is None:
                         raise sdp.SdpError("Reliable provisional answer cannot be applied")
@@ -238,7 +238,7 @@ class SipServerOffers:
                     call_id, dialog, previous, offer, response,
                     current_audio_formats=current_audio_formats,
                     local_video_rtp_port=local_video_rtp_port,
-                    video_formats=video_formats, deadline=deadline, local_hold=local_hold,
+                    video_formats=video_formats, deadline=deadline, local_hold=local_hold or session_refresh,
                 )
             if candidate is None:
                 exchange.reason = "Accepted answer cannot be applied"
