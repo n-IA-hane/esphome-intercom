@@ -18,7 +18,7 @@ pytestmark = pytest.mark.ha
 async def test_download_redacts_the_number_plan_and_receptionist(phone_lab, loaded, monkeypatch):
     hass, entry = phone_lab.hass, phone_lab.entry
     plan = number_plan({
-        "trunk_did_blocks": [{"prefix": "+120255501", "digits": 2, "extension_prefix": "2"}],
+        "trunk_did_blocks": [{"prefix": "+120255501", "digits": 2, "extension_prefix": "7788"}],
         "trunk_did_exceptions": [{"number": "+12025550127", "destination": "private-desk"}],
         "trunk_did_unassigned": "private-fallback",
     })
@@ -28,12 +28,19 @@ async def test_download_redacts_the_number_plan_and_receptionist(phone_lab, load
     })
     for kind, data in (
         ("trunk", {**plan, "trunk_did_fixed": "+12025550125", "trunk_inbound_account": "private-account",
-                   "trunk_did_prefix_rules": [{"prefix": "+120255501", "replacement": "2"}],
+                   "trunk_did_prefix_rules": [{"prefix": "+120255501", "replacement": "8899"}],
                    "trunk_caller_id": "+12025550128", "trunk_caller_name": "private-company", "trunk_transport": "tcp"}),
         ("phone", {"outbound_caller_id": "+12025550129", "outbound_caller_name": "private-caller",
                    "person": "person.private", "phone_policy": {"no_answer": {"target": "private-mailbox"}}}),
         ("physical_phone", {"keys": [{"label": "private-key", "target": "private-target"}]}),
         ("assist", profile.as_data()),
+        ("group", {"fallback": "private-main", "caller_label": "private-label",
+                   "queue_policy": {**dict.fromkeys(("fallback_full", "fallback_timeout", "fallback_no_agents",
+                                       "fallback_disabled", "fallback_removed", "fallback_join_empty",
+                                       "fallback_key"), "+12025550130"),
+                                    "announcements": [{"event": "timeout", "text": "private-message"}]}}),
+        ("contact", {"id": "private-person", "fallback_destination": "private-colleague"}),
+        ("parking", {"return_destination": "private-return"}),
     ):
         hass.config_entries.async_add_subentry(entry, ConfigSubentry(
             subentry_type=kind, title="Example", unique_id=kind, data=data))
@@ -42,6 +49,7 @@ async def test_download_redacts_the_number_plan_and_receptionist(phone_lab, load
             patch.setattr(entry, "runtime_data", None)
         report = await async_get_config_entry_diagnostics(hass, entry)
     encoded = json.dumps(report).casefold()
-    assert "private" not in encoded and "+120255501" not in encoded
-    assert report["config_entry"]["subentries"][0]["data"]["trunk_transport"] == "tcp"
+    assert not [value for value in ("private", "+1202555", "7788", "8899") if value in encoded]
+    trunk = report["config_entry"]["subentries"][0]["data"]
+    assert trunk["trunk_transport"] == "tcp" and trunk["trunk_did_blocks"][0]["digits"] == 2
     assert bool(report["runtime"]) is loaded
