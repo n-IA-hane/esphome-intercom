@@ -145,6 +145,12 @@ class RosterEntry:
         """Return the identity only when the directory admitted the selected service."""
         return self.service.identity if self.service is not None and self.service.kind is kind else ""
 
+    def offered_to(self, viewer: str = "") -> bool:
+        """Whether phonebooks may show this row to one account. Without an account, to everybody."""
+        if self.visible_to:
+            return viewer in self.visible_to
+        return bool(self.metadata.get("directory_shared", True))
+
     @property
     def dial_name(self) -> str:
         """A contact sharing its account login must not shadow the SIP route."""

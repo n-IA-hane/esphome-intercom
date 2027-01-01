@@ -175,10 +175,6 @@ class Contact:
             return self.organization
         return self.numbers[0].raw if self.numbers else ""
 
-    def names_account(self) -> bool:
-        """A linked person answers on SIP unless a public number is explicitly preferred."""
-        return bool(self.account_links) and not any(n.preferred and not n.private for n in self.numbers)
-
     def default_number(self) -> ContactNumber | None:
         """The chosen public number, or the only one. Several without a choice have no default."""
         public = [n for n in self.numbers if not n.private]

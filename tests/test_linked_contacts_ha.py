@@ -312,7 +312,7 @@ async def test_private_number_filter_reaches_the_sensor_and_both_ldap_views(ws):
     assert len(records) == 1
     assert records[0]["telephonenumber"] == (b"+9613222222",)
     assert b"3111111" not in str(records).encode()
-    assert not directory.contact_book.search("3111111", shared=True)[1]
+    assert "3111111" not in str([c.to_dict() for c in directory.contact_book.shared()])
     saved["numbers"][1]["private"] = True
     ok(await ws.call("save", contact=saved))
     snapshot = await async_refresh_directory(ws.hass, peers=[])

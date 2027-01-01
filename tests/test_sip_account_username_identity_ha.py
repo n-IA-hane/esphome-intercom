@@ -476,7 +476,7 @@ async def test_ldap_invalid_record_does_not_block_an_independent_account_search(
     directory = PhoneDirectory([invalid, valid])
     server = LdapDirectoryServer(directory, None,
         uri_for=lambda row: 'sip:Account%2C%20%40%20100%25@127.0.0.1')
-    rows = list(server.records())
+    rows = list(server.visible_records())
     selected = [attributes for _dn, attributes in rows
                 if matches(Filter('equalityMatch', attribute='uid', value=username.encode()), attributes)]
     assert len(selected) == 1

@@ -178,8 +178,6 @@ class ContactBook:
         self._shared = tuple(p for c, p in self._published_by_id.values() if not c.visible_to)
         self._personal = tuple((c.visible_to, p) for c, p in self._published_by_id.values() if c.visible_to)
         self._alphabetical = tuple(sorted(self._shared, key=lambda c: (c.display_name().casefold(), c.id)))
-        self._rank = {(c.source_id, c.id): i for i, c in enumerate(self._shared)}
-        self._shared_keys = frozenset((c.source_id, c.id) for c, _ in self._published_by_id.values() if not c.visible_to)
         self._names: dict[str, list[tuple[Contact, Contact]]] | None = None
 
     def all(self) -> tuple[Contact, ...]:
@@ -224,9 +222,6 @@ class ContactBook:
             if linked_contact_id(card):
                 return card.id if card.source_id == MANUAL_SOURCE else ldap_contact_uid(card)
         return ""
-
-    def has_line_groups(self) -> bool:
-        return bool(self._line_groups)
 
     def has_personal_contacts(self) -> bool:
         return bool(self._personal)
@@ -322,31 +317,6 @@ class ContactBook:
         hits = self.caller_candidates(caller)
         return hits[0] if len(hits) == 1 else None
 
-    def search(
-        self,
-        query: str,
-        *,
-        source_id: str | None = None,
-        shared: bool | None = None,
-        offset: int = 0,
-        limit: int = 100,
-    ) -> tuple[list[Contact], int]:
-        text = (query or "").strip().casefold()
-        digits = _query_digits(text)
-        matched: list[Contact] = []
-        for c in self._all:
-            if source_id is not None and c.source_id != source_id:
-                continue
-            if shared is not None and ((c.source_id, c.id) in self._shared_keys) != shared:
-                continue
-            if shared:
-                c = self._published(self.projected_contact(c))
-            if text and not self._matches(c, text, digits):
-                continue
-            matched.append(c)
-        offset = max(0, offset)
-        return matched[offset : offset + max(0, limit)], len(matched)
-
     @staticmethod
     def _matches(c: Contact, text: str, digits: str) -> bool:
         name = c.display_name().casefold()
@@ -370,7 +340,7 @@ def _query_digits(text: str) -> str:
 
 
 def contact_matches(contact: Contact, query: str) -> bool:
-    """Apply the same field matching as ``ContactBook.search`` to the supplied view."""
+    """Match one contact as the supplied view publishes it."""
     text = (query or "").strip().casefold()
     if not text:
         return True

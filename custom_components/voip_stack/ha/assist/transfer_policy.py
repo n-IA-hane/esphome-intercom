@@ -88,7 +88,7 @@ def approved_person(hass, runtime, target, selected):
         if not row.enabled or row.group or row.service:
             continue
         if selected is None:
-            if row.visible_to or not row.metadata.get("directory_shared", True) or not runtime.directory.listing_current(row):
+            if not row.offered_to() or not runtime.directory.listing_current(row):
                 continue
         elif destination_key(runtime, row) not in selected:
             continue

@@ -12,6 +12,7 @@ from custom_components.voip_stack.pbx.contacts.book import (
     MANUAL_POLICY,
     ContactBook,
     SourcePolicy,
+    contact_matches,
     esp_favorites_budget,
     ldap_contact_uid,
 )
@@ -261,7 +262,11 @@ def test_priority_order():
     assert [c.id for c in book.shared()] == ["d", "c", "e", "b", "a"]
 
 
-def test_search():
+def found(book, query):
+    return [c.id for c in book.all() if contact_matches(c, query)]
+
+
+def test_contact_matches_names_categories_and_numbers():
     policies = {"s1": SourcePolicy("s1", 1, "caller_id_only")}
     book = ContactBook(
         [
@@ -271,17 +276,9 @@ def test_search():
         policies,
         REGION,
     )
-    assert book.search("")[1] == 2
-    assert [c.id for c in book.search("MOM")[0]] == ["1"]
-    assert [c.id for c in book.search("home")[0]] == ["1"]
-    assert [c.id for c in book.search("work")[0]] == ["2"]
-    assert [c.id for c in book.search("3 123")[0]] == ["1"]
-    assert [c.id for c in book.search("9613999")[0]] == ["2"]
-    assert [c.id for c in book.search("", source_id="s1")[0]] == ["2"]
-    assert [c.id for c in book.search("", shared=True)[0]] == ["1"]
-    assert [c.id for c in book.search("", shared=False)[0]] == ["2"]
-    page, total = book.search("", offset=1, limit=1)
-    assert total == 2 and [c.id for c in page] == ["2"]
+    assert found(book, "") == ["1", "2"]
+    assert found(book, "MOM") == found(book, "home") == found(book, "3 123") == ["1"]
+    assert found(book, "work") == found(book, "9613999") == ["2"]
 
 
 def test_generation_default():
@@ -340,17 +337,12 @@ def test_policy_keyed_by_policy_source_id_not_mapping_key():
 
 def test_search_accepts_unicode_digits():
     book = ContactBook([mk("1", MANUAL_SOURCE, "Mom", "03123456")], {}, REGION)
-    assert [c.id for c in book.search("٠٣١٢٣")[0]] == ["1"]
-    assert [c.id for c in book.search("०३१२३")[0]] == ["1"]
+    assert found(book, "٠٣١٢٣") == found(book, "०३१२३") == ["1"]
 
 
-def test_search_extension_and_panel_filter_agree():
-    from custom_components.voip_stack.pbx.contacts.book import contact_matches
-
+def test_contact_matches_an_extension_but_not_a_host_address():
     media = mk("speaker", MANUAL_SOURCE, "Kitchen", extension="0104")
     other = mk("other", MANUAL_SOURCE, "Study", extension="410", sip_uris=("sip:desk@192.0.2.104",))
-    book = ContactBook([media, other], {}, REGION)
     for query in ("104", "٠١٠٤", "01 04"):
-        assert book.search(query) == ([media], 1)
         assert contact_matches(media, query) and not contact_matches(other, query)
-    assert book.search("00104") == ([], 0)
+    assert not contact_matches(media, "00104") and not contact_matches(other, "00104")

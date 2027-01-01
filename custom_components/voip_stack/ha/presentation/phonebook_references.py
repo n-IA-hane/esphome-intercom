@@ -18,10 +18,7 @@ def _reference_keys(rows, book, viewer):
                 hidden.add(normalize_roster_key(value))
 
     for row in rows:
-        if row.visible_to:
-            if viewer in row.visible_to:
-                continue
-        elif row.metadata.get("directory_shared", True):
+        if row.offered_to(viewer):
             continue
         add(row.id, row.name, row.extension, row.number, row.sip_uri, row.reference.endpoint_id,
             row.group.identity if row.group else "", row.service.identity if row.service else "")

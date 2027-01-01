@@ -82,8 +82,8 @@ def resolve_area(hass, runtime, name, entries, *, approved=None):
     devices = dr.async_get(hass)
     members = {}
     for row in entries:
-        if (not row.enabled or row.group or row.service or row.mailbox or row.visible_to
-                or not row.metadata.get("directory_shared", True) or not runtime.directory.listing_current(row)):
+        if (not row.enabled or row.group or row.service or row.mailbox or not row.offered_to()
+                or not runtime.directory.listing_current(row)):
             continue
         endpoint = runtime.endpoints.get(row.reference.endpoint_id)
         if (endpoint is None or not endpoint.sip_account_username
@@ -109,8 +109,7 @@ def satellite_destination(area, directory, entries):
     if len(area.members) == 1:
         return area.members[0]
     for row in entries:
-        if (row.enabled and not row.visible_to and directory.listing_current(row)
-                and row.metadata.get("directory_shared", True)
+        if (row.enabled and row.offered_to() and directory.listing_current(row)
                 and row.group and row.group.kind is GroupKind.RING and not row.fallback
                 and isinstance(row.ring_settings, RingSettings)
                 and row.ring_settings.strategy is ForkStrategy.PARALLEL

@@ -205,7 +205,6 @@ async def test_contact_email_is_absent_from_the_sensor_card_esp_and_ldap(hass, s
     book = lab.runtime.directory.contact_book
     assert {c.name for c in book.shared()} == {"Pal", "Dad"}
     assert all("email" not in c.to_dict() for c in book.shared())
-    assert book.search(address, shared=True) == ([], 0)
     assert directory_page(book, address, 0, 10)["total"] == 0
     assert address not in str(directory_page(book, "", 0, 10))
     assert address not in lab.coordinator.roster_json

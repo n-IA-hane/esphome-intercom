@@ -135,8 +135,7 @@ async def shared_phone(hass, request, target):
                 row = directory.resolve(match.username)
                 if row is not None and row.reference.endpoint_id != match.endpoint_id:
                     return None, "not_found"
-        if (row is None or not directory.listing_current(row) or row.visible_to
-                or not row.metadata.get("directory_shared", True)):
+        if row is None or not directory.listing_current(row) or not row.offered_to():
             return None, "not_found"
         endpoint = runtime.endpoints.get(row.reference.endpoint_id)
         if endpoint is None:

@@ -309,10 +309,10 @@ async def test_ldap_invalid_records_raise_one_actionable_fault_per_generation(ph
         notifications.append((generation, dict(rows)))
         async_sync_ldap_record_issue(lab.hass, lab.entry, rows)
     server = LdapDirectoryServer(directory, lambda *_: None, fault_callback=fault)
-    records = list(server.records())
+    records = list(server.visible_records())
     assert any(attributes.get('uid') == (b'Healthy',) for _dn, attributes in records)
     assert not any(attributes.get('uid') == (b'Broken',) for _dn, attributes in records)
-    list(server.records())
+    list(server.visible_records())
     assert len(notifications) == 1
     issue_id = 'ldap_record_invalid_' + lab.entry.entry_id
     assert ir.async_get(lab.hass).async_get_issue('voip_stack', issue_id).is_fixable

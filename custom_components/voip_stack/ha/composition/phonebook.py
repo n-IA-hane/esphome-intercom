@@ -221,7 +221,7 @@ class PhonebookCoordinator(PhonebookRuntimePort):
         from ..contacts.projection import remote_row
         from ...pbx.contacts.model import MANUAL_SOURCE
 
-        published = [row for row in rows if not row.visible_to and row.metadata.get("directory_shared", True)]
+        published = [row for row in rows if row.offered_to()]
         directory = self.runtime.directory
         book = directory.contact_book if directory is not None else None
         if book is not None:

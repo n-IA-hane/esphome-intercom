@@ -246,8 +246,7 @@ async def _phonebook_contacts(hass: HomeAssistant) -> list[ContactCandidate]:
     if directory is not None and not directory.closed:
         hardware = {device["endpoint_id"]: device for device in devices if device.get("endpoint_id")}
         for entry in entries:
-            if (not entry.enabled or not directory.listing_current(entry) or entry.visible_to
-                    or not entry.metadata.get("directory_shared", True)):
+            if not entry.enabled or not directory.listing_current(entry) or not entry.offered_to():
                 continue
             canonical = entry.display_name
             device = hardware.get(entry.reference.endpoint_id, {})

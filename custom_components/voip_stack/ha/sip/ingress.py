@@ -192,7 +192,7 @@ class SipIngressPolicy:
         row = plan.decision.entry
         if row and not row.metadata.get("contact_source"):
             if (not row.enabled or row.number != number or not runtime.directory.listing_current(row)
-                    or not (viewer in row.visible_to or not row.visible_to and row.metadata.get("directory_shared", True))):
+                    or not row.offered_to(viewer)):
                 return "", ""
             return row.name, ""
         book = runtime.directory.contact_book

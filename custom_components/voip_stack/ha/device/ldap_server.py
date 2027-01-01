@@ -295,9 +295,6 @@ class LdapDirectoryServer:
             raise ValueError("Unknown Bind identity")
         return groups[0][0][1], key[1] == (("ou", "espbooks"),)
 
-    def records(self) -> Iterable[tuple[str, dict[str, tuple[bytes, ...]]]]:
-        yield from self.visible_records()
-
     def visible_records(self, viewer="", *, ordered=None, choices_for=None) -> Iterable[tuple[str, dict[str, tuple[bytes, ...]]]]:
         """Every record this account may read, or its favorites in their own order."""
         self.validate_records()

@@ -139,8 +139,7 @@ def contact_choice(directory, entries, spoken, requested="", *, viewer, allowed,
         return None
     base, suffix = (name, "") if literal else _qualified(name)
     book = directory.contact_book
-    visible = [row for row in entries if row.enabled and directory.listing_current(row)
-               and (viewer in row.visible_to if row.visible_to else row.metadata.get("directory_shared", True))]
+    visible = [row for row in entries if row.enabled and directory.listing_current(row) and row.offered_to(viewer)]
     visible_links = (r.linked_contact_id for r in visible if r.linked_contact_id and _public_line(directory, r))
     cards = [*book.shared(), *book.personal(viewer), *book.line_contacts(viewer, visible_links)] if book else []
     if suffix and any(_normalized(title) == name for title in chain(
