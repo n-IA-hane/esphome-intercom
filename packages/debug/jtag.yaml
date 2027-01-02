@@ -20,7 +20,7 @@
 #     jtag:
 #       url: https://github.com/n-IA-hane/esphome-intercom
 #       file: packages/debug/jtag.yaml
-#       ref: v2026.12.2
+#       ref: main
 # =============================================================================
 
 esp32:

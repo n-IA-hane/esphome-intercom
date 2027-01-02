@@ -2642,7 +2642,7 @@
     },
     "esphome_account_setup_required": {
       "title": "أكمل إعداد حساب SIP للهاتف {phone}",
-      "description": "تم الاحتفاظ بحساب SIP ومراجع Home Assistant المحفوظة للهاتف {phone}. احتفظ بهذا الحساب والجهاز.\n\n1. صِل الهاتف عبر تكامل ESPHome.\n2. استخدم [قالب YAML المُصان](https://github.com/n-IA-hane/esphome-intercom/blob/dev/yamls/README.md)، وحدّث الحزم ومصادر المكونات معًا، ثم جمّع البرنامج الثابت وثبّته مع تفعيل تسجيل حساب Home Assistant.\n3. انتظر إعادة اتصال API وتسجيل SIP. يعيد الإعداد المحاولة تلقائيًا. اكتشاف الأجهزة وحده لا يجعل الهاتف قابلًا للاتصال."
+      "description": "تم الاحتفاظ بحساب SIP ومراجع Home Assistant المحفوظة للهاتف {phone}. احتفظ بهذا الحساب والجهاز.\n\n1. صِل الهاتف عبر تكامل ESPHome.\n2. استخدم [قالب YAML المُصان](https://github.com/n-IA-hane/esphome-intercom/blob/main/yamls/README.md)، وحدّث الحزم ومصادر المكونات معًا، ثم جمّع البرنامج الثابت وثبّته مع تفعيل تسجيل حساب Home Assistant.\n3. انتظر إعادة اتصال API وتسجيل SIP. يعيد الإعداد المحاولة تلقائيًا. اكتشاف الأجهزة وحده لا يجعل الهاتف قابلًا للاتصال."
     },
     "trunk_dtmf_retired": {
       "title": "مراجعة المكالمات الواردة على {trunk}",

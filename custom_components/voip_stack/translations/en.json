@@ -2642,7 +2642,7 @@
     },
     "esphome_account_setup_required": {
       "title": "Finish setting up the SIP account for {phone}",
-      "description": "The SIP account and saved Home Assistant references for {phone} have been kept. Keep this account and device.\n\n1. Connect the phone through the ESPHome integration.\n2. Use its [maintained YAML template](https://github.com/n-IA-hane/esphome-intercom/blob/dev/yamls/README.md), update packages and component sources together, then compile and install firmware with Home Assistant account registration enabled.\n3. Wait for the API to reconnect and for SIP registration. Setup retries automatically. Hardware discovery alone does not make the phone callable."
+      "description": "The SIP account and saved Home Assistant references for {phone} have been kept. Keep this account and device.\n\n1. Connect the phone through the ESPHome integration.\n2. Use its [maintained YAML template](https://github.com/n-IA-hane/esphome-intercom/blob/main/yamls/README.md), update packages and component sources together, then compile and install firmware with Home Assistant account registration enabled.\n3. Wait for the API to reconnect and for SIP registration. Setup retries automatically. Hardware discovery alone does not make the phone callable."
     },
     "trunk_dtmf_retired": {
       "title": "Review incoming calls on {trunk}",

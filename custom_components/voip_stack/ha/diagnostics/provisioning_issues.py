@@ -24,10 +24,10 @@ _PHONE_ACTIONS = {
     "answer_call": (), "decline_call": (("reason", 3),), "hangup_call": (),
 }
 
-_FIRMWARE_TEMPLATES = "https://github.com/n-IA-hane/esphome-intercom/blob/dev/yamls/README.md"
+_FIRMWARE_TEMPLATES = "https://github.com/n-IA-hane/esphome-intercom/blob/main/yamls/README.md"
 _FIRMWARE_MODELS = {
     "freenove_esp32_s3_wroom": (
-        "https://github.com/n-IA-hane/esphome-intercom/blob/dev/"
+        "https://github.com/n-IA-hane/esphome-intercom/blob/main/"
         "yamls/full-experience/single-bus/generic-s3-full-aec-camera.yaml"
     ),
 }

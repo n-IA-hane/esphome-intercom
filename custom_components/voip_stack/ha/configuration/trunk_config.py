@@ -409,4 +409,4 @@ def async_report_trunk_menu_retired(hass, entry, record) -> None:
         translation_key=key, translation_placeholders={
             "trunk": record.title,
             "destination": label,
-        }, learn_more_url="https://github.com/n-IA-hane/esphome-intercom/blob/dev/docs/AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu")
+        }, learn_more_url="https://github.com/n-IA-hane/esphome-intercom/blob/main/docs/AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu")

@@ -1,6 +1,6 @@
 # Changelog
 
-## 2027.1.0-dev
+## 2027.1.0
 
 ### One person, one name
 
@@ -298,7 +298,7 @@ Assistant handles call controls. Choose **Opus 48 kHz** under the card gear in *
 to save bandwidth. PCM remains the default. The existing WebSocket takes
 over if WebRTC cannot connect.
 
-[Audio timing measurements](docs/WHATS_NEW_2027_1_0_DEV.md) and
+[Audio timing measurements](docs/WHATS_NEW_2027_1_0.md) and
 [audio transport and troubleshooting](docs/ACCOUNTS_AND_CLIENTS.md#call-audio)
 
 ### Reach the right destination on incoming provider calls
@@ -396,7 +396,7 @@ latest missed caller visible after hangup. Tap the notice to dismiss it.
 
 ### Control a distant ESP display
 
-[Watch the ESP mirror demo](docs/WHATS_NEW_2027_1_0_DEV.md#reach-the-esp-screen-from-your-dashboard).
+[Watch the ESP mirror demo](docs/WHATS_NEW_2027_1_0.md#reach-the-esp-screen-from-your-dashboard).
 Swipe, tap or hold on the dashboard to operate the physical display. Updated
 ESP phones also show a speaker icon for media players in Contacts.
 

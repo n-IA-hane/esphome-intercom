@@ -63,7 +63,7 @@ async def test_missing_call_controls_show_native_name_and_actionable_template(ph
     assert "ESPHome Builder" in rendered and "YAML" in rendered
     assert "firmware_features" not in rendered
     assert "SIP" in rendered
-    model_path = issue.learn_more_url.partition("/blob/dev/")[2]
+    model_path = issue.learn_more_url.partition("/blob/main/")[2]
     assert model_path == "yamls/full-experience/single-bus/generic-s3-full-aec-camera.yaml"
     assert (Path(__file__).parents[1] / model_path).is_file()
     # The warning clears only when the original native inventory is corrected.

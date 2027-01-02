@@ -12,8 +12,8 @@ numbers: a HACS update and a device firmware update are separate operations.
 Rebuild an ESP when adopting firmware-side changes. Keep the selected release's
 YAML, packages and component revisions coordinated; a documentation or HACS
 update alone does not change the running firmware. Download the stable profile
-for your board from `main`. Its package and component URLs already select
-the tested releases. Each component keeps its own version until it changes.
+for your board from `main`. Its package and component URLs follow
+`main` too, so a rebuild uses the latest stable code of every component.
 The [development channel](#development-preview-firmware) follows ongoing work.
 
 ## Choose what to install
@@ -332,19 +332,19 @@ The available pages follow the selected board and firmware features.
 
 ### ESPHome external components
 
-Each stable profile already names the right release for every repository, and
-those versions can differ. Copy the complete YAML
-for your board and keep your own device name, wiring and secrets. If you
-already copied a profile with branch names, refresh the substitutions and
-the `packages` block together. Do not assign one version to every repository.
+Stable profiles read the device package and every component from `main`, so a
+rebuild picks up the latest stable code. Copy the complete YAML for your board
+and keep your own device name, wiring and secrets. If you already copied a
+profile that names version tags, refresh the substitutions and the `packages`
+block together. To stay on one version, use the tag published by each repository.
 
-For a custom lightweight AEC phone, use these released components.
+For a custom lightweight AEC phone, load these components.
 
 ```yaml
 external_components:
-  - source: github://n-IA-hane/esphome-voip-stack@v2026.12.2
+  - source: github://n-IA-hane/esphome-voip-stack@main
     components: [voip_stack]
-  - source: github://n-IA-hane/esphome-audio-stack@v2026.12.2
+  - source: github://n-IA-hane/esphome-audio-stack@main
     components: [esp_audio_stack, esp_aec]
 ```
 
@@ -370,7 +370,7 @@ branch. These profiles select the matching `@dev` device package and preview
 components, including Audio Stack and the optional renderer and screenshot
 components. If you copied an earlier preview, check that
 `audio_stack_components_source` selects
-`github://n-IA-hane/esphome-audio-stack@dev`. Stable profiles use individual release tags.
+`github://n-IA-hane/esphome-audio-stack@dev`. Stable profiles use `@main`.
 Coordinated CI records each exact commit for reproducible builds. The Home
 Assistant integration channel is independent.
 Keep the selected board's wiring, secrets and feature list. Updating HACS does

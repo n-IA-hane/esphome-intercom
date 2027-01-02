@@ -15,7 +15,7 @@
 #     p4_base:
 #       url: https://github.com/n-IA-hane/esphome-intercom
 #       file: packages/platform/esp32p4_base.yaml
-#       ref: v2026.12.2
+#       ref: main
 # =============================================================================
 
 packages:

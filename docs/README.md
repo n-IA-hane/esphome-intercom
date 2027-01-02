@@ -47,7 +47,7 @@ explains how to carry settings from an older YAML into the new device packages.
 | View interface illustrations and the Android screen recording | [Media examples](MEDIA_EXAMPLES.md) |
 | Build greetings, keypad menus and call routing in the HA editor | [Automation as dialplan cookbook](AUTOMATION_DIALPLAN.md) |
 | Find what each call trigger tells your automation | [Trigger data](AUTOMATION_DIALPLAN.md#use-the-data-a-trigger-passes-to-your-automation) and [trigger options](AUTOMATION_DIALPLAN.md#narrow-a-trigger-with-its-options) |
-| Review the current release changes | [2027.1 changes](WHATS_NEW_2027_1_0_DEV.md) and [release history](../CHANGELOG.md) |
+| Review the current release changes | [2027.1 changes](WHATS_NEW_2027_1_0.md) and [release history](../CHANGELOG.md) |
 | Choose a board and maintained YAML | [Deployment guide](DEPLOYMENT_GUIDE.md) |
 | Start simple and add ESP voice, calls, music or presentation | [Package walkthrough](../packages/README.md#work-through-a-full-profile) |
 | Complete the shortest supported setup | [Quick start](../README.md#make-your-first-call) |
@@ -134,12 +134,13 @@ protocol and hardware evidence has the scope stated in each document.
 
 ## Release notes
 
-Try the [2027.1 development preview](WHATS_NEW_2027_1_0_DEV.md) for linked contacts, mobile forwarding, direct dial blocks, team mailboxes and telephone assistants.
+See [what is new in 2027.1](WHATS_NEW_2027_1_0.md): linked contacts, mobile forwarding, direct dial blocks, team mailboxes and telephone assistants.
 
-Read the [2026.12.2 release notes](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.2) for the latest stable changes. The table below keeps the earlier versions and their test results.
+Read the [2027.1.0 release notes](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2027.1.0) for the latest changes. The table below keeps the earlier versions and their test results.
 
 | Release | Notes |
 | --- | --- |
+| 2026.12.2 | [The Contacts panel, live speaker announcements and ESP caller photos](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.2) |
 | 2026.12.1 | [Voicemail transcription, two-way paging and CardDAV](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.1) |
 | 2026.12.0 | [December release](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.0) and [development history](WHATS_NEW_2026_12_0_DEV.md) |
 | 2026.11 development | [November preview](WHATS_NEW_2026_11_0_DEV.md) |

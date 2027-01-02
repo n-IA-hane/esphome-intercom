@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import ast
 from pathlib import Path
 import re
@@ -460,3 +461,27 @@ def test_internal_reports_are_not_in_public_checkout() -> None:
         )
     ]
     assert not forbidden, f"Internal reports must remain private: {forbidden}"
+
+
+def test_a_stable_release_never_presents_itself_as_a_development_build():
+    """Help links open the published guide, and a stable version says so everywhere."""
+    root = Path(__file__).resolve().parents[1]
+    integration = root / "custom_components/voip_stack"
+    for path in integration.rglob("*"):
+        if path.suffix in {".py", ".js", ".json", ".yaml"}:
+            assert "esphome-intercom/blob/dev/" not in path.read_text(), path
+    version = json.loads((integration / "manifest.json").read_text())["version"]
+    if "dev" in version:
+        return
+    headings = [line for line in (root / "CHANGELOG.md").read_text().splitlines() if line.startswith("## ")]
+    assert headings[0] == f"## {version}"
+    news = "WHATS_NEW_" + version.replace(".", "_")
+    assert not (root / f"docs/{news}_DEV.md").exists()
+    page = root / f"docs/{news}.md"
+    if page.exists():
+        assert page.read_text().splitlines()[0] == f"# VoIP Stack {version}"
+    assert f"releases/tag/v{version}" in (root / "docs/README.md").read_text()
+    for name in ("README.md", "docs/README.md", "mkdocs.yml"):
+        text = (root / name).read_text()
+        assert f"{version}-dev" not in text, name
+    assert "source_ref: main" in text
