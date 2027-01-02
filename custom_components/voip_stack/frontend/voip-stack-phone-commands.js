@@ -112,7 +112,7 @@ export class PhoneCommands {
   async originate(owner, target, context = {}) {
     const destination = publicDialTarget(target);
     return this.#coalesceIntent(owner, ["call", destination, context.call_id,
-      context.sendVideo, context.receiveVideo], (requestId, retireIntent) => this.run(owner, async (browser, operation) => {
+      context.sendVideo, context.receiveVideo, context.trunkId, context.directNumber], (requestId, retireIntent) => this.run(owner, async (browser, operation) => {
       operation.kind = "call";
       operation.retireIntent = retireIntent;
       operation.shouldAbort = () => operation.cancelled || context.shouldAbort?.() === true;
@@ -122,7 +122,8 @@ export class PhoneCommands {
       if (current.state !== "idle") throw new Error("The selected phone is already busy or unavailable.");
       if (!destination) throw new Error("This contact has no destination.");
       if (!browser) {
-        return this.control.service("call", { device_id: owner.device_id, destination });
+        return this.control.service("call", { device_id: owner.device_id, destination,
+          ...(context.trunkId ? {trunk_id: context.trunkId} : {}) });
       }
       await this.media.prepareAudio({ needsMicrophone: true });
       current = await this.accounts.read(owner);
@@ -135,6 +136,7 @@ export class PhoneCommands {
       return this.startPrepared(target, this.accounts.info(owner), {
         device_id: owner.device_id, endpoint_id: owner.endpoint_id, callee: destination,
         ...videoIntent, requestId, shouldAbort: operation.shouldAbort, canDial: context.canDial,
+        trunkId: context.trunkId, directNumber: context.directNumber,
       });
     }));
   }
@@ -356,6 +358,8 @@ export class PhoneCommands {
       },
     };
     if (deviceId) request.service_data.device_id = deviceId;
+    if (context.trunkId) request.service_data.trunk_id = context.trunkId;
+    if (context.directNumber === false) request.service_data.direct_number = false;
     const pending = this.media.preparePending(endpointId, deviceId,
       { ...(browserInfo || {}), ...targetInfo, device_id: deviceId, endpoint_id: endpointId,
         audio_mode: targetInfo.audio_mode || browserInfo?.audio_mode || "full_duplex" }, context);

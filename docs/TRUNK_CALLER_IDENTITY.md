@@ -13,13 +13,15 @@ policies are:
 | Policy | Local SIP account | Caller already admitted through an incoming trunk |
 | --- | --- | --- |
 | `trunk` | Use the configured trunk caller number and name. If the number is empty, use the trunk username. | Use the same trunk identity. |
+| `direct` | Use the account's outgoing caller number when this trunk's number plan contains it. Otherwise use the configured trunk identity. | Use the same trunk identity. |
 | `caller` | Use the account's optional outgoing caller number and name; otherwise use its SIP username and calling name. | Preserve the original From URI and calling name. |
 | `account` | Use the account's SIP username, even when the account has a public outgoing number. | Preserve the original From URI and calling name. |
 
 Existing trunks keep `trunk` until an administrator explicitly changes the
 policy. This preserves the identity they presented before this option existed.
 New trunk forms also show that choice explicitly. Use `caller` for an outside
-line that accepts the account's direct number, or `account` for a private
+line that accepts any caller number, `direct` for a line with
+[direct numbers](#show-each-persons-direct-number), or `account` for a private
 extension plan shared by two PBXs.
 
 A legacy static trunk with neither a caller number nor a trunk username keeps
@@ -51,6 +53,42 @@ A forced identity also stays with an established outgoing leg if a transfer
 retains that leg. Connected-party updates cannot replace its From with a local
 extension; its subsequent BYE uses the same forced presentation. The other
 policies retain ordinary negotiated connected-identity updates.
+
+## Show each person's direct number
+
+A line with a block of direct numbers can show each person's own number on
+outgoing calls. Accounts without one show the line's main number.
+
+1. In the trunk, add the [direct dial number block](INBOUND_NUMBERS.md), for
+   example prefix `0612345`, two digits, extensions starting with `1`.
+2. In the same trunk, set **Outgoing caller identity** to **Direct number of each
+   account, otherwise the trunk**.
+3. In the account, enter its **Outgoing caller number**, for example `061234501`.
+   Write it as the provider expects it. Some providers accept only the national
+   form and replace a number with `+39` by the main number.
+
+Only a number inside the trunk's own plan is shown. A caller from outside whose
+call is forwarded out again also shows the main number.
+
+### Choose when to show it
+
+If this trunk is the default line, or the **Outgoing SIP trunk** of the account,
+every normal call shows the direct number. There is nothing to press.
+
+If another trunk is the default, switch whenever you need it:
+
+| Where | What to do |
+| --- | --- |
+| Desk phone | Add a key with the function **Use direct number**. Press it to turn the direct number on, press it again to turn it off. The lamp is lit while it is on. |
+| Any other SIP phone | Call `directnumber`, or save it as a contact. The call answers and ends at once. |
+| Home Assistant | Use the switch **Use direct number** on the account's device, also from an automation. |
+| Card, one call only | Open **Advanced** under **Call**, choose the line and leave **Use my direct number** selected. The next call is normal again. |
+
+<img src="images/call-advanced-direct-number.png" alt="Card keypad with Advanced open: outgoing line Direct numbers and Use my direct number selected" width="360">
+
+The key, the address and the switch change the account's **Outgoing SIP trunk**,
+so all its phones follow. Calls already in progress do not change. They are
+unavailable when the account has no direct number on another line.
 
 ## What this option does not imply
 

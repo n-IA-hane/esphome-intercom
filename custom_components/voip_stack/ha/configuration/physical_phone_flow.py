@@ -35,7 +35,7 @@ from .phone_config import _add_phone_subentry, endpoint_from_data, validate_sip_
 from .account_records import phone_subentries, phone_subentry_data
 from ...pbx.account.phone_endpoint import EndpointKind
 from ...pbx.plan.directory import DirectoryService
-from .profile_keys import programmable_dial_targets, resolve_phone_language
+from .profile_keys import programmable_dial_targets, resolve_phone_language, slot_functions
 from ..runtime.entry import phone_profile_catalog
 from ..runtime.phone_profile_catalog import profile_selector
 from .physical_phone import (
@@ -116,13 +116,12 @@ def _ordered_keys(rows, anchors, caps, followed=None):
     if followed is not None:
         # A chosen position wins. The key that was there keeps its place in the list.
         rows = [{name: value for name, value in row.items() if name != "slot" or value not in taken} for row in rows]
-    functions = caps.get("functions", ())
     slots = sorted((slot for slot in caps.get("key_slots", ())
                     if not slot.get("reserved") and str(slot["slot"]) not in taken), key=position_order)
     while favorites := [index for index, row in enumerate(rows) if _FAVORITE in row]:
         placed, free = [], iter(slots)
         for row in rows[:favorites[-1] + 1]:
-            slot = next((slot for slot in free if row["function"] in slot.get("functions", functions)
+            slot = next((slot for slot in free if row["function"] in slot_functions(slot, caps)
                          and (_FAVORITE not in row or str(slot["slot"]) in followed)), None)
             if slot is None:
                 break
@@ -166,7 +165,7 @@ def _place_keys(rows, anchors, caps):
         if number in fixed or slot.get("reserved") and number not in required:
             continue
         following = {} if number in required else placements.copy()
-        functions = slot.get("functions", caps.get("functions", ()))
+        functions = slot_functions(slot, caps)
         for count, (holes, positions) in placements.items():
             if count == len(rows) or rows[count]["function"] not in functions:
                 continue
@@ -752,7 +751,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             {ref: name for ref, name in targets.items() if ref in dial_targets or ref not in target_device_refs})
         line_slots = [str(slot) for slot in range(1, int(caps["max_lines"]) + 1)]
         functions = sorted(KEY_FUNCTIONS & {function for slot in caps.get("key_slots", [])
-                                          for function in slot.get("functions", caps.get("functions", []))})
+                                          for function in slot_functions(slot, caps)})
         self._functions = {self._option_label("physical_phone_key_function", key): key for key in functions}
 
         def displayed_rows(rows, field, devices, device_field, others, aliases=None):

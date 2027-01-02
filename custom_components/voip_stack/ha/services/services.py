@@ -301,6 +301,8 @@ def _register_call_services(hass: HomeAssistant, handler_for: ActionHandlerFacto
             vol.Optional("source_automation"): vol.All(cv.string, vol.Length(min=1, max=255)),
             vol.Optional("return_result"): cv.boolean,
             vol.Optional("trunk_id"): IDENTIFIER_TEXT,
+            # Like the browser identity below, this belongs to a call from a card.
+            vol.Optional("direct_number"): cv.boolean,
             vol.Optional("answer_timeout"): vol.All(vol.Coerce(float), vol.Range(min=0, max=3600)),
             vol.Optional("ha_bridge", default=False): cv.boolean,
             vol.Optional("send_video", default=False): cv.boolean,

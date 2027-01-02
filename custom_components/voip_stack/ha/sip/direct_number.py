@@ -32,13 +32,16 @@ if TYPE_CHECKING:
 _RESOURCE = "direct-number:"
 
 
+def shows_direct_number(config, endpoint: PhoneEndpoint | None) -> bool:
+    """Whether this line presents the number that it owns for this account."""
+    return (endpoint is not None and owns_number(config, endpoint.policy.outbound_caller_id)
+            and normalized_outbound_identity_config(config)["trunk_caller_id_policy"] in {"direct", "caller"})
+
+
 def direct_line(runtime, endpoint: PhoneEndpoint | None) -> str:
     """Return the enabled line that shows this account's own number, if any."""
-    if endpoint is None:
-        return ""
     return next((identity for identity, config in runtime.trunk_configs.items()
-                 if trunk_enabled(config) and owns_number(config, endpoint.policy.outbound_caller_id)
-                 and normalized_outbound_identity_config(config)["trunk_caller_id_policy"] in {"direct", "caller"}), "")
+                 if trunk_enabled(config) and shows_direct_number(config, endpoint)), "")
 
 
 def direct_switchable(runtime, endpoint: PhoneEndpoint | None) -> bool:

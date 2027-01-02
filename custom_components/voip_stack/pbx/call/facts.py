@@ -204,6 +204,7 @@ class CallPolicyState:
     ringing_target: tuple[str, str] | None = None
     failure_routes: tuple[tuple[str, str, str], ...] = ()
     outbound_trunk_id: str = ""
+    hide_direct_number: bool = False
 
     def __post_init__(self) -> None:
         value = self.ringing_timeout
@@ -234,7 +235,8 @@ PERMISSION_KEYS = frozenset({"policy_endpoint_ids", "registration_only_caller"})
 CONTROLLER_KEYS = frozenset({"controller_user_id", "controller_user_ids", "ha_context", "local_bridge"})
 MEDIA_OWNER_KEYS = frozenset({"media_client_id", "source_media_client_id"})
 POLICY_KEYS = frozenset({"route_ringing_timeout", "application_ringing_owned",
-                         "phone_policy_ringing_target", "phone_failure_routes", "outbound_trunk_id"})
+                         "phone_policy_ringing_target", "phone_failure_routes", "outbound_trunk_id",
+                         "hide_direct_number"})
 LIFECYCLE_KEYS = frozenset({
     "state", "phase", "_state", "owner", "expected_owner", "control", "permissions",
     "terminal_reason", "termination_intent", "outcome", "selection",

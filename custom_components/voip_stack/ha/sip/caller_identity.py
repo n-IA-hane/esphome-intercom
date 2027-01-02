@@ -43,10 +43,13 @@ def outbound_identity(
             endpoint = runtime.endpoints.get(getattr(invite, "identified_source_endpoint_id", ""))
             if endpoint is None and getattr(invite, "authenticated_username", ""):
                 endpoint = runtime.endpoints.by_username(invite.authenticated_username)
+    source = runtime.sip.get_session(source_call_id) if (
+        source_call_id and runtime is not None and runtime.sip is not None) else None
+    if source is not None and source.policy.hide_direct_number:
+        config = {**config, "trunk_caller_id_policy": "trunk"}
     if endpoint is None and not caller_uri and runtime is not None:
-        if source_call_id and runtime.sip is not None:
-            source = runtime.sip.get_session(source_call_id)
-            if source is not None and not source.routing_origin.inbound_trunk_id:
+        if source is not None:
+            if not source.routing_origin.inbound_trunk_id:
                 endpoint = runtime.endpoints.get(source.participants.source_endpoint_id)
         endpoint = endpoint or runtime.endpoints.by_username(caller_user)
     policy = endpoint.policy if endpoint is not None else None

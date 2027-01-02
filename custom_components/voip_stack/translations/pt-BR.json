@@ -2119,7 +2119,8 @@
         "queue_pause": "Pausar/retomar na fila",
         "park": "Monitorar/recuperar chamada estacionada",
         "directory": "Agenda",
-        "park_call": "Estacionar chamada atual"
+        "park_call": "Estacionar chamada atual",
+        "direct_number": "Usar número direto"
       }
     },
     "account_physical_bindings": {

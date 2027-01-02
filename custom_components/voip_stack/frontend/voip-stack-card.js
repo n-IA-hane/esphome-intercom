@@ -2425,6 +2425,13 @@ class VoipStackCard extends HTMLElement {
     els.hangupBtn.disabled = !canControl || this._stopping;
     els.callBtn.disabled = buttonDisabled || browserMediaBusy || !!this._transferBusy ||
       (transferring ? !this._transferDestination() : accountMode && !keypadOpen && !this._getAccountTargetDevice());
+    const roster = accountMode ? (this._rosterEntries || []).find(entry =>
+      entry.metadata?.device_id === (this._getConfigDeviceId() || this._accountSnapshot?.device_id)) : null;
+    els.outgoingLine?.sync(this._hass, {
+      deviceId: accountMode ? this._getConfigDeviceId() || this._accountSnapshot?.device_id : "",
+      visible: showCall && !transferring && canControl && !this._starting && !this._incomingPopupMode,
+      directNumber: !!roster?.metadata?.call_policy?.outbound_caller_id,
+    });
     els.callBtn.textContent = this._t(transferring ? "Transfer" : "Call");
     els.callBtn.setAttribute("aria-label", this._t(transferring ? "Transfer" : "Call"));
     els.callBtn.title = this._t(transferring ? "Transfer" : "Call");
@@ -2985,7 +2992,7 @@ class VoipStackCard extends HTMLElement {
     }
     if (els.conferenceRingCheckbox) els.conferenceRingCheckbox.onchange = (event) => this._setGroupSetting("conference_ring", event.target.checked);
     els.callBtn.onclick = () => this._transferDraft ? this._submitTransfer()
-      : this._startCall();
+      : this._startCall("", els.outgoingLine?.choice());
     els.hangupBtn.onclick = () => this._hangup();
     els.answerBtn.onclick = () => this._answer();
     els.declineBtn.onclick = () => this._decline();

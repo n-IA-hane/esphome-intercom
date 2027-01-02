@@ -161,6 +161,30 @@ async def test_browser_destination_enters_same_plan_with_native_source(
         await close_plan(lab)
 
 
+@pytest.mark.parametrize(("choice", "hidden"), [({}, False), ({"direct_number": True}, False), ({"direct_number": False}, True)])
+async def test_a_call_keeps_the_choice_to_show_the_line_number(hass, hass_admin_user, choice, hidden):
+    lab = plan_runtime(hass, [RosterEntry("destination", name="Destination", metadata={
+        "local_ha": True, "endpoint_id": "destination", "endpoint_kind": "browser"})])
+    endpoint = caller(lab, hass_admin_user)
+    lab.runtime.endpoints.register(PhoneEndpoint("destination", "Destination", "browser", availability="available"))
+    connect_browser(lab.runtime, "destination", document_id="destination-document")
+    received = []
+
+    async def dial(_execution, request):
+        received.append(request.session.policy.hide_direct_number)
+        return RouteLaunch(request.session, None)
+
+    lab.runtime.plan = compose_plan(hass, lab.resolver, "192.0.2.1", dial=dial)
+    call = command(hass, hass_admin_user, "Destination")
+    call.data.update(choice)
+    try:
+        await browser_originate.async_originate_browser_call(
+            call, endpoint_id=endpoint.endpoint_id, browser_endpoint=endpoint)
+        assert received == [hidden]
+    finally:
+        await close_plan(lab)
+
+
 async def test_offline_browser_destination_is_refused_before_call_or_source(
     hass, hass_admin_user
 ):

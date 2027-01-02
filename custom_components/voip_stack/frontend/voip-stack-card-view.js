@@ -15,8 +15,11 @@ export const OUTDATED_CARD = "An older version of this card is open. Refresh the
 const CONTACT_PHOTO = /^\/api\/voip_stack\/contact_photo\/[\w-]+\/[\w-]+\.jpg$/;
 export const destinationPortraits = typeof HTMLSelectedContentElement !== "undefined" &&
   CSS.supports("appearance", "base-select");
-const { dashboardIconFor } = await import(
-  `./voip-stack-dashboard-model.js?v=${encodeURIComponent(new URL(import.meta.url).searchParams.get("v") || "dev")}`);
+const VERSION = encodeURIComponent(new URL(import.meta.url).searchParams.get("v") || "dev");
+const [{ dashboardIconFor }, { OutgoingLine }] = await Promise.all([
+  import(`./voip-stack-dashboard-model.js?v=${VERSION}`),
+  import(`./voip-stack-outgoing-line.js?v=${VERSION}`),
+]);
 export { dashboardIconFor };
 
 export function destinationPhoto(url) {
@@ -1171,6 +1174,8 @@ export function buildMainCardSkeleton(cardVersion) {
         font-size: 0.85em;
         color: var(--secondary-text-color);
       }
+      .outgoing-line summary { padding: 6px 0; cursor: pointer; font-size: .85em; color: var(--secondary-text-color); }
+      .outgoing-line select { padding: 8px; border: 1px solid var(--divider-color); border-radius: 6px; background: var(--card-background-color); color: var(--primary-text-color); }
       .routing-rule { display: block; margin-top: 12px; text-align: start; }
       .account-group-row label { min-width: 0; text-align: left; }
       .account-group-row[hidden], .membership-choice[hidden], .queue-states[hidden], .auto-answer-row[hidden], .group-setup[hidden] { display:none; }
@@ -1197,7 +1202,7 @@ export function buildMainCardSkeleton(cardVersion) {
       .compact-phone:not(.video-active) {
         flex-flow: row wrap; align-items: center; gap: 8px 12px; padding: 10px; scrollbar-gutter: auto;
       }
-      .compact-phone:not(.video-active) > :is(.header, .destination-row, .keypad-panel, .runtime-controls,
+      .compact-phone:not(.video-active) > :is(.header, .destination-row, .keypad-panel, .outgoing-line, .runtime-controls,
         .phone-activity, .stats, .version, .error:empty),
       .compact-phone:not(.video-active) .voip-button:not(.answer, .decline, .hangup),
       .compact-phone:not(.video-active) .hangup-pulse { display: none; }
@@ -1464,6 +1469,8 @@ export function buildMainCardSkeleton(cardVersion) {
     buttonContainer.append(callBtn);
     buttonContainer.appendChild(placeholderBtn);
     card.appendChild(buttonContainer);
+    const outgoingLine = new OutgoingLine();
+    card.appendChild(outgoingLine.panel);
 
     // Status line + optional reason on its own row
     const statusRow = document.createElement("div");
@@ -1888,7 +1895,7 @@ export function buildMainCardSkeleton(cardVersion) {
       audioCallSummary, audioCallDuration, microphoneBtn, microphoneLabel, microphoneIcon, holdBtn, holdIcon, holdLabel,
       transferLabel: transferBtn.querySelector(".settings-label"),
       runtimeControls, keypadBtn, keypadLabel, keypadIcon, settingsBtn, settingsPanel, popupSettings, voicemailBtn, voicemailCount, voicemailPanel, parkBtn, transferBtn, transferHangupBtn, parkingNotice, phoneActivity, recordBtn,
-      routingPanel, routingControls, ringingControls, trunkRow, trunkSelect,
+      outgoingLine, routingPanel, routingControls, ringingControls, trunkRow, trunkSelect,
       autoAnswerRow, autoAnswerCheckbox, dndRow, dndCheckbox, ringtoneRow, ringtoneCheckbox, ringtoneSourceRow, ringtoneSource,
       mailboxRow, mailboxCheckbox,
       microphoneAntiAliasRow, microphoneAntiAliasCheckbox,

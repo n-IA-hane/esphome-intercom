@@ -1850,3 +1850,87 @@ def test_a_phonebook_that_changes_during_a_search_is_read_again_and_a_failure_is
     page.evaluate("rules.busy.open('phonebook')")
     page.evaluate("settled()")
     assert page.evaluate("look('studio')")[0].startswith("office-building | Studio Verdi")
+
+
+LINES = """async () => {
+  const trunk = (id, name) => ({id, name, model:'SIP trunk', identifiers:[['voip_stack', 'trunk:' + id]]});
+  card._hass.devices = {main:trunk('main', 'Principale'), direct:trunk('direct', 'Diretta')};
+  card._rosterEntries = [{id:'desk', name:'Casa', extension:'101',
+    metadata:{device_id:'desk-device', endpoint_id:'desk', endpoint_kind:'sip_account', call_policy:{}}}];
+  window.asked = [];
+  window.answer = {endpoint_id:'desk', selected:'main', lines:[
+    {id:'direct', name:'Diretta', available:true, direct_number:true},
+    {id:'backup', name:'Riserva', available:false, direct_number:false},
+    {id:'main', name:'Principale', available:true, direct_number:false}]};
+  card._hass.callWS = async request => {
+    if (request.type !== 'voip_stack/outgoing_lines') return {children:[]};
+    asked.push(request);
+    return structuredClone(answer);
+  };
+  const {voipStackEngine:engine} = await import('/voip-stack-engine.js?v=dev');
+  window.placed = [];
+  engine.originatePhone = async (owner, target, context) => {
+    placed.push([target.name, context.trunkId, context.directNumber]);
+    return {state:'idle'};
+  };
+  card._render();
+}"""
+
+
+def test_advanced_chooses_the_line_and_number_of_the_next_call_only(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate(LINES)
+    advanced, line = page.get_by_text("Avanzate", exact=True), page.get_by_role("combobox", name="Trunk SIP in uscita")
+    direct = page.get_by_role("checkbox", name="Usa il mio numero diretto")
+    call = page.get_by_role("button", name="Chiama", exact=True)
+
+    def dial(number):
+        page.evaluate("number => {card._accountKeypadOpen=true; card._accountManualTarget=number; card._render()}", number)
+
+    dial("0551")
+    expect(advanced).to_be_visible()
+    assert page.evaluate("asked") == []
+    call.click()
+    page.wait_for_function("placed.length === 1 && !card._starting")
+    dial("0552")
+    advanced.click()
+    expect(line).to_have_value("main")
+    expect(direct).to_be_hidden()
+    assert page.evaluate("asked") == [{"type": "voip_stack/outgoing_lines", "device_id": "desk-device"}]
+    expect(line.locator("option")).to_have_text(["Diretta", "Riserva · Non disponibile", "Principale"])
+    line.select_option("direct")
+    expect(direct).to_be_checked()
+    call.click()
+    page.wait_for_function("placed.length === 2 && !card._starting")
+    dial("0553")
+    expect(line).to_be_hidden()
+    advanced.click()
+    expect(line).to_have_value("main")
+    line.select_option("direct")
+    direct.uncheck()
+    call.click()
+    page.wait_for_function("placed.length === 3 && !card._starting")
+    dial("0554")
+    call.click()
+    page.wait_for_function("placed.length === 4")
+    assert page.evaluate("placed") == [
+        ["0551", None, None], ["0552", "direct", None], ["0553", "direct", False], ["0554", None, None]]
+
+
+def test_advanced_appears_only_when_a_call_has_something_to_choose(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate(LINES)
+    advanced = page.get_by_text("Avanzate", exact=True)
+    expect(advanced).to_be_visible()
+    page.evaluate("delete card._hass.devices.main; card._render()")
+    expect(advanced).to_be_hidden()
+    page.evaluate("card._rosterEntries[0].metadata.call_policy={outbound_caller_id:'061020310'}; card._render()")
+    expect(advanced).to_be_visible()
+    page.evaluate("card._accountSnapshot={...card._accountSnapshot,can_control:false}; card._render()")
+    expect(advanced).to_be_hidden()
+    page.evaluate("card._accountSnapshot={...card._accountSnapshot,can_control:true}; card._hass.devices={}; card._render()")
+    expect(advanced).to_be_hidden()

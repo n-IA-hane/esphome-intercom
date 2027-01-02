@@ -24,7 +24,8 @@ PHYSICAL_LINE_TRANSPORTS = ("udp", "tcp")
 CONF_PHONE_PROVISIONING = "phone_provisioning"
 PHONE_PROVISIONING_PATH = "/api/voip/"
 PHONE_PROVISIONING_CHANGED = "voip_stack.physical_phone_changed"
-KEY_FUNCTIONS = frozenset({"line", "speed_dial", "blf", "queue_login", "queue_pause", "park", "park_call", "directory"})
+KEY_FUNCTIONS = frozenset({"line", "speed_dial", "blf", "queue_login", "queue_pause", "park", "park_call", "directory",
+                           "direct_number"})
 # Discovery runs before the catalog is available. The catalog contract test
 # checks these labels against every installable Fanvil profile.
 FANVIL_MODELS = {

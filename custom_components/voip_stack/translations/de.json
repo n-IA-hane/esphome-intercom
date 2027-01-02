@@ -2119,7 +2119,8 @@
         "queue_pause": "Warteschlange pausieren/fortsetzen",
         "park": "Parkposition überwachen/Aufruf zurückholen",
         "directory": "Telefonbuch",
-        "park_call": "Aktuelles Gespräch parken"
+        "park_call": "Aktuelles Gespräch parken",
+        "direct_number": "Durchwahl verwenden"
       }
     },
     "account_physical_bindings": {

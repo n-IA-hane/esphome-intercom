@@ -29,7 +29,7 @@ from .test_automation_originate_ha import lab as lab, dial
 pytestmark = pytest.mark.ha
 
 
-@pytest.mark.parametrize("mode", ["caller", "account", "trunk"])
+@pytest.mark.parametrize("mode", ["caller", "account", "trunk", "direct"])
 def test_trunk_identity_settings_survive_normalization(mode):
     selected = normalized_trunk_config({
         "trunk_caller_id_policy": mode,
@@ -52,11 +52,15 @@ def test_trunk_identity_settings_survive_normalization(mode):
     ("account", "+39061234101", "", "101"),
     ("trunk", "+39061234101", "+3906123400", "+3906123400"),
     ("caller", "+39061234101", "+3906123400", "+39061234101"),
+    ("direct", "061234101", "06123400", "061234101"),
+    ("direct", "069999101", "06123400", "06123400"),
+    ("direct", "", "06123400", "06123400"),
 ])
 async def test_registered_phone_caller_policy_is_applied_on_real_trunk_wire(trunks, monkeypatch, mode, public_id, trunk_id, expected):
     lab = trunks
     lab.runtime.trunk_configs["work"]["trunk_caller_id_policy"] = mode
     lab.runtime.trunk_configs["work"]["trunk_caller_id"] = trunk_id
+    lab.runtime.trunk_configs["work"]["trunk_did_blocks"] = [{"prefix": "061234", "digits": 3, "extension_prefix": ""}]
     lab.runtime.trunk_configs["work"]["trunk_auth_username"] = "provider-login"
     provider = lab.phones[1]
     receive = provider.datagram_received
@@ -121,9 +125,13 @@ async def test_registered_phone_caller_policy_is_applied_on_real_trunk_wire(trun
         audio.close()
 
 
-@pytest.mark.parametrize("mode,expected", [("caller", "+39061234101"), ("account", "101"), ("trunk", "work")])
+@pytest.mark.parametrize("mode,number,choice,expected", [
+    ("caller", "+39061234101", {}, "+39061234101"), ("account", "+39061234101", {}, "101"),
+    ("trunk", "+39061234101", {}, "work"), ("direct", "061234101", {}, "061234101"),
+    ("direct", "061234101", {"direct_number": False}, "work"),
+])
 async def test_account_card_uses_its_account_caller_policy(
-    trunks, monkeypatch, mode, expected, hass_admin_user,
+    trunks, monkeypatch, mode, number, choice, expected, hass_admin_user,
 ):
     from homeassistant.core import ServiceCall
     from custom_components.voip_stack.ha.runtime.phone_commands import CallControlRequest, PhoneOperation
@@ -131,15 +139,16 @@ async def test_account_card_uses_its_account_caller_policy(
 
     lab = trunks
     lab.runtime.trunk_configs["work"]["trunk_caller_id_policy"] = mode
+    lab.runtime.trunk_configs["work"]["trunk_did_blocks"] = [{"prefix": "061234", "digits": 3, "extension_prefix": ""}]
     phone = PhoneEndpoint(endpoint_id="101", username="101", name="Reception",
         kind=EndpointKind.SIP_ACCOUNT, device_id="card-device", availability="available",
-        policy=PhonePolicy(outbound_trunk_id="work", outbound_caller_id="+39061234101"))
+        policy=PhonePolicy(outbound_trunk_id="work", outbound_caller_id=number))
     document_id = 'caller-policy-document'
     context = await register_documents(lab, (phone,), hass_admin_user, (document_id,))
     tasks = []
     try:
         session, document, command = await begin_call(
-            lab, phone, 'External', document_id, context, tasks
+            lab, phone, 'External', document_id, context, tasks, **choice
         )
         await command
         async with asyncio.timeout(3):

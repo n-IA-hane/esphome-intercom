@@ -2119,7 +2119,8 @@
         "queue_pause": "Pozastavit/obnovit obsluhu fronty",
         "park": "Sledovat parkování/vyzvednout hovor",
         "directory": "Telefonní seznam",
-        "park_call": "Zaparkovat aktuální hovor"
+        "park_call": "Zaparkovat aktuální hovor",
+        "direct_number": "Použít přímé číslo"
       }
     },
     "account_physical_bindings": {

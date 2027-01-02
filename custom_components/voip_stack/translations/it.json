@@ -2119,7 +2119,8 @@
         "queue_pause": "Pausa/riprendi coda",
         "park": "Monitora/recupera parcheggio",
         "directory": "Rubrica",
-        "park_call": "Parcheggia chiamata"
+        "park_call": "Parcheggia chiamata",
+        "direct_number": "Usa il numero diretto"
       }
     },
     "account_physical_bindings": {

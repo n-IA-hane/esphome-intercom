@@ -346,6 +346,10 @@ The selection order is:
    also configurable with `voip_stack.set_phone_settings`.
 3. The integration's default trunk.
 
+In the card, **Advanced** under **Call** chooses the line of the next call only.
+It appears with more than one line, or when the account has a direct number. See
+[show each person's direct number](TRUNK_CALLER_IDENTITY.md#show-each-persons-direct-number).
+
 The action editor uses HA's device picker, showing trunk names. It stores a
 stable reference. An unavailable selected line produces an error; a working
 default or another provider is never substituted silently. Internal calls do

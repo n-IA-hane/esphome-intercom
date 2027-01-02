@@ -1,5 +1,18 @@
 # Changelog
 
+## 2027.1.1
+
+### Call out with your direct number
+
+- A trunk with direct numbers can show each account's own number on outgoing
+  calls. Everyone else, and any outside caller forwarded out again, shows the
+  main number. Choose it in **Outgoing caller identity**.
+- Turn your direct number on and off with a desk phone key and its lamp, with
+  the **Use direct number** switch in Home Assistant, or by calling
+  `directnumber` from any SIP phone.
+- The card has **Advanced** under **Call**: choose the line of the next call and
+  whether to show your direct number.
+
 ## 2027.1.0
 
 ### One person, one name

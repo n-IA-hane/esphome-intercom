@@ -807,6 +807,7 @@ class CallSession:
         ringing_target: tuple[str, str] | None | _Unchanged = _UNCHANGED,
         failure_routes: tuple[tuple[str, str, str], ...] | _Unchanged = _UNCHANGED,
         outbound_trunk_id: str | _Unchanged = _UNCHANGED,
+        hide_direct_number: bool | _Unchanged = _UNCHANGED,
     ) -> None:
         """Replace explicit plan decisions while retaining all omitted policy facts."""
         self.ensure_live()
@@ -818,6 +819,7 @@ class CallSession:
             ringing_target=previous.ringing_target if isinstance(ringing_target, _Unchanged) else ringing_target,
             failure_routes=previous.failure_routes if isinstance(failure_routes, _Unchanged) else failure_routes,
             outbound_trunk_id=previous.outbound_trunk_id if isinstance(outbound_trunk_id, _Unchanged) else outbound_trunk_id,
+            hide_direct_number=previous.hide_direct_number if isinstance(hide_direct_number, _Unchanged) else hide_direct_number,
         )
         self.state_changed()
 

@@ -449,6 +449,19 @@ def test_dialog_key_functions_keep_their_subscription(real_assets, function, tar
     assert key["event_package"] == "dialog" and key["subscription_target"] == key["dial_target"]
 
 
+@pytest.mark.parametrize("model", ["fanvil/h2u-v2", "grandstream/grp2612", "snom/300", "yealink/cp860"])
+def test_direct_number_key_dials_and_has_a_lamp_on_every_vendor(real_assets, model):
+    _, profile, templates = decoded(real_assets, model)
+    context = context_for(real_assets, profile)
+    slot = next(str(slot["slot"]) for slot in profile["capabilities"]["key_slots"]
+                if "queue_pause" in slot["functions"] and not slot.get("reserved"))
+    phone = {"lines": [{"slot": "1", "endpoint_id": "sip:fixture"}], "keys": [
+        {"slot": slot, "function": "direct_number", "line": "1", "target": "", "label": "Direct"}]}
+    context["keys"] = profile_keys.resolve_phone_keys(SimpleNamespace(), phone, profile)
+    files = phone_profile.render_phone_bundle(profile, templates, context)[0]
+    assert "directnumber" in str(files)
+
+
 def minimal_bundle(files):
     buffer = BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:

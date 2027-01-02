@@ -97,6 +97,18 @@ def test_queue_key_uses_the_public_name_within_the_slot_budget(function, command
         profile_module.resolve_phone_keys(current, config, profile)
 
 
+def test_direct_number_key_needs_a_position_with_a_lamp():
+    config = phone(function="direct_number")
+    config["keys"][0]["target"] = ""
+    position = {"slot": "1", "functions": ["speed_dial", "queue_pause"], "max_value_bytes": 31}
+    key, = profile_module.resolve_phone_keys(runtime(contact()), config, {"capabilities": {"key_slots": [position]}})
+    assert (key["dial_target"], key["subscription_target"], key["pickup_target"], key["event_package"]) == (
+        "directnumber", "directnumber", "", "dialog")
+    position["functions"] = ["speed_dial"]
+    with pytest.raises(ValueError, match="phone_key_unsupported"):
+        profile_module.resolve_phone_keys(runtime(contact()), config, {"capabilities": {"key_slots": [position]}})
+
+
 def test_external_directory_reference_is_not_a_blf_principal():
     with pytest.raises(ValueError):
         profile_module.resolve_phone_keys(runtime(contact()), phone("blf"), PROFILE)

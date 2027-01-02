@@ -177,7 +177,8 @@ date/time display formats remain independently configured on the phone.
 ## Keys and directory
 
 The native key editor provides functions supported by the selected profile:
-line, speed dial, internal BLF, queue login/logout, queue pause and parking.
+line, speed dial, internal BLF, queue login/logout, queue pause, parking and
+[direct number](TRUNK_CALLER_IDENTITY.md#show-each-persons-direct-number).
 Key destinations use stable endpoint, queue or directory-contact references.
 External contacts are available for speed dial, not BLF. Their keys follow the
 contact's canonical directory route after renaming or changing its number,

@@ -14,6 +14,14 @@ from ...pbx.plan.feature_address import Feature
 
 
 DIALOG_KEY_FUNCTIONS = frozenset({"blf", "queue_login", "queue_pause", "park"})
+# A handset draws both as a key that dials and has a lamp, without pickup.
+_RENDERED_AS = {"direct_number": "queue_pause"}
+
+
+def slot_functions(slot, caps):
+    """Functions of one position, including those drawn with another of its key types."""
+    native = slot.get("functions", caps.get("functions", ()))
+    return [*native, *(function for function, drawn in _RENDERED_AS.items() if drawn in native)]
 
 
 def programmable_dial_targets(runtime):
@@ -85,6 +93,8 @@ def _key_target(runtime, key, endpoint_id, sip_authority):
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", target):
             raise ValueError("invalid_parking_target")
         return [target], ""
+    if function == "direct_number":
+        return [Feature.DIRECT_NUMBER.value], "Direct number"
     if function in {"line", "directory"}:
         return [""], ""
     endpoint = None if contact_reference else runtime.endpoints.resolve(target)
@@ -120,7 +130,7 @@ def resolve_phone_keys(runtime, phone, profile, *, sip_lines=()):
     result = []
     for key in phone["keys"]:
         cap = slots.get(key["slot"])
-        if cap is None or key["function"] not in cap.get("functions", caps.get("functions", [])):
+        if cap is None or key["function"] not in slot_functions(cap, caps):
             raise ValueError("phone_key_unsupported")
         candidates, name = _key_target(runtime, key, lines[key["line"]], authorities.get(key["line"], ""))
         limit = int(cap.get("max_value_bytes", 31))
@@ -142,8 +152,9 @@ def resolve_phone_keys(runtime, phone, profile, *, sip_lines=()):
                 raise ValueError("phone_key_label_too_long")
             # Only the generated display text is shortened. Drop a partial final character.
             label = encoded_label[:label_limit].decode("utf-8", errors="ignore").rstrip()
-        event = key_event_package(key["function"])
-        result.append({**key, "line": int(key["line"]), "label": label, "dial_target": target,
+        function = _RENDERED_AS.get(key["function"], key["function"])
+        event = key_event_package(function)
+        result.append({**key, "function": function, "line": int(key["line"]), "label": label, "dial_target": target,
                        "subscription_target": target if event else "", "event_package": event,
                        "pickup_target": pickup})
     return result

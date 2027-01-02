@@ -21,6 +21,8 @@ def resolve(address):
     """What the PBX does with an address, whichever feature owns it."""
     if (queue := QueueAgentDestination.parse(address)) is not None:
         return queue.control.value, queue.queue
+    if parse_feature_address(address) == (Feature.DIRECT_NUMBER, None):
+        return Feature.DIRECT_NUMBER, None
     return parse_parking_address({}, address) or parse_mailbox_address(address)
 
 

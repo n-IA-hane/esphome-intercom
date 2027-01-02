@@ -293,6 +293,7 @@ async def _async_start_browser_route(call, resolved, *, endpoint_id, browser_end
         ),
         permissions=CallPermissions((endpoint_id, *resolved.policy_endpoint_ids)),
     )
+    session.configure_policy(hide_direct_number=not call.data.get("direct_number", True))
     _bind_service_call_controller(registry, session.call_id, call)
     launch_control = session.control
     routing_scope.update(session=session, control=launch_control)

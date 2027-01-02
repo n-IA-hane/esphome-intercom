@@ -2119,7 +2119,8 @@
         "queue_pause": "Queue pause/resume",
         "park": "Monitor/retrieve parking",
         "directory": "Directory",
-        "park_call": "Park current call"
+        "park_call": "Park current call",
+        "direct_number": "Use direct number"
       }
     },
     "account_physical_bindings": {

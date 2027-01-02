@@ -2119,7 +2119,8 @@
         "queue_pause": "Pause/reprise dans la file",
         "park": "Surveiller/récupérer un appel parqué",
         "directory": "Annuaire",
-        "park_call": "Parquer l'appel en cours"
+        "park_call": "Parquer l'appel en cours",
+        "direct_number": "Utiliser le numéro direct"
       }
     },
     "account_physical_bindings": {

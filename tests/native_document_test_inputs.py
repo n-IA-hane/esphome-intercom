@@ -129,10 +129,10 @@ async def ready_audio(lab, endpoint_id, document_id, tasks, *, call_id="", comma
 
 
 async def begin_call(lab, caller, destination, document_id, context, tasks, *,
-                     send_video=False, receive_video=True, boundary=None):
+                     send_video=False, receive_video=True, boundary=None, **choice):
     command = asyncio.create_task(lab.hass.services.async_call("voip_stack", "call", {
         "device_id": caller.device_id, "destination": destination, "media_client_id": document_id,
-        "send_video": send_video, "receive_video": receive_video}, blocking=True, context=context))
+        "send_video": send_video, "receive_video": receive_video, **choice}, blocking=True, context=context))
     tasks.append(command)
     audio = await ready_audio(lab, caller.endpoint_id, document_id, tasks,
         command=command, boundary=boundary)
