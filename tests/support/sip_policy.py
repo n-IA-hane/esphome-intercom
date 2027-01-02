@@ -57,3 +57,9 @@ def configured_registrar_policy(**overrides):
         **registrar_policy_defaults(),
         **{"registrar_" + key: value for key, value in overrides.items()},
     })
+
+
+def logged_blocks(caplog):
+    """Every new block writes one log line. Return its address and duration."""
+    return [record.args for record in caplog.records
+            if record.msg.startswith("SIP authentication temporarily blocked")]

@@ -1,7 +1,7 @@
 """Configured registrar limits preserve leases and bound authentication state."""
 from __future__ import annotations
 
-from .support.sip_policy import configured_registrar_policy
+from .support.sip_policy import configured_registrar_policy, logged_blocks
 
 from types import SimpleNamespace
 import time
@@ -78,12 +78,10 @@ async def test_zero_threshold_or_duration_disables_counter_and_block(policy):
     assert (await registrar.handle_register(request(registrar, 30), ("192.0.2.10", 5060), "UDP")).status == 200
 
 
-async def test_failure_window_stale_nonce_block_expiry_source_isolation_and_notification(monkeypatch):
+async def test_failure_window_stale_nonce_block_expiry_source_isolation_and_log(monkeypatch, caplog):
     clock = [1000.0]
     monkeypatch.setattr(sip_registrar, "time", SimpleNamespace(time=time.time, monotonic=lambda: clock[0]))
-    notifications = []
-    registrar = owner(configured_registrar_policy(auth_failure_threshold=2, auth_failure_window=60, auth_block_duration=300),
-        on_source_block=lambda source, duration: notifications.append((source, duration)))
+    registrar = owner(configured_registrar_policy(auth_failure_threshold=2, auth_failure_window=60, auth_block_duration=300))
     address = ("192.0.2.10", 5060)
     wrong = request(registrar, 1, "incorrect")
     for _ in range(20):
@@ -98,7 +96,7 @@ async def test_failure_window_stale_nonce_block_expiry_source_isolation_and_noti
     clock[0] += 61
     assert (await registrar.handle_register(request(registrar, 2, "incorrect"), address, "UDP")).status == 401
     assert (await registrar.handle_register(request(registrar, 3, "incorrect"), address, "TCP")).status == 403
-    assert notifications == [(address[0], 300)]
+    assert logged_blocks(caplog) == [(address[0], 300)]
     nonce_count = len(registrar.nonces)
     for _ in range(20):
         result = await registrar.handle_register(request(registrar, 4), address, "UDP")
@@ -110,13 +108,12 @@ async def test_failure_window_stale_nonce_block_expiry_source_isolation_and_noti
     assert not registrar.authentication_failures
 
 
-async def test_remote_phone_reconnects_and_slow_bad_credentials_are_counted_separately(monkeypatch):
+async def test_remote_phone_reconnects_and_slow_bad_credentials_are_counted_separately(monkeypatch, caplog):
     clock = [1000.0]
     monkeypatch.setattr(sip_registrar, "time", SimpleNamespace(time=time.time, monotonic=lambda: clock[0]))
-    blocks = []
     registrar = owner(configured_registrar_policy(
         auth_failure_threshold=5, auth_failure_window=600, auth_block_duration=21600,
-    ), on_source_block=lambda *block: blocks.append(block))
+    ))
     address = ("192.0.2.10", 5060)
 
     # Reconnects, including retries of the same transaction, do not consume
@@ -133,7 +130,7 @@ async def test_remote_phone_reconnects_and_slow_bad_credentials_are_counted_sepa
         for _ in range(2):
             response = await registrar.handle_register(attempt, address, "UDP")
             assert response.status == (403 if seq == 18 else 401)
-    assert blocks == [(address[0], 21600)]
+    assert logged_blocks(caplog) == [(address[0], 21600)]
     assert (await registrar.handle_register(request(registrar, 19), (address[0], 5070), "TCP")).status == 403
     assert (await registrar.handle_register(request(registrar, 20, source="192.0.2.11"), ("192.0.2.11", 5060), "UDP")).status == 200
 

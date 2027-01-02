@@ -21,8 +21,8 @@ Repeated wrong passwords temporarily block new SIP sign-ins from that source
 IP. An account that is already registered keeps working on its current
 connection. Under **VoIP Stack > Banned IPs**, an administrator can see when
 each block expires and choose **Unban** after correcting the password.
-Restarting Home Assistant preserves the original deadline and does not
-repeat the alert. A new block after expiry or manual unblocking alerts again.
+Restarting Home Assistant preserves the original deadline. Each new block
+writes one line in the Home Assistant log and never sends a notification.
 
 For addresses outside your local networks:
 
@@ -473,6 +473,32 @@ VPN or a provider offering inbound connectivity.
 
 This setting is initially off. Trunks retain their own media policies.
 The Internet provisioning URL downloads phone settings separately.
+
+### When strangers knock on the open port
+
+Soon after you open a SIP port, unknown addresses try to call or sign in.
+This is normal. It does not mean that somebody got in. Calls without a valid
+account are refused, and repeated wrong passwords block the address for longer
+each time. You see it only in the log and under **Banned IPs**. You do not need
+to do anything, even with a basic home router.
+
+A few choices keep the risk low:
+
+- Open a port only if you need it. A VPN for your own phones needs no open SIP
+  port, and a [registered trunk](SIP_TRUNK.md#do-you-need-to-open-a-port)
+  normally needs none.
+- Keep the long password that VoIP Stack generates. In the account settings, a
+  new password must have at least 8 characters and differ from the name, login
+  and extension. Older short passwords keep working, so replace them before you
+  open the port.
+- Turn off external calls on accounts that do not need them.
+- Ask your phone provider for a spending limit and a block on premium and
+  international numbers. This is the best protection if a password is ever stolen.
+
+**SIP phones over the Internet** sets the address that remote phones use. It is
+not a firewall. If your router forwards the port, strangers can knock even when
+the setting is off. Public IPv4 addresses meet the same silence and the same
+growing blocks.
 
 ### IPv6 for SIP phones
 

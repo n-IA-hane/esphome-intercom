@@ -1,6 +1,7 @@
 """Blocked Internet sources get silence, longer blocks and no collateral damage."""
 from __future__ import annotations
 
+from dataclasses import replace
 import asyncio
 import hashlib
 import time
@@ -8,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from .support.sip_policy import configured_registrar_policy
+from .support.sip_policy import configured_registrar_policy, logged_blocks
 from .test_registrar_admission_policy import request
 from .test_registrar_hardening_wire import RegistrarPeer
 from .voip_phase1_support import sip, sip_registrar
@@ -24,12 +25,11 @@ def clock(monkeypatch):
     return now
 
 
-def owner(blocks=None, **policy):
+def owner(**policy):
     return sip_registrar.SipRegistrar(enabled=True, local_ip="127.0.0.1", local_sip_port=5060,
         accounts=[sip_registrar.SipAccount(name, name.title(), "test-password") for name in ("phone", "other")],
         policy=configured_registrar_policy(**{"auth_failure_threshold": 3, "auth_failure_window": 600,
                                               "auth_block_duration": 300, **policy}),
-        on_source_block=None if blocks is None else lambda *block: blocks.append(block),
         is_remote=lambda host: host.startswith("198.51.100."))
 
 
@@ -67,52 +67,49 @@ async def test_blocked_internet_source_gets_no_answer_while_a_local_one_is_told(
     assert account is None and not challenge
 
 
-async def test_each_return_to_guessing_waits_twice_as_long_up_to_a_day(clock):
-    blocks = []
-    registrar = owner(blocks)
+async def test_each_return_to_guessing_waits_twice_as_long_up_to_a_day(clock, caplog):
+    registrar = owner()
     sequence = 0
     for _ in range(12):
         for _ in range(3):
             sequence += 1
             await guess(registrar, sequence)
-        clock[0] += blocks[-1][1] + 1
-    durations = [duration for _, duration in blocks]
+        clock[0] += logged_blocks(caplog)[-1][1] + 1
+    durations = [duration for _, duration in logged_blocks(caplog)]
     assert durations == [300, 600, 1200, 2400, 4800, 9600, 19200, 38400, 76800, 86400, 86400, 86400]
     # A quiet week starts from the configured duration again.
     clock[0] += sip_registrar.REPEATED_BLOCK_MEMORY
     for _ in range(3):
         sequence += 1
         await guess(registrar, sequence)
-    assert blocks[-1][1] == 300
+    assert logged_blocks(caplog)[-1][1] == 300
 
 
-async def test_local_mistakes_and_long_configured_blocks_keep_their_duration(clock):
-    blocks = []
-    registrar = owner(blocks)
+async def test_local_mistakes_and_long_configured_blocks_keep_their_duration(clock, caplog):
+    registrar = owner()
     for sequence in range(1, 7):
         await guess(registrar, sequence, LOCAL)
         if sequence == 3:
             clock[0] += 301
-    assert blocks == [(LOCAL[0], 300)] * 2
-    week = []
-    registrar = owner(week, auth_block_duration=604800)
+    assert logged_blocks(caplog) == [(LOCAL[0], 300)] * 2
+    caplog.clear()
+    registrar = owner(auth_block_duration=604800)
     for sequence in range(1, 7):
         await guess(registrar, sequence)
         if sequence == 3:
             clock[0] += 604801
-    assert week == [(INTERNET[0], 604800)] * 2
+    assert logged_blocks(caplog) == [(INTERNET[0], 604800)] * 2
 
 
-async def test_unban_also_forgets_the_previous_blocks(clock):
-    blocks = []
-    registrar = owner(blocks)
+async def test_unban_also_forgets_the_previous_blocks(clock, caplog):
+    registrar = owner()
     for sequence in range(1, 4):
         await guess(registrar, sequence)
     block, = registrar.active_source_blocks()
     assert registrar.revoke_source_block(block)
     for sequence in range(4, 7):
         await guess(registrar, sequence)
-    assert [duration for _, duration in blocks] == [300, 300]
+    assert [duration for _, duration in logged_blocks(caplog)] == [300, 300]
 
 
 async def test_registered_account_keeps_working_but_cannot_guess_another_one(clock):
@@ -208,3 +205,21 @@ async def test_wire_silence_closes_tcp_and_sends_nothing(transport):
         assert registrar.active_source_blocks()
     finally:
         await peer.close()
+
+
+async def test_answers_never_reveal_which_accounts_exist(clock):
+    registrar = owner()
+    for user in ("phone", "nobody"):
+        auth = f'Digest username="{user}", realm="{sip_registrar.REALM}", nonce="invented", uri="sip:x", response="0"'
+        call = sip.parse_message(sip.build_request("INVITE", "sip:100@127.0.0.1", [
+            ("Via", "SIP/2.0/UDP 198.51.100.20:5060;branch=z9hG4bK-probe"), ("From", f"<sip:{user}@127.0.0.1>;tag=a"),
+            ("To", "<sip:100@127.0.0.1>"), ("Call-ID", "probe"), ("CSeq", "1 INVITE"), ("Authorization", auth)]))
+        account, challenge, _ = registrar.authorize_invite(call, INTERNET, "UDP")
+        assert account is None and "stale=true" in challenge, user
+        call = replace(call, headers=(*call.headers, ("Authorization", auth)))
+        assert "stale=true" in registrar.authorize_invite(call, INTERNET, "UDP")[1], user
+    # A first call without credentials is an ordinary challenge for everybody.
+    first = sip.parse_message(sip.build_request("INVITE", "sip:100@127.0.0.1", [
+        ("Via", "SIP/2.0/UDP 198.51.100.20:5060;branch=z9hG4bK-first"), ("From", "<sip:nobody@127.0.0.1>;tag=a"),
+        ("To", "<sip:100@127.0.0.1>"), ("Call-ID", "first"), ("CSeq", "1 INVITE")]))
+    assert "stale" not in registrar.authorize_invite(first, INTERNET, "UDP")[1]

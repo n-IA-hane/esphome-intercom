@@ -14,6 +14,18 @@ _LAN = tuple(map(ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "
                                "::1/128", "fc00::/7", "fe80::/10")))
 
 
+def is_public_source(source, networks=()):
+    """Tell an Internet host from a local one without the Internet phones setting.
+
+    A LAN phone can have a global IPv6 address, so only IPv4 is unambiguous.
+    """
+    try:
+        peer = ip_address(source)
+    except ValueError:
+        return False
+    return peer.version == 4 and peer.is_global and not any(peer in ip_network(net, strict=False) for net in networks)
+
+
 def _resolver(server):
     import dns.asyncresolver
 

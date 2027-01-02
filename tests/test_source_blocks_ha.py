@@ -16,7 +16,7 @@ from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.drivers.sip import sip_registrar
 from custom_components.voip_stack.ha.entities import source_blocks
 from .support.ha_frontend import prepare_frontend_dependency
-from .support.sip_policy import configured_registrar_policy
+from .support.sip_policy import configured_registrar_policy, logged_blocks
 from .test_managed_phones_ha import custom_integration_path as custom_integration_path, phone_lab as phone_lab
 
 pytestmark = pytest.mark.ha
@@ -44,8 +44,6 @@ async def blocked(phone_lab, monkeypatch):
         lab.created.append(button)
 
     monkeypatch.setattr(source_blocks.UnbanButton, "async_added_to_hass", record)
-    lab.notifications = []
-    lab.registrar.on_source_block = lambda ip, duration: lab.notifications.append((ip, duration))
     # A whole number of seconds keeps the expected delays exact.
     lab.clock = SimpleNamespace(now=float(int(time.monotonic())))
     clock = SimpleNamespace(monotonic=lambda: lab.clock.now, time=time.time)
@@ -88,7 +86,7 @@ def rows(lab):
             if row.domain == "button" and row.platform == "voip_stack"]
 
 
-async def test_device_and_admin_only_native_button(blocked, hass_admin_user):
+async def test_device_and_admin_only_native_button(blocked, hass_admin_user, caplog):
     lab = blocked
     device = dr.async_get(lab.hass).async_get_device_by_identifier(
         ("voip_stack", f"{lab.entry.entry_id}:sip_blocks"), lab.entry.entry_id)
@@ -102,7 +100,7 @@ async def test_device_and_admin_only_native_button(blocked, hass_admin_user):
     assert "Sblocca 192.0.2.45" in state.name
     assert state.attributes["ip_address"] == ip
     assert datetime.fromisoformat(state.attributes["expires_at"]).tzinfo
-    assert lab.notifications == [(ip, 300)]
+    assert logged_blocks(caplog) == [(ip, 300)]
 
     async def press(context):
         await lab.hass.services.async_call("button", "press", {"entity_id": row.entity_id},
@@ -260,3 +258,24 @@ async def test_admin_authorization_cannot_outlive_the_block(blocked, hass_admin_
     replacement, = rows(lab)
     assert replacement.entity_id == row.entity_id
     assert lab.hass.states.get(row.entity_id) is not None
+
+
+async def test_many_attackers_reuse_the_same_few_registry_rows(blocked):
+    lab, registry = blocked, er.async_get(blocked.hass)
+    before = len(registry.deleted_entities)
+    for attack in range(4):
+        for host in range(5):
+            block(lab, f"192.0.2.{attack * 5 + host + 1}")
+        await lab.hass.async_block_till_done()
+        live = rows(lab)
+        assert {row.entity_id for row in live} == {f"button.sip_unban_{slot}" for slot in range(1, 6)}
+        assert {lab.hass.states.get(row.entity_id).attributes["ip_address"] for row in live} == {
+            f"192.0.2.{attack * 5 + host + 1}" for host in range(5)}
+        while lab.timers:
+            handle, (delay, expire) = next(iter(lab.timers.items()))
+            del lab.timers[handle]
+            lab.clock.now += delay
+            expire(None)
+            await lab.hass.async_block_till_done()
+        assert not rows(lab)
+    assert len(registry.deleted_entities) - before == 5

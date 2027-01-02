@@ -1,6 +1,6 @@
 """Restart restores valid datagram leases without reviving stream ownership."""
 
-from .support.sip_policy import configured_registrar_policy
+from .support.sip_policy import configured_registrar_policy, logged_blocks
 
 from dataclasses import replace
 import time
@@ -60,15 +60,14 @@ async def test_restart_keeps_only_unexpired_udp_leases_for_the_same_credentials(
     assert not restored._block_observers
 
 
-async def test_restart_preserves_block_expiry_without_a_second_alert(hass):
+async def test_restart_preserves_block_expiry_without_a_second_log_line(hass, caplog):
     from .test_registrar_admission_policy import owner, request
 
-    notifications = []
     policy = configured_registrar_policy(auth_failure_threshold=1, auth_block_duration=21600)
     addr = ("192.0.2.10", 5060)
 
     async def start():
-        registrar = owner(policy, on_source_block=lambda *args: notifications.append(args))
+        registrar = owner(policy)
         store = RegistrarLeaseStore(hass, registrar, "restart")
         await store.async_restore()
         return registrar, store
@@ -76,7 +75,7 @@ async def test_restart_preserves_block_expiry_without_a_second_alert(hass):
     original, prior = await start()
     assert (await original.handle_register(request(original, 1, "wrong"), addr, "UDP")).status == 403
     await prior.async_close()
-    assert notifications == [(addr[0], 21600)]
+    assert logged_blocks(caplog) == [(addr[0], 21600)]
     saved = await prior.store.async_load()
     assert list(saved["source_blocks"]) == [addr[0]]
     # Five hours passed, including downtime. The original hour left must not restart.
@@ -88,7 +87,7 @@ async def test_restart_preserves_block_expiry_without_a_second_alert(hass):
             result = await current.handle_register(request(current, 2), addr, transport)
             assert result.status == 403
             assert 3595 <= int(dict(result.headers)["Retry-After"]) <= 3600
-        assert notifications == [(addr[0], 21600)]
+        assert logged_blocks(caplog) == [(addr[0], 21600)]
         block, = current.active_source_blocks()
         assert current.revoke_source_block(block)
     finally:
@@ -97,16 +96,15 @@ async def test_restart_preserves_block_expiry_without_a_second_alert(hass):
     try:
         assert not fresh.active_source_blocks()
         assert (await fresh.handle_register(request(fresh, 3, "wrong"), addr, "UDP")).status == 403
-        assert notifications == [(addr[0], 21600)] * 2
+        assert logged_blocks(caplog) == [(addr[0], 21600)] * 2
     finally:
         await store.async_close()
 
 
-async def test_restart_remembers_a_repeated_source_and_rejects_invalid_records(hass):
+async def test_restart_remembers_a_repeated_source_and_rejects_invalid_records(hass, caplog):
     from .test_registrar_source_blocks import INTERNET, guess, owner
 
-    blocks = []
-    first = owner(blocks, auth_failure_threshold=1)
+    first = owner(auth_failure_threshold=1)
     store = RegistrarLeaseStore(hass, first, "repeat")
     await store.async_restore()
     await guess(first, 1)
@@ -119,14 +117,14 @@ async def test_restart_remembers_a_repeated_source_and_rejects_invalid_records(h
     saved["repeated_sources"].update({"bad ip": [2, until], "198.51.100.40": [2], "198.51.100.41": [2, 1.0],
                                       "198.51.100.42": [0, until], "198.51.100.43": None})
     await store.store.async_save(saved)
-    second = owner(blocks, auth_failure_threshold=1)
+    second = owner(auth_failure_threshold=1)
     store = RegistrarLeaseStore(hass, second, "repeat")
     await store.async_restore()
     try:
         assert list(second.repeated_sources()) == [INTERNET[0]]
         assert not second.active_source_blocks()
         assert await guess(second, 2) == 0
-        assert blocks == [(INTERNET[0], 300), (INTERNET[0], 600)]
+        assert logged_blocks(caplog) == [(INTERNET[0], 300), (INTERNET[0], 600)]
     finally:
         await store.async_close()
 

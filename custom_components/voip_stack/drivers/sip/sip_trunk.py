@@ -263,6 +263,7 @@ class SipTrunkClient:
         self._keepalive_call_id = f"keepalive-{self.call_id}"
         self._keepalive_cseq = 0
         self._keepalive_responses: asyncio.Queue[sip.SipMessage] = asyncio.Queue(maxsize=4)
+        self._untrusted_sources: set[str] = set()
         self._outbound_dialogs: dict[str, _UdpDialogFlow] = {}
 
     def stage_registration_socket(self, current: SipTrunkClient) -> None:
@@ -1372,7 +1373,13 @@ class SipTrunkClient:
                     # the client still validates transaction and dialog tags.
                     if (dialog_flow is None or
                             (self._normalize_ip(addr[0]), int(addr[1])) not in dialog_flow.next_hops):
-                        _LOGGER.warning("SIP trunk dropped UDP packet from untrusted source %s:%s", *addr)
+                        # One line per address explains a provider that calls from
+                        # an unlisted host. A scanner must not fill the log.
+                        new = addr[0] not in self._untrusted_sources and len(self._untrusted_sources) < 64
+                        if new:
+                            self._untrusted_sources.add(addr[0])
+                        _LOGGER.log(logging.WARNING if new else logging.DEBUG,
+                                    "SIP trunk dropped UDP packet from untrusted source %s:%s", *addr)
                         continue
                 if dialog_flow is not None:
                     if put_drop_oldest(dialog_flow.responses, (raw, addr)):

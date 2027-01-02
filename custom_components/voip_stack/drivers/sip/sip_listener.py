@@ -213,6 +213,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         self.completed_application_requests: dict[
             tuple[str, int, str], tuple[_CompletedRequest, SipRequestResult]
         ] = {}
+        self._capability_offers: dict[str, str] = {}
         self._logged_incompatible_invites: set[str] = set()
         self._request_tasks: set[asyncio.Task[None]] = set()
         self._invite_tasks: set[asyncio.Task[None]] = set()
@@ -792,6 +793,9 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
             await self._handle_datagram(data, addr, parsed=parsed)
         except asyncio.CancelledError:
             raise
+        except sip.SipError as err:
+            # Anybody can send a broken header. Only our own faults need a traceback.
+            _LOGGER.debug("SIP request with an invalid header from %s:%s: %s", addr[0], addr[1], err)
         except Exception:
             _LOGGER.exception("SIP UDP handler failed for %s:%s", addr[0], addr[1])
 
@@ -974,7 +978,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
                     dialog = self._event_dialogs.get(call_id)
                 if dialog is not None:
                     await self._handle_dialog_request(request, addr, request_cseq, call_id, dialog)
-                elif request.method == "UPDATE":
+                elif request.method in {"UPDATE", "NOTIFY"}:
                     self._reject_dialog_request(request, addr)
                 else:
                     await self._handle_initial_invite(request, addr, call_id)
@@ -1037,10 +1041,15 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         if not address:
             self._send_response(request, addr, 503, "Service Unavailable")
             return
-        body = media_negotiator.build_offer_directional(address, address, 0,
-            self.supported_send_formats, self.supported_recv_formats,
-            include_common_codecs=True, codec_policy=self.codec_policy,
-            local_capabilities=HA_AUDIO_CAPABILITIES) if accepts_capability_sdp(request) else ""
+        body = ""
+        if accepts_capability_sdp(request):
+            # Building the offer is slow and needs no login. Do it once per address.
+            body = self._capability_offers.get(address, "")
+            if not body:
+                body = self._capability_offers[address] = media_negotiator.build_offer_directional(address, address, 0,
+                    self.supported_send_formats, self.supported_recv_formats,
+                    include_common_codecs=True, codec_policy=self.codec_policy,
+                    local_capabilities=HA_AUDIO_CAPABILITIES)
         body = sdp.rewrite_sdp_origin(body, secrets.randbits(63) or 1, 0).encode() if body else b""
         capability_headers = (("Allow", ", ".join(sorted(sip.SUPPORTED_METHODS))),
                               ("Accept", "application/sdp"),

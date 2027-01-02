@@ -113,6 +113,13 @@ def external_transfer_denied(ports: SipTransferPorts, call_id, target, remote_ur
     return True
 
 
+def leaves_directory(ports: SipTransferPorts, destination: str) -> bool:
+    """Tell whether a target is anything but a known phone, service or direct contact."""
+    route = resolve_ha_router(destination, ports.directory(), trunk_ready=True)
+    return (route.action is RouteAction.TRUNK or route.entry is None
+            or bool(route.sip_uri and ports.is_trunk_uri(route.sip_uri)))
+
+
 def referring_participant(registry, session, call_id, source_client=None):
     """Translate the exact UAC/UAS protocol identity once at ingress."""
     if source_client is not None:
@@ -156,6 +163,9 @@ async def _delegate_remote_replaces(ports, session, operator, target):
     if not session.routing_permissions.permits_replacement():
         return SipTransferResult(False, 403, "destination_not_allowed")
     retained = select_participant(session, peer_of=operator.leg_id)
+    if operator.trunk_id and retained.trunk_id:
+        # The far end of one line must not make the other line place a call.
+        return SipTransferResult(False, 403, "destination_not_allowed")
     driver = retained.driver
     if DriverCapability.REFER not in driver.capabilities:
         return SipTransferResult(False, 488, "remote_replacement_unsupported")
@@ -201,8 +211,15 @@ async def async_transfer_target(registry, ports: SipTransferPorts, call_id, targ
         outcome = await attended_transfer(session, operator, consultation,
             consultation_operator=consultation_operator, transaction=transaction)
     else:
-        outcome = await blind_transfer(session, operator, dialed_target(ports.listener_address, target.uri),
-            routing=ports.routing, selection=operator.selection, transaction=transaction)
+        destination = dialed_target(ports.listener_address, target.uri)
+        if operator.trunk_id and leaves_directory(ports, destination):
+            # The far end of a line may move the call between our phones.
+            # It never gets to place a paid call on our account. The phone that
+            # answers keeps its own rights, so nothing is stored on its leg.
+            outcome = TransferOutcome(False, TerminalReason.FORBIDDEN, detail="destination_not_allowed")
+        else:
+            outcome = await blind_transfer(session, operator, destination,
+                routing=ports.routing, selection=operator.selection, transaction=transaction)
         if not outcome.accepted and session.live and session.legs.get(operator.leg_id) is operator:
             # BYE has been acknowledged. Its cleanup already waits on this REFER.
             # If the operator stayed, the existing conversation resumes instead.

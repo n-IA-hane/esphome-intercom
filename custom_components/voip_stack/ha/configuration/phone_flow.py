@@ -622,6 +622,10 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 password = str(current.get(CONF_PHONE_PASSWORD) or "")
             if not password:
                 errors[CONF_PHONE_PASSWORD] = "phone_password_required"
+            elif password != str(current.get(CONF_PHONE_PASSWORD) or "") and (
+                    len(password) < 8 or password.casefold() in {username.casefold(), extension.casefold(), name.casefold()}):
+                # Saved passwords keep working. Only a new one has to resist guessing.
+                errors[CONF_PHONE_PASSWORD] = "phone_password_weak"
         if not name:
             errors[CONF_PHONE_NAME] = "phone_name_required"
         if (

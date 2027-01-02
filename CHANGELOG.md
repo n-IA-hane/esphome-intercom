@@ -66,7 +66,22 @@
 - Sign-ins and calls from a blocked Internet address get no reply. An address
   that goes back to guessing passwords is blocked for twice as long each time, up
   to 24 hours.
+- A blocked address no longer sends a Home Assistant notification. It writes one
+  log line and appears under **VoIP Stack > Banned IPs**.
 - Forged packets can no longer get somebody else's address blocked.
+- The far end of a trunk call can no longer ask the PBX to transfer it to an
+  outside number at your expense. Transfers to your extensions still work.
+  A connected PBX can no longer transfer a call to an outside number this way.
+- Silence and growing blocks now also apply to public IPv4 addresses when **SIP
+  phones over the Internet** is off and the port is forwarded.
+- Replies no longer reveal which SIP accounts exist.
+- In the account settings, a new or changed SIP password needs at least 8
+  characters and must differ from the name, login and extension. Saved passwords
+  keep working.
+- Broken or unexpected packets from strangers no longer fill the log, slow down
+  Home Assistant or hold call ports. Unban buttons are now named
+  `button.sip_unban_1`, `button.sip_unban_2` and so on.
+- [What to expect when a port is open](docs/ACCOUNTS_AND_CLIENTS.md#when-strangers-knock-on-the-open-port)
 - One phone with a wrong password no longer cuts off the phones that are already
   registered from the same address.
 - [Guide](docs/ACCOUNTS_AND_CLIENTS.md#switching-networks)

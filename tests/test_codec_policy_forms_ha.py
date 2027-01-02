@@ -238,3 +238,13 @@ async def test_editing_account_with_blank_password_preserves_the_saved_opaque_se
     flow._current_data = lambda: {}
     _, errors = flow._normalized_common({"name": "Desk", "username": "desk", "password": ""}, kind=EndpointKind.SIP_ACCOUNT)
     assert errors["password"] == "phone_password_required"
+    for weak in ("1234", "longdesk1", "LongDesk1"):
+        _, errors = flow._normalized_common({"name": "Kitchen", "username": "longdesk1", "password": weak},
+                                            kind=EndpointKind.SIP_ACCOUNT)
+        assert errors["password"] == "phone_password_weak"
+    # A short password saved by an earlier version survives unrelated edits.
+    flow._reconfigure = True
+    flow._current_data = lambda: {**current, "password": "1234"}
+    for unchanged in ("", "1234"):
+        stored, errors = flow._normalized_common({"password": unchanged}, kind=EndpointKind.SIP_ACCOUNT)
+        assert not errors and stored["password"] == "1234"

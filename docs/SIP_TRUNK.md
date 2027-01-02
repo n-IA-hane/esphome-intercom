@@ -216,6 +216,22 @@ Sales on 5072, even if the router uses different ports on the public side.
 If both arrive on 5060 without a valid `line` parameter, registration can
 still look healthy while incoming calls are rejected as ambiguous.
 
+### Do you need to open a port?
+
+A registered trunk normally works without forwarding the SIP port. VoIP Stack
+contacts the provider first and the router keeps that path open. If you added a
+forwarding rule for the trunk, remove it and test an incoming call with audio in
+both directions.
+
+Keep a rule only for phones outside your home, for a static trunk or if that
+test fails. Limit it to your provider's addresses if the router allows it. That
+limit also stops phones on mobile networks. See [what to expect when a port is
+open](ACCOUNTS_AND_CLIENTS.md#when-strangers-knock-on-the-open-port).
+
+The person at the other end of a trunk can ask to be transferred to one of your
+extensions. A transfer they request never dials an outside number on your line.
+Your own phones can still transfer to outside numbers.
+
 ### Choose codecs for each trunk
 
 Open the named trunk's configuration, expand **Media** and edit **Allowed audio

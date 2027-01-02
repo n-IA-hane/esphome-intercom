@@ -1,4 +1,4 @@
-"""Native HA admission proves notifications, wire refusal and secure-only cleanup."""
+"""Native HA admission proves a quiet block, wire refusal and secure-only cleanup."""
 from __future__ import annotations
 
 from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
@@ -17,6 +17,7 @@ from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.drivers.sip.sip_listener import SipUdpEndpoint
 from custom_components.voip_stack.drivers.sip.sip_tcp_io import read_sip_stream_message
+from .support.sip_policy import logged_blocks
 from .test_automation_originate_ha import PHONE_PASSWORD, lab as lab
 
 pytestmark = pytest.mark.ha
@@ -87,7 +88,7 @@ async def _invite_client(lab, transport, audio):
 
 
 @pytest.mark.parametrize("transport", ["UDP", "TCP"])
-async def test_invite_block_uses_public_notification_and_does_not_allocate_calls(lab, transport):
+async def test_invite_block_only_writes_a_log_line_and_does_not_allocate_calls(lab, transport, caplog):
     registrar = _integration_services(lab.hass).get("registrar")
     notifications = []
     unsubscribe = persistent_notification.async_register_callback(lab.hass,
@@ -106,8 +107,8 @@ async def test_invite_block_uses_public_notification_and_does_not_allocate_calls
             assert response.status_code == 403 and response.header("Retry-After")
             await lab.hass.async_block_till_done()
             assert len(registrar.nonces) == count
-            assert len(notifications) == 1 and "127.0.0.1" in notifications[0]["message"]
-            assert "300" in notifications[0]["message"]
+            # A blocked address is routine on the Internet. It never interrupts the user.
+            assert not notifications and logged_blocks(caplog) == [("127.0.0.1", 300)]
             assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
             assert not any(phone.invites for phone in lab.phones)
     finally:

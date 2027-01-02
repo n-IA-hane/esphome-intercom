@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from itertools import count
 import time
 
 from homeassistant.components.button import ButtonEntity
@@ -30,8 +31,12 @@ class UnbanButton(ButtonEntity):
         self.owner = owner
         self.block = block
         self._attr_device_info = owner.device
-        self._attr_unique_id = owner.prefix + block.address
-        self._attr_suggested_object_id = f"unban_{block.address}"
+        # Home Assistant remembers every identity it has seen. Reuse a few
+        # numbered ones instead of leaving a row behind for each address.
+        used = {button.slot for button in owner.buttons.values()}
+        self.slot = next(slot for slot in count(1) if slot not in used)
+        self._attr_unique_id = f"{owner.prefix}{self.slot}"
+        self.entity_id = f"button.sip_unban_{self.slot}"
         expires = dt_util.utcnow() + timedelta(seconds=block.deadline - time.monotonic())
         self._attr_translation_placeholders = {"address": block.address,
             "expires": dt_util.as_local(expires).strftime("%Y-%m-%d %H:%M:%S")}

@@ -465,13 +465,11 @@ class SipRegistrar:
         local_sip_port: int,
         policy: RegistrarPolicy,
         on_registration_change: Callable[[str, bool], None] | None = None,
-        on_source_block: Callable[[str, int], None] | None = None,
         is_remote: Callable[[str], bool] | None = None,
     ) -> None:
         if policy is None:
             raise ValueError("Registrar policy must be explicitly configured")
         self.policy = policy
-        self.on_source_block = on_source_block
         self.is_remote = is_remote or (lambda _host: False)
         self._block_observers: set[Callable[[], None]] = set()
         self.authentication_failures: OrderedDict[str, _SourceAuthenticationFailures] = OrderedDict()
@@ -660,11 +658,6 @@ class SipRegistrar:
         state.block = SourceBlock(source, time.monotonic() + duration, duration)
         self._blocks_changed()
         _LOGGER.warning("SIP authentication temporarily blocked source=%s duration=%ss", source, duration)
-        if self.on_source_block is not None:
-            try:
-                self.on_source_block(source, duration)
-            except Exception:
-                _LOGGER.exception("SIP authentication block observer failed")
 
     def _notify_registration_change(self, username: str, registered: bool) -> None:
         if self.on_registration_change is None:
@@ -1078,6 +1071,12 @@ class SipRegistrar:
             del self.source_nonces[source]
         return _AuthorizationStatus.VALID
 
+    def _unknown_account_status(self, request: sip.SipMessage, addr: tuple[str, int]) -> _AuthorizationStatus:
+        """Answer like an existing account would, so replies never reveal which accounts exist."""
+        nonce = parse_digest_challenge(request.header("Authorization")).get("nonce")
+        return (_AuthorizationStatus.STALE if nonce and not self._valid_nonce(nonce, addr[0])
+                else _AuthorizationStatus.INVALID)
+
     def authorize_invite(self, request: sip.SipMessage, addr: tuple[str, int],
                          transport: str) -> tuple[SipAccount | None, str, str]:
         """Authenticate an initial INVITE independently of REGISTER bindings."""
@@ -1087,7 +1086,7 @@ class SipRegistrar:
         if self.refusal(claimant, addr, transport) is not None:
             return None, "", sip.make_tag()
         account = self.accounts.get(params.get("username", "").casefold())
-        status = _AuthorizationStatus.INVALID
+        status = self._unknown_account_status(request, addr)
         if (self.enabled and account is not None and account.enabled and header.lower().startswith("digest ")
                 and len(request.header_values("Authorization")) == 1):
             status = self._check_authorization(request, account, addr, transport)
@@ -1159,9 +1158,7 @@ class SipRegistrar:
             account = desk.account
         source_key = f"{str(transport or '').upper()}:{addr[0]}"
         authorization_status = (
-            (_AuthorizationStatus.STALE if (nonce := parse_digest_challenge(
-                request.header("Authorization")).get("nonce")) and not self._valid_nonce(nonce, addr[0])
-                else _AuthorizationStatus.INVALID)
+            self._unknown_account_status(request, addr)
             if account is None or not account.enabled
             else self._check_authorization(request, account, addr, transport)
         )

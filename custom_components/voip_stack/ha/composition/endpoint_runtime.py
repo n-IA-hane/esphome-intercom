@@ -114,17 +114,6 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
         create_runtime_task(hass, _refresh_directory(hass))
 
     from ...drivers.sip.sip_registration_policy import RegistrarPolicy
-    from homeassistant.components import persistent_notification
-
-    def _on_source_block(address: str, duration: int) -> None:
-        # Only a new block produces an alert. Restoring its deadline is silent.
-        if runtime_data(hass) is not runtime:
-            return
-        persistent_notification.async_create(hass,
-            f"SIP authentication from {address} is temporarily blocked for {duration} seconds "
-            "after repeated incorrect credentials. Check the device credentials and source address.",
-            title="VoIP Stack: SIP authentication source blocked",
-            notification_id="voip_stack_sip_authentication_block")
 
     def _on_media_rejected(source: str, reason: str) -> None:
         """Keep a single repair for the most recent rejected phone or trunk."""
@@ -144,7 +133,13 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
 
     accounts = _sip_accounts(hass)
     entry = config_entry(hass)
+    from ..sip.remote_address import RemoteAddress, is_public_source
+
     remote_address = None
+
+    def remote_phone(host: str) -> bool:
+        return bool(cfg.get("sip_remote_phones")) and remote_address is not None and remote_address.is_remote(host)
+
     registrar = SipRegistrar(
         enabled=bool(cfg.get(CONF_REGISTRAR_ENABLED, False)),
         accounts=accounts,
@@ -152,9 +147,10 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
         local_sip_port=int(cfg["sip_port"]),
         on_registration_change=_on_registration_change,
         policy=RegistrarPolicy.from_mapping(cfg),
-        on_source_block=_on_source_block,
-        is_remote=lambda host: (bool(cfg.get("sip_remote_phones")) and remote_address is not None
-                                and remote_address.is_remote(host)),
+        # A forwarded port is reachable whatever the setting says. Wrong passwords
+        # from the Internet always meet silence and longer blocks.
+        is_remote=lambda host: (remote_phone(host) if cfg.get("sip_remote_phones")
+                                else is_public_source(host, cfg.get("sip_local_networks", ()))),
     )
     # Call control and its HA projection share one runtime owner.  It remains
     # dark until every listener component has transferred into it.
@@ -185,7 +181,7 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
         async def _on_register(request, addr, transport):
             if application_methods.stopping:
                 return SipRegisterResult(503, "Service Unavailable")
-            result = await registrar.handle_register(request, addr, transport, remote=registrar.is_remote(addr[0]),
+            result = await registrar.handle_register(request, addr, transport, remote=remote_phone(addr[0]),
                 connected=transport == "TCP" and endpoint.owns_tcp_flow(addr))
             if runtime_data(hass) is not runtime or runtime.sip is not pbx_runtime:
                 return result
@@ -227,8 +223,6 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
         )
 
         if cfg.get("sip_remote_phones") or cfg.get("sip_ipv6_address"):
-            from ..sip.remote_address import RemoteAddress
-
             remote_address = RemoteAddress(hass, cfg)
             services.attach("sip_remote_address", remote_address, closer=remote_address.async_close)
             if cfg.get("sip_remote_phones"):
