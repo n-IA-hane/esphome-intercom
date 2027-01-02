@@ -81,9 +81,39 @@ class VoipStackPhoneDialog extends HTMLElement {
     this._dialog.addEventListener("cancel", event => { event.preventDefault(); this.closeDialog(); });
   }
   set hass(value) {
+    // Since Home Assistant 2027.1, hass.states is a getter that always returns
+    // the current states, and the dialog manager no longer sets a new hass when
+    // an entity state changes. Keep a copy with the states of this moment, as
+    // Lovelace gives cards, and follow new states through the "states" context.
+    if (value && Object.getOwnPropertyDescriptor(value, "states")?.get) {
+      this._followStates = true;
+      value = { ...value };
+    }
     this._hass = value;
     this._close.setAttribute("aria-label", translate(value, "Minimize call"));
     if (this._phone) this._phone.hass = value;
+    this._subscribeStates();
+  }
+  connectedCallback() {
+    this._subscribeStates();
+  }
+  disconnectedCallback() {
+    const subscription = this._statesSubscription;
+    this._statesSubscription = null;
+    if (subscription) { subscription.active = false; subscription.unsubscribe?.(); }
+  }
+  _subscribeStates() {
+    if (!this._followStates || !this.isConnected || this._statesSubscription) return;
+    const subscription = this._statesSubscription = { active: true };
+    const request = new Event("context-request", { bubbles: true, composed: true });
+    Object.assign(request, { context: "states", contextTarget: this, subscribe: true,
+      callback: (states, unsubscribe) => {
+        if (!subscription.active) { unsubscribe?.(); return; }
+        if (subscription.unsubscribe && subscription.unsubscribe !== unsubscribe) subscription.unsubscribe();
+        subscription.unsubscribe = unsubscribe;
+        if (this._hass && states && this._hass.states !== states) this.hass = { ...this._hass, states };
+      } });
+    this.dispatchEvent(request);
   }
   get open() {
     return this._dialog.open;
