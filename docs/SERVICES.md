@@ -1148,7 +1148,9 @@ for the complete procedure and diagnostic limits.
 
 `voip_stack.tts_say` speaks to the caller of a contact with `type: automation`.
 Choose a `tts_entity_id` (such as a configured Piper or xTTS entity) and
-`message`; `language` and provider `options` are optional. `timeout` limits
+`message`. Set `language` as well, for example `en_US` or `it_IT` with Piper.
+Without it, the provider picks its own default, and Piper may read your text with
+a voice for another language. Provider `options` are optional. `timeout` limits
 synthesis and playback together, defaults to 120 seconds and accepts 1-600 seconds.
 The action answers the call if needed and waits for the audio to be sent before
 returning. It does not play on a room speaker or start Assist.
@@ -1208,6 +1210,7 @@ actions:
   - action: voip_stack.tts_say
     data:
       tts_entity_id: tts.piper
+      language: en_US
       message: "Nobody is available in the kitchen. Please try again later."
   - action: voip_stack.hangup
 mode: parallel

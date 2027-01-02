@@ -350,6 +350,7 @@ actions:
   - action: voip_stack.tts_say
     data:
       tts_entity_id: tts.piper
+      language: en_US
       message: "A parcel has arrived."
   - action: voip_stack.hangup
 ```

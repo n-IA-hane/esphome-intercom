@@ -1869,6 +1869,7 @@ actions:
   - action: voip_stack.tts_say
     data:
       tts_entity_id: tts.piper
+      language: en_US
       message: "Our office opens at nine. Thank you for calling."
 ```
 
@@ -1900,6 +1901,7 @@ actions:
   - action: voip_stack.wait_for_dtmf
     data:
       tts_entity_id: tts.piper
+      language: en_US
       message: "Welcome. Press one for Home or two for Support."
       max_digits: 1
       timeout: 15
@@ -1928,6 +1930,7 @@ actions:
       - action: voip_stack.tts_say
         data:
           tts_entity_id: tts.piper
+          language: en_US
           message: "No valid selection was entered. Goodbye."
 ```
 
@@ -1978,6 +1981,7 @@ actions:
   - action: voip_stack.tts_say
     data:
       tts_entity_id: tts.piper
+      language: en_US
       message: "Welcome. Press one for Reception, two for Support, or enter an extension. Pause for three seconds after your selection."
   - action: voip_stack.wait_for_dtmf
     data:
@@ -2015,6 +2019,7 @@ actions:
           - action: voip_stack.tts_say
             data:
               tts_entity_id: tts.piper
+              language: en_US
               message: "No selection was entered. Please call again."
     default:
       - action: voip_stack.forward
@@ -2113,6 +2118,7 @@ actions:
   - action: voip_stack.tts_say
     data:
       tts_entity_id: tts.piper
+      language: en_US
       message: "Welcome. Press one to call Home, or two for the demo gate."
   - action: voip_stack.wait_for_dtmf
     data:
@@ -2139,6 +2145,7 @@ actions:
           - action: voip_stack.tts_say
             data:
               tts_entity_id: tts.piper
+              language: en_US
               message: "Enter your PIN, then pause for three seconds. You may also press hash if you prefer."
           - action: voip_stack.wait_for_dtmf
             data:
@@ -2162,16 +2169,19 @@ actions:
                   - action: voip_stack.tts_say
                     data:
                       tts_entity_id: tts.piper
+                      language: en_US
                       message: "The demo gate has been opened. Goodbye."
             default:
               - action: voip_stack.tts_say
                 data:
                   tts_entity_id: tts.piper
+                  language: en_US
                   message: "The PIN was not accepted. Goodbye."
     default:
       - action: voip_stack.tts_say
         data:
           tts_entity_id: tts.piper
+          language: en_US
           message: "No valid selection was entered. Goodbye."
 ```
 
@@ -2565,6 +2575,7 @@ actions:
   - action: voip_stack.tts_say
     data:
       tts_entity_id: tts.piper
+      language: en_US
       message: "Good morning. This is your wake-up call."
       timeout: 120
   - action: voip_stack.hangup
@@ -2644,6 +2655,7 @@ actions:
   - action: voip_stack.tts_say
     data:
       tts_entity_id: tts.piper
+      language: en_US
       message: "The parcel is ready for collection."
   - action: voip_stack.hangup
 mode: single
