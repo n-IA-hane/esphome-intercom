@@ -25,6 +25,7 @@ from .parking import enter_parking_application
 from .paging import enter_paging_application
 from .queue.queue_application import enter_queue_application
 from .queue.queue_agent import enter_queue_agent_application
+from .direct_number import enter_direct_number_application
 from .voicemail import enter_voicemail_application, prepare_voicemail_application
 from ...pbx.plan.plan import ApplicationDisposition, ApplicationRegistry, Plan
 from ...pbx.plan.routing import RouteAction, admit_selection
@@ -55,6 +56,7 @@ def compose_plan(hass, resolver, local_ip, *, applications=None, dial=None, ring
         "paging": partial(enter_paging_application, hass, local_ip=local_ip),
         "queue": partial(enter_queue_application, hass, local_ip=local_ip),
         "queue_agent": partial(enter_queue_agent_application, hass, local_ip=local_ip),
+        "direct_number": partial(enter_direct_number_application, hass, local_ip=local_ip),
         "voicemail": partial(enter_voicemail_application, hass, local_ip=local_ip),
         **(applications or {}),
     }

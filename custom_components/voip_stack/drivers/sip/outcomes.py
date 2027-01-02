@@ -22,6 +22,7 @@ _TERMINAL_ALIASES = {
     "voicemail_menu_complete": TerminalReason.COMPLETED,
     "paging_complete": TerminalReason.COMPLETED,
     "queue_agent_complete": TerminalReason.COMPLETED,
+    "direct_number_complete": TerminalReason.COMPLETED,
     "paging_ended": TerminalReason.UNAVAILABLE,
     "paging_output_ended": TerminalReason.COMPLETED,
     "voicemail_cancelled": TerminalReason.CANCELLED,

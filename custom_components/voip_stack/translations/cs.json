@@ -2158,6 +2158,7 @@
     "trunk_caller_id_policy": {
       "options": {
         "trunk": "Identita trunku (přepsat volajícího)",
+        "direct": "Přímé číslo každého účtu, jinak číslo trunku",
         "caller": "Identita volajícího (veřejné číslo, je-li nastaveno)",
         "account": "Uživatelské jméno účtu (interní linky mezi PBX)"
       }
@@ -3006,6 +3007,9 @@
     },
     "routing_number_missing": {
       "message": "Vyberte číslo kontaktu propojeného s tímto telefonem."
+    },
+    "direct_number_unavailable": {
+      "message": "Tento účet nemá přímé číslo na jiné lince."
     }
   },
   "device": {
@@ -3170,6 +3174,9 @@
       },
       "phone_endpoint_allow_external_calls": {
         "name": "Může volat na externí čísla"
+      },
+      "phone_endpoint_direct_number": {
+        "name": "Použít přímé číslo"
       }
     },
     "binary_sensor": {

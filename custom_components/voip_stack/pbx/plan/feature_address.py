@@ -25,6 +25,7 @@ class Feature(StrEnum):
     PICKUP = "pickup"
     QUEUE_LOGIN = "queuelogin"
     QUEUE_PAUSE = "queuepause"
+    DIRECT_NUMBER = "directnumber"
 
     def address(self, target: str = "") -> str:
         """Compose the address VoIP Stack itself puts on phones, keys and cards."""

@@ -38,7 +38,8 @@ if TYPE_CHECKING:
 
 # Direct mailbox access and queue controls answer locally. Other applications
 # may still be waiting for a participant, device or automation.
-IMMEDIATE_APPLICATIONS = frozenset({RouteAction.VOICEMAIL, RouteAction.QUEUE_AGENT, RouteAction.PARKING})
+IMMEDIATE_APPLICATIONS = frozenset({RouteAction.VOICEMAIL, RouteAction.QUEUE_AGENT, RouteAction.DIRECT_NUMBER,
+                                     RouteAction.PARKING})
 
 
 class StepKind(StrEnum):

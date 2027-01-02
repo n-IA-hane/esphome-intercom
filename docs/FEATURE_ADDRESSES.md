@@ -16,6 +16,7 @@ Suppose Kitchen has extension **101**, Alex **401** and the Support queue **1002
 | `pickup` | `pickup+701` | Take the call parked in slot 701 | `701` |
 | `queuelogin` | `queuelogin+1002` | Sign in to or out of Support | Choose one |
 | `queuepause` | `queuepause+1002` | Start or end a pause in Support | Choose one |
+| `directnumber` | `directnumber` | Show your [direct number](TRUNK_CALLER_IDENTITY.md#show-each-persons-direct-number) on outside calls, or go back | |
 
 After the plus sign you can use an extension, a name or a saved identifier.
 Upper and lower case are the same in the function name.

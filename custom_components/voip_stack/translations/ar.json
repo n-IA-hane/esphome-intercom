@@ -2158,6 +2158,7 @@
     "trunk_caller_id_policy": {
       "options": {
         "trunk": "هوية خط الربط (إعادة كتابة هوية المتصل)",
+        "direct": "الرقم المباشر لكل حساب، وإلا رقم الخط",
         "caller": "هوية المتصل (الرقم العام عند تكوينه)",
         "account": "اسم مستخدم الحساب (مكالمات خاصة بين أنظمة PBX)"
       }
@@ -3006,6 +3007,9 @@
     },
     "routing_number_missing": {
       "message": "اختر رقمًا لجهة الاتصال المرتبطة بهذا الهاتف."
+    },
+    "direct_number_unavailable": {
+      "message": "لا يملك هذا الحساب رقمًا مباشرًا على خط آخر."
     }
   },
   "device": {
@@ -3170,6 +3174,9 @@
       },
       "phone_endpoint_allow_external_calls": {
         "name": "السماح بالاتصال بأرقام خارجية"
+      },
+      "phone_endpoint_direct_number": {
+        "name": "استخدام الرقم المباشر"
       }
     },
     "binary_sensor": {

@@ -45,3 +45,27 @@ def test_explicit_logical_domain_is_distinct_from_the_registrar_address():
     selected = resolve_trunk_caller({"trunk_username": "427", "trunk_domain": "voice.example", "trunk_server": "192.0.2.1"},
         caller_user="101", caller_name="Reception")
     assert selected.uri == "sip:427@voice.example"
+
+
+DIRECT_LINE = {"trunk_caller_id_policy": "direct", "trunk_username": "registration", "trunk_caller_id": "0610203",
+               "trunk_server": "pbx.example",
+               "trunk_did_blocks": [{"prefix": "0610203", "digits": 2, "extension_prefix": "4"}],
+               "trunk_did_exceptions": [{"number": "0610204", "destination": "401"}, {"number": "0610205", "reject": True}]}
+
+
+@pytest.mark.parametrize(("number", "shown"), [
+    ("061020310", "061020310"), ("0610204", "0610204"),
+    ("0610205", "0610203"), ("06102031", "0610203"), ("0610203100", "0610203"), ("+39061020310", "0610203"), ("", "0610203"),
+], ids=["block", "exact", "rejected", "short", "long", "other-format", "none"])
+def test_direct_line_shows_only_the_account_numbers_it_owns(number, shown):
+    identity = resolve_trunk_caller(DIRECT_LINE, caller_user="410", caller_name="Alex", account_username="alex",
+                                    outbound_caller_id=number)
+    assert identity.uri == f"sip:{shown}@pbx.example"
+    assert identity.name == ("Alex" if shown == number else "0610203")
+    assert identity.fixed
+
+
+def test_direct_line_never_presents_a_forwarded_outside_caller():
+    identity = resolve_trunk_caller(DIRECT_LINE, caller_user="061020310", caller_name="Customer",
+                                    caller_uri="sip:061020310@origin.example", outbound_caller_id="061020310")
+    assert identity.uri == "sip:0610203@pbx.example"

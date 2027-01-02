@@ -16,10 +16,12 @@ from ....drivers.sip.trunk_identity import trunk_available
 from ...configuration.config import configured_number_route, trunk_config, trunk_enabled
 from ...configuration.destination_visibility import contact_lookup
 from ...configuration.queue_config import resolve_queue_agent_route
+from ...sip.direct_number import is_direct_number_key
+from ....pbx.plan.feature_address import Feature
 from ....pbx.plan.peer import Peer
-from ....pbx.plan.roster import find_entry
+from ....pbx.plan.roster import RosterEntry, find_entry
 from ....pbx.plan.directory_aliases import peer_for_target, same_route_name
-from ....pbx.plan.routing import RouteDecision
+from ....pbx.plan.routing import RouteAction, RouteDecision, RouteReason
 from ....pbx.plan.router import explicit_trunk_route, resolve_ha_router
 from ...runtime.entry import endpoint_directory, preferred_browser_phone, sip_trunk, runtime_data
 
@@ -41,6 +43,9 @@ def ha_router_decision(hass: HomeAssistant, target: str, entries: list, *, sourc
 
     if agent := resolve_queue_agent_route(hass, target):
         return agent
+    if is_direct_number_key(target):
+        return RouteDecision(RouteAction.DIRECT_NUMBER, target=Feature.DIRECT_NUMBER,
+                             entry=RosterEntry("direct_number", name="Direct number"), reason=RouteReason.EXPLICIT_ROUTE)
 
     if source_endpoint_id or trunk_id:
         from ...sip.trunk_selection import parse_public_trunk_destination, select_call_trunk

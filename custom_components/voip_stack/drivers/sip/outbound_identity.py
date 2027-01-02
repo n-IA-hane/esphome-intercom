@@ -17,9 +17,10 @@ from dataclasses import dataclass
 
 from ...core import sip
 from ...pbx.account.identity import identity_text
+from ...pbx.plan.inbound_numbers import owns_number
 
 
-CALLER_ID_POLICIES = ("trunk", "caller", "account")
+CALLER_ID_POLICIES = ("trunk", "direct", "caller", "account")
 
 
 def normalized_outbound_identity_config(data: Mapping) -> dict:
@@ -61,10 +62,14 @@ def resolve_trunk_caller(
     Local accounts are selected by their authenticated canonical username.
     The ``account`` mode deliberately ignores the account's public number so
     an inter-PBX extension remains callable in the private numbering plan.
+    The ``direct`` mode shows an account's number only when this line owns it.
+    Everyone else, including a forwarded outside caller, shows the line.
     """
     policy = normalized_outbound_identity_config(config)
     mode = policy["trunk_caller_id_policy"]
-    if mode == "trunk":
+    if mode == "direct" and not caller_uri and owns_number(config, outbound_caller_id):
+        user, name = outbound_caller_id, outbound_caller_name or caller_name or outbound_caller_id
+    elif mode in {"trunk", "direct"}:
         user = str(policy["trunk_caller_id"] or config.get("trunk_username") or caller_user).strip()
         name = policy["trunk_caller_name"] or user
     elif caller_uri:
@@ -80,4 +85,4 @@ def resolve_trunk_caller(
     # The client's reachable Contact is the fallback only for incomplete legacy
     # static-line configurations. It is never built from a public caller number.
     uri = str(sip.SipUri(user, domain)) if user and domain else ""
-    return CallerIdentity(user, name, uri, fixed=mode == "trunk")
+    return CallerIdentity(user, name, uri, fixed=mode in {"trunk", "direct"})

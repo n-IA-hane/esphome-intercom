@@ -2158,6 +2158,7 @@
     "trunk_caller_id_policy": {
       "options": {
         "trunk": "Trunk identity (rewrite caller)",
+        "direct": "Direct number of each account, otherwise the trunk",
         "caller": "Caller identity (public number when configured)",
         "account": "Account username (private inter-PBX calls)"
       }
@@ -3006,6 +3007,9 @@
     },
     "routing_number_missing": {
       "message": "Choose a number of the contact linked to this phone."
+    },
+    "direct_number_unavailable": {
+      "message": "This account has no direct number on another line."
     }
   },
   "device": {
@@ -3170,6 +3174,9 @@
       },
       "phone_endpoint_allow_external_calls": {
         "name": "Can call external numbers"
+      },
+      "phone_endpoint_direct_number": {
+        "name": "Use direct number"
       }
     },
     "binary_sensor": {

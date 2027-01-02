@@ -83,6 +83,14 @@ class NumberMatch:
     rejected: bool = False
 
 
+def owns_number(data: Mapping[str, Any], number: str) -> bool:
+    """Tell whether a public number belongs to this line, whoever answers it."""
+    return bool(number) and (
+        any(row["number"] == number and row.get("reject") is not True for row in data.get(EXACT, ()))
+        or any(number.startswith(block["prefix"]) and len(number) == len(block["prefix"]) + block["digits"]
+               and number[len(block["prefix"]):].isdecimal() for block in data.get(BLOCKS, ())))
+
+
 def match_number(data: Mapping[str, Any], number: str, entries: Sequence[RosterEntry]) -> NumberMatch | None:
     """Keep the received DID intact. Never turn unassigned suffixes into outgoing calls."""
     for row in data.get(EXACT, ()):

@@ -55,7 +55,7 @@ class SipApplicationMethods:
     account_unsubscribe: Callable[[], None] | None = None
     dialog_unsubscribe: Callable[[], None] | None = None
     presence_unsubscribe: Callable[[], None] | None = None
-    queue_unsubscribe: Callable[[], None] | None = None
+    key_unsubscribe: Callable[[], None] | None = None
     feature_unsubscribe: Callable[[], None] | None = None
     notifiers: dict[int, "SipEventSubscription"] = field(default_factory=dict)
     coalesced_notifications: int = 0
@@ -194,8 +194,8 @@ class SipApplicationMethods:
         if self.dialog_unsubscribe is None:
             self.dialog_unsubscribe = self.host.observe_dialogs(
                 lambda dialogs: self._notify_dialog_changes(dialogs=dialogs))
-        if self.queue_unsubscribe is None:
-            self.queue_unsubscribe = self.host.observe_queues(self._notify_dialog_changes)
+        if self.key_unsubscribe is None:
+            self.key_unsubscribe = self.host.observe_keys(self._notify_dialog_changes)
 
     def suspend_dialogs(self) -> dict[str, list[DialogLease]]:
         """Freeze NOTIFY sequence allocation before the orderly registrar flush."""
@@ -920,7 +920,7 @@ class SipApplicationMethods:
             self.presence_unsubscribe = None
         if any(item.event == "dialog" for item in (self.subscriptions or {}).values()):
             return
-        for name in ("dialog_unsubscribe", "queue_unsubscribe"):
+        for name in ("dialog_unsubscribe", "key_unsubscribe"):
             if (unsubscribe := getattr(self, name)) is not None:
                 unsubscribe()
                 setattr(self, name, None)
@@ -1352,7 +1352,7 @@ class SipApplicationMethods:
         self.subscription_rejections.clear()
         for name in (
             "account_unsubscribe", "mailbox_unsubscribe", "dialog_unsubscribe",
-            "presence_unsubscribe", "queue_unsubscribe", "feature_unsubscribe",
+            "presence_unsubscribe", "key_unsubscribe", "feature_unsubscribe",
         ):
             unsubscribe = getattr(self, name)
             if unsubscribe is not None:

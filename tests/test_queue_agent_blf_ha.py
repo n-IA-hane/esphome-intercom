@@ -60,7 +60,7 @@ async def test_queue_blf_login_pause_logout_and_removal_are_real_notifications(l
     for _ in range(2):
         notify = await asyncio.wait_for(notifications.get(), 1)
         assert dict(notify.headers)["Subscription-State"] == "terminated;reason=noresource"
-    assert not methods.subscriptions and methods.queue_unsubscribe is None
+    assert not methods.subscriptions and methods.key_unsubscribe is None
 
 
 async def test_blf_cannot_watch_queue_membership_of_an_unrelated_operator(lab, blf):

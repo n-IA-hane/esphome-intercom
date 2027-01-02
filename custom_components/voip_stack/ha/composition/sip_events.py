@@ -19,6 +19,8 @@ from ...drivers.sip.queue_blf import parse_queue_agent_resource, queue_agent_res
 from ...drivers.sip.sip_registrar import SipRegistrar
 from ...pbx.plan.directory import QueueAgentDestination
 from ...apps.queue.agent import queue_agent_address
+from ..sip.direct_number import (direct_number_resource, direct_number_snapshot, is_direct_number_key,
+                                 is_direct_number_resource, observe_direct_number)
 from ..configuration.const import (
     CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES, DEFAULT_MAX_DIALOG_SUBSCRIPTION_EXPIRES,
     EVENT_SIP_MESSAGE, EVENT_SIP_PRESENCE,
@@ -77,6 +79,8 @@ class HAEventServices:
             owner = directory.by_username(username)
             address = queue_agent_address(get_queue_manager(self.hass), key, owner.endpoint_id) if owner else None
             return queue_agent_resource(address) if address is not None else ""
+        if is_direct_number_key(target):
+            return direct_number_resource(require_runtime_data(self.hass), directory.by_username(username))
         return endpoint.endpoint_id if endpoint is not None else ""
 
     def all_dialogs(self) -> DialogIndex:
@@ -104,6 +108,8 @@ class HAEventServices:
                 options = presentations.options[handset]
         if (address := parse_queue_agent_resource(target)) is not None:
             return queue_agent_snapshot(runtime.queues, address, login_available="login_available" in options)
+        if is_direct_number_resource(target):
+            return direct_number_snapshot(runtime, target)
         if target.startswith("parking:"):
             if parking_address(self.hass, target.removeprefix("parking:")) is None:
                 return None
@@ -125,9 +131,18 @@ class HAEventServices:
         from ..presentation.phone_state import phone_state_observer
         return phone_state_observer(self.hass).subscribe(changed, kind="dialog")
 
-    def observe_queues(self, changed: Callable[..., None]) -> Unsubscribe | None:
+    def observe_keys(self, changed: Callable[..., None]) -> Unsubscribe:
+        """Follow the settings behind lamps that do not represent a call."""
         manager = get_queue_manager(self.hass)
-        return manager.subscribe(changed) if manager is not None else None
+        queues = manager.subscribe(changed) if manager is not None else None
+        direct = observe_direct_number(self.hass, changed)
+
+        def release() -> None:
+            direct()
+            if queues is not None:
+                queues()
+
+        return release
 
     def observe_presence(self, changed: Callable[[str, bool], None]) -> Unsubscribe:
         from ..presentation.phone_state import phone_state_observer
