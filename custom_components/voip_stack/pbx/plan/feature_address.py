@@ -121,3 +121,7 @@ class FeatureCodes:
 
 CODE_SETTINGS = {"own": "voicemail_own_code", "login": "voicemail_login_code", "deposit": "voicemail_deposit_prefix",
                  "queue_login": "queue_login_code", "queue_pause": "queue_pause_code"}
+
+
+def is_direct_number_key(target: str) -> bool:
+    return parse_feature_address(str(target or "").strip()) == (Feature.DIRECT_NUMBER, None)

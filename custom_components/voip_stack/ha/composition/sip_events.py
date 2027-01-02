@@ -19,8 +19,9 @@ from ...drivers.sip.queue_blf import parse_queue_agent_resource, queue_agent_res
 from ...drivers.sip.sip_registrar import SipRegistrar
 from ...pbx.plan.directory import QueueAgentDestination
 from ...apps.queue.agent import queue_agent_address
-from ..sip.direct_number import (direct_number_resource, direct_number_snapshot, is_direct_number_key,
-                                 is_direct_number_resource, observe_direct_number)
+from ...pbx.plan.feature_address import is_direct_number_key
+from ..sip.direct_number import (direct_number_resource, direct_number_snapshot, is_direct_number_resource,
+                                 observe_direct_number)
 from ..configuration.const import (
     CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES, DEFAULT_MAX_DIALOG_SUBSCRIPTION_EXPIRES,
     EVENT_SIP_MESSAGE, EVENT_SIP_PRESENCE,

@@ -73,8 +73,8 @@ def physical_validation_runtime(hass, entry, account_drafts=None):
             or (actual.resolve(ref) if actual is not None else None))
     queues = getattr(runtime, "queues", None)
     if queues is None:
-        queue_rows = {identity: SimpleNamespace(**record, queue_id=identity,
-                members=frozenset(group_members(hass, entry, record)))
+        queue_rows = {identity: SimpleNamespace(**{
+                **record, "queue_id": identity, "members": frozenset(group_members(hass, entry, record))})
                 for identity, record in group_records(entry, "queue").items()}
         queues = SimpleNamespace(resolve=lambda ref: queue_rows.get(str(ref)))
     directory = getattr(runtime, "directory", None)

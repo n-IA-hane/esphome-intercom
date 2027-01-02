@@ -13,6 +13,11 @@
 - The card has **Advanced** under **Call**: choose the line of the next call and
   whether to show your direct number.
 
+### Desk phones
+
+- The keys of a desk phone open while VoIP Stack is still starting, also with a
+  call queue configured.
+
 ## 2027.1.0
 
 ### One person, one name

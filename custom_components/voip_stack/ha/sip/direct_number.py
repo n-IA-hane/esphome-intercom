@@ -15,12 +15,9 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from ...drivers.sip.dialog_info import DialogState
 from ...drivers.sip.outbound_identity import normalized_outbound_identity_config
-from ...pbx.plan.feature_address import Feature, parse_feature_address
 from ...pbx.plan.inbound_numbers import owns_number
 from ..configuration.config import trunk_enabled
 from ..configuration.const import DOMAIN
@@ -57,6 +54,8 @@ def direct_selected(runtime, endpoint: PhoneEndpoint) -> bool:
 @callback
 def set_direct_number(hass: HomeAssistant, endpoint_id: str, enabled: bool) -> None:
     """Save the line for the account's next calls. A current call is unchanged."""
+    from homeassistant.exceptions import ServiceValidationError
+
     from ..configuration.entry import config_entry
     from ..configuration.phone_config import update_phone_policy
 
@@ -67,10 +66,6 @@ def set_direct_number(hass: HomeAssistant, endpoint_id: str, enabled: bool) -> N
                                      translation_domain=DOMAIN, translation_key="direct_number_unavailable")
     update_phone_policy(hass, entry, endpoint_id,
                         {"outbound_trunk_id": direct_line(runtime, endpoint) if enabled else ""})
-
-
-def is_direct_number_key(target: str) -> bool:
-    return parse_feature_address(str(target or "").strip()) == (Feature.DIRECT_NUMBER, None)
 
 
 def direct_number_resource(runtime, endpoint: PhoneEndpoint | None) -> str:
@@ -92,6 +87,8 @@ def is_direct_number_resource(resource: str) -> bool:
 @callback
 def observe_direct_number(hass: HomeAssistant, changed: Callable[[], None]) -> Callable[[], None]:
     """Report account and line changes, the only two inputs of the switch."""
+    from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
     from ..configuration.trunk_config import TRUNK_UPDATE_SIGNAL
 
     @callback

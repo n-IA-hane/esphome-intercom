@@ -638,6 +638,36 @@ async def test_queue_alias_is_saved_as_stable_queue_identity(physical_flow):
     assert physical_phone_data(physical_record(state))["keys"][0]["target"] == queue.queue_id
 
 
+async def test_direct_number_key_needs_no_target_and_keeps_a_lamp(physical_flow):
+    from custom_components.voip_stack.ha.configuration.physical_phone_validation import physical_validation_runtime
+    from custom_components.voip_stack.ha.configuration.profile_keys import resolve_phone_keys
+
+    state = physical_flow
+    form = await binding_editor(state)
+    result = await submit(state, form, {**bindings(), "keys": [{"function": "Use direct number", "label": "Direct"}]})
+    assert result["reason"] == "reconfigure_successful"
+    phone = physical_phone_data(physical_record(state))
+    key, = phone["keys"]
+    assert (key["function"], key["target"]) == ("direct_number", "")
+    resolved, = resolve_phone_keys(physical_validation_runtime(state.lab.hass, state.lab.entry), phone,
+                                   state.catalog.profiles[PROFILE][0])
+    assert resolved["dial_target"] == resolved["subscription_target"] == "directnumber"
+
+
+async def test_queue_keys_can_be_edited_while_the_pbx_is_starting(physical_flow):
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
+    from custom_components.voip_stack.ha.configuration.physical_phone_validation import physical_validation_runtime
+
+    lab = physical_flow.lab
+    queue = normalize_group_data({"kind": "queue", "name": "Support", "extension": "622", "members": ["481"]},
+                                 identity="cb1235")
+    lab.hass.config_entries.async_add_subentry(lab.entry, ConfigSubentry(
+        subentry_type="group", title=queue["name"], unique_id="group:cb1235", data=queue))
+    lab.runtime.queues = None
+    found = physical_validation_runtime(lab.hass, lab.entry).queues.resolve("cb1235")
+    assert found.name == "Support" and found.queue_id == "cb1235"
+
+
 async def test_language_override_uses_supported_bcp_choice(physical_flow):
     state = physical_flow
     form = await submit(state, await start(state), identity(follow_ha_language=False))

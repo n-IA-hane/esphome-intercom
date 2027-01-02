@@ -16,8 +16,7 @@ from ....drivers.sip.trunk_identity import trunk_available
 from ...configuration.config import configured_number_route, trunk_config, trunk_enabled
 from ...configuration.destination_visibility import contact_lookup
 from ...configuration.queue_config import resolve_queue_agent_route
-from ...sip.direct_number import is_direct_number_key
-from ....pbx.plan.feature_address import Feature
+from ....pbx.plan.feature_address import Feature, is_direct_number_key
 from ....pbx.plan.peer import Peer
 from ....pbx.plan.roster import RosterEntry, find_entry
 from ....pbx.plan.directory_aliases import peer_for_target, same_route_name
