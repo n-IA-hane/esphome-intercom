@@ -29,7 +29,7 @@ export class OutgoingLine {
     this.directLabel = document.createElement("span");
     this.directRow.append(this.direct, this.directLabel);
     this.error = document.createElement("div");
-    this.error.className = "error";
+    this.error.className = "line-error";
     this.error.setAttribute("role", "alert");
     this.panel.append(this.summary, this.lineRow, this.directRow, this.error);
     this.panel.ontoggle = () => { if (this.panel.open) void this.load(); else this.reset(); };

@@ -1932,5 +1932,9 @@ def test_advanced_appears_only_when_a_call_has_something_to_choose(card_page):
     expect(advanced).to_be_visible()
     page.evaluate("card._accountSnapshot={...card._accountSnapshot,can_control:false}; card._render()")
     expect(advanced).to_be_hidden()
-    page.evaluate("card._accountSnapshot={...card._accountSnapshot,can_control:true}; card._hass.devices={}; card._render()")
+    page.evaluate("""card._accountSnapshot={...card._accountSnapshot,can_control:true};
+      card._hass.callWS=async()=>{throw Error('Connection lost')}; card._render()""")
+    advanced.click()
+    expect(page.get_by_text("Connection lost")).to_be_visible()
+    page.evaluate("card._hass.devices={}; card._render()")
     expect(advanced).to_be_hidden()

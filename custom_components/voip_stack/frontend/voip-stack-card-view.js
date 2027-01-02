@@ -1175,6 +1175,7 @@ export function buildMainCardSkeleton(cardVersion) {
         color: var(--secondary-text-color);
       }
       .outgoing-line summary { padding: 6px 0; cursor: pointer; font-size: .85em; color: var(--secondary-text-color); }
+      .line-error { color: var(--error-color); font-size: .85em; }
       .outgoing-line select { padding: 8px; border: 1px solid var(--divider-color); border-radius: 6px; background: var(--card-background-color); color: var(--primary-text-color); }
       .routing-rule { display: block; margin-top: 12px; text-align: start; }
       .account-group-row label { min-width: 0; text-align: left; }
