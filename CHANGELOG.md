@@ -183,6 +183,12 @@
 - The account settings open even when the public phone catalog cannot be
   reached. Lines already configured stay as they are.
 
+### Ready for Home Assistant 2027.1
+
+- An open call popup shows contacts you change during the call on Home Assistant
+  2027.1 too. Thanks to [@Rustam751](https://github.com/Rustam751) for finding and
+  fixing it in [#214](https://github.com/n-IA-hane/esphome-intercom/pull/214).
+
 ### Know when a page still runs the previous card
 
 After an update, a page left open or cached shows a small red note in the

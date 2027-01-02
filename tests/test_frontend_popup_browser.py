@@ -3393,3 +3393,41 @@ def test_visible_dashboard_header_handles_the_same_offer_without_popup(popup_pag
     page.evaluate("() => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
     assert not page.get_by_role("dialog").is_visible()
     assert page.locator("voip-stack-dashboard-card").get_by_role("button", name="Answer", exact=True).is_visible()
+
+
+@pytest.mark.parametrize("live_states", [False, True], ids=["ha_2026_12", "ha_2027_1"])
+def test_open_popup_follows_the_phonebook_on_both_frontend_contracts(popup_page, live_states):
+    """HA 2027.1 keeps one hass object and publishes states through a context."""
+    page = popup_page
+    page.evaluate("""live => {
+      const roster = names => ({'sensor.voip_stack_phonebook': {state: String(names.length), attributes: {
+        roster_json: JSON.stringify({contacts: names.map(name => ({id: name, name, extension: '100'}))})}}});
+      let states = roster(['Kitchen']);
+      const send = hass.connection.sendMessagePromise;
+      hass.connection.sendMessagePromise = request => request.type === 'voip_stack/list_devices'
+        ? Promise.resolve({devices: [phone], entity_ids: {phonebook: 'sensor.voip_stack_phonebook'}}) : send(request);
+      window.subscribers = new Set();
+      if (live) {
+        Object.defineProperty(hass, 'states', {get: () => states, enumerable: true, configurable: true});
+        document.addEventListener('context-request', event => {
+          if (event.context !== 'states') return;
+          event.stopPropagation();
+          const receive = event.callback, stop = () => subscribers.delete(send), send = value => receive(value, stop);
+          subscribers.add(send); send(states);
+        });
+      } else hass.states = states;
+      window.publish = names => {
+        states = roster(names);
+        if (live) for (const send of [...subscribers]) send(states);
+        else { window.hass = {...hass, states}; for (const element of root.consumers) element.hass = hass; }
+      };
+    }""", live_states)
+    enable(page)
+    incoming(page)
+    names = """() => (root.shadowRoot.querySelector('voip-stack-phone-dialog')?._phone?._commonContacts || []).map(c => c.name)"""
+    page.wait_for_function(f"({names})().length === 1")
+    page.evaluate("publish(['Kitchen', 'Office'])")
+    page.wait_for_function(f"({names})().length === 2")
+    if live_states:
+        page.evaluate("root.shadowRoot.querySelector('voip-stack-phone-dialog').remove()")
+        assert page.evaluate("subscribers.size") == 0
