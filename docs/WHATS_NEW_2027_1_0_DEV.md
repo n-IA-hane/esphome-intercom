@@ -1,4 +1,4 @@
-# VoIP Stack 2027.1.0-dev
+# VoIP Stack 2027.1.0
 
 <img src="images/voip-stack-office.png" width="100%" alt="The office doorbell rings while two callers ask for technical support">
 

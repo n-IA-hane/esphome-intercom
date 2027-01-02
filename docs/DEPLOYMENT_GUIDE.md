@@ -342,9 +342,9 @@ For a custom lightweight AEC phone, use these released components.
 
 ```yaml
 external_components:
-  - source: github://n-IA-hane/esphome-voip-stack@v2026.12.2
+  - source: github://n-IA-hane/esphome-voip-stack@v2027.1.0
     components: [voip_stack]
-  - source: github://n-IA-hane/esphome-audio-stack@v2026.12.2
+  - source: github://n-IA-hane/esphome-audio-stack@v2027.1.0
     components: [esp_audio_stack, esp_aec]
 ```
 

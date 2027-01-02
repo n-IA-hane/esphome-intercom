@@ -4,17 +4,17 @@
     "esphome-intercom": {
       "path": ".",
       "repository": "n-IA-hane/esphome-intercom",
-      "release_tag": "v2026.12.2"
+      "release_tag": "v2027.1.0"
     },
     "esphome-voip-stack": {
       "path": "../esphome-voip-stack",
       "repository": "n-IA-hane/esphome-voip-stack",
-      "release_tag": "v2026.12.2"
+      "release_tag": "v2027.1.0"
     },
     "esphome-audio-stack": {
       "path": "../esphome-audio-stack",
       "repository": "n-IA-hane/esphome-audio-stack",
-      "release_tag": "v2026.12.2"
+      "release_tag": "v2027.1.0"
     },
     "esphome-runtime-controller": {
       "path": "../esphome-runtime-controller",
@@ -34,7 +34,7 @@
     "esphome-screenshot": {
       "path": "../esphome-screenshot",
       "repository": "n-IA-hane/esphome-screenshot",
-      "release_tag": "v2026.12.1"
+      "release_tag": "v2027.1.0"
     },
     "esphome-lvgl-media": {
       "path": "../esphome-lvgl-media",

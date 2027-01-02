@@ -1,6 +1,6 @@
 # Changelog
 
-## 2027.1.0-dev
+## 2027.1.0
 
 ### One person, one name
 
