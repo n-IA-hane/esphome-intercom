@@ -646,11 +646,13 @@ def test_audio_stream_waits_for_speech_and_keeps_preroll() -> None:
                 *,
                 speech_seconds: float,
                 timeout_seconds: float = 15.0,
-                before_command_speech_threshold: float,
+                before_command_speech_threshold: float = 0.2,
             ) -> None:
                 assert speech_seconds == 0.2
                 assert timeout_seconds == 15.0
-                assert before_command_speech_threshold == 0.5
+                # Home Assistant's own threshold: a stricter one drops a quiet "yes".
+                assert before_command_speech_threshold == 0.2
+                self.before_command_speech_threshold = before_command_speech_threshold
                 self.timeout_seconds = timeout_seconds
                 self.in_command = False
                 self._speech_chunks = 0

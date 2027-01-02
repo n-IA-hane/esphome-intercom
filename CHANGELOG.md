@@ -13,6 +13,11 @@
 - The card has **Advanced** under **Call**: choose the line of the next call and
   whether to show your direct number.
 
+### Voice on a call
+
+- Assist and **Ask a question** hear a caller who speaks quietly. A soft or short
+  answer could be taken for background noise and treated as silence.
+
 ### Desk phones
 
 - The keys of a desk phone open while VoIP Stack is still starting, also with a

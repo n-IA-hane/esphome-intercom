@@ -13,11 +13,12 @@ from custom_components.voip_stack.ha.media.local_call_media import LocalCallMedi
 pytestmark = pytest.mark.ha
 
 
-@pytest.mark.parametrize("continuous", [False, True])
-async def test_utterance_ends_without_closing_the_call(monkeypatch, continuous):
+# 0.45 is a quiet but clear answer measured on a real mobile call.
+@pytest.mark.parametrize("continuous,probability", [(False, 1.0), (True, 1.0), (False, 0.45)])
+async def test_utterance_ends_without_closing_the_call(monkeypatch, continuous, probability):
     class Vad:
         def Process10ms(self, audio):
-            return 1.0 if any(audio) else 0.0
+            return probability if any(audio) else 0.0
 
     monkeypatch.setattr(pymicro_vad, "MicroVad", Vad)
     size = ASSIST_PCM_FORMAT.nominal_frame_bytes

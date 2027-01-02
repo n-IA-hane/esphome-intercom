@@ -37,7 +37,6 @@ _LOGGER = logging.getLogger(__name__)
 # This is rolling history, never a delay before opening the microphone.
 _SPEECH_GATE_PREROLL_FRAMES = round(1500 / ASSIST_PCM_FORMAT.frame_ms)
 _SPEECH_GATE_START_SECONDS = 0.2
-_SPEECH_GATE_START_PROBABILITY = 0.5
 _CALL_NOISE_SUPPRESSION_LEVEL = 1
 _TRANSFER_CUES = {
     "ar": "سأوصلك بـ {name}.", "cs": "Spojuji s {name}.", "de": "Ich verbinde mit {name}.",
@@ -97,6 +96,7 @@ class _SpeechGateDiagnostics:
     """Keep only aggregate measurements for the current pre-speech wait."""
 
     started: float
+    threshold: float
     pcm_ms: int = 0
     pcm_peak: int = 0
     vad_max: float = -1.0
@@ -109,7 +109,7 @@ class _SpeechGateDiagnostics:
         # MicroVad returns a negative value while it fills its input window.
         if probability is not None and probability >= 0:
             self.vad_max = max(self.vad_max, probability)
-            if probability > _SPEECH_GATE_START_PROBABILITY:
+            if probability > self.threshold:
                 self.above_ms += 10
 
     def report(self) -> None:
@@ -120,7 +120,7 @@ class _SpeechGateDiagnostics:
                 "pcm_ms=%d pcm_peak=%d vad_max=%s threshold=%.2f above_ms=%d required_ms=%d",
                 elapsed, self.pcm_ms, self.pcm_peak,
                 f"{self.vad_max:.3f}" if self.vad_max >= 0 else "unscored",
-                _SPEECH_GATE_START_PROBABILITY, self.above_ms, round(_SPEECH_GATE_START_SECONDS * 1000),
+                self.threshold, self.above_ms, round(_SPEECH_GATE_START_SECONDS * 1000),
             )
 
 
@@ -233,17 +233,14 @@ class AssistConversation:
         from homeassistant.components.assist_pipeline.vad import VoiceCommandSegmenter
         from pymicro_vad import MicroVad
 
-        gate = VoiceCommandSegmenter(
-            speech_seconds=_SPEECH_GATE_START_SECONDS,
-            before_command_speech_threshold=_SPEECH_GATE_START_PROBABILITY,
-        )
+        gate = VoiceCommandSegmenter(speech_seconds=_SPEECH_GATE_START_SECONDS)
         gate.timeout_seconds = float("inf")
         gate.reset()
         vad = MicroVad()
         pre_roll: deque[bytes] = deque(maxlen=_SPEECH_GATE_PREROLL_FRAMES)
         vad_chunk_bytes = 320  # 10 ms, 16 kHz, signed 16-bit mono.
 
-        diagnostics = _SpeechGateDiagnostics(monotonic()) if _LOGGER.isEnabledFor(logging.DEBUG) else None
+        diagnostics = _SpeechGateDiagnostics(monotonic(), gate.before_command_speech_threshold) if _LOGGER.isEnabledFor(logging.DEBUG) else None
         try:
             async for frame in reader:
                 pre_roll.append(frame)

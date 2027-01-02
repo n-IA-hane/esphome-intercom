@@ -63,7 +63,7 @@ async def test_closed_gate_reports_only_aggregate_debug_measurements(
         return
     summary, = messages
     assert "private-id" not in summary and "private-pipeline" not in summary
-    assert "threshold=0.50" in summary and "required_ms=200" in summary
+    assert "threshold=0.20" in summary and "required_ms=200" in summary
     if feed:
         assert "pcm_ms=20 pcm_peak=32768" in summary
     else:
