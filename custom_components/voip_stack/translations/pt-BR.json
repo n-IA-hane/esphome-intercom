@@ -2642,7 +2642,7 @@
     },
     "esphome_account_setup_required": {
       "title": "Conclua a conta SIP de {phone}",
-      "description": "A conta SIP e as referências salvas do Home Assistant para {phone} foram preservadas. Mantenha esta conta e o dispositivo.\n\n1. Conecte o telefone pela integração ESPHome.\n2. Use seu [modelo YAML mantido](https://github.com/n-IA-hane/esphome-intercom/blob/dev/yamls/README.md), atualize os pacotes e as fontes dos componentes juntos e instale o firmware compilado com o registro de conta do Home Assistant ativado.\n3. Aguarde a reconexão da API e o registro SIP. A configuração será tentada novamente de forma automática. Descobrir o hardware não basta para receber chamadas."
+      "description": "A conta SIP e as referências salvas do Home Assistant para {phone} foram preservadas. Mantenha esta conta e o dispositivo.\n\n1. Conecte o telefone pela integração ESPHome.\n2. Use seu [modelo YAML mantido](https://github.com/n-IA-hane/esphome-intercom/blob/main/yamls/README.md), atualize os pacotes e as fontes dos componentes juntos e instale o firmware compilado com o registro de conta do Home Assistant ativado.\n3. Aguarde a reconexão da API e o registro SIP. A configuração será tentada novamente de forma automática. Descobrir o hardware não basta para receber chamadas."
     },
     "duration_configuration_invalid": {
       "title": "Corrija a configuração salva da central",

@@ -2642,7 +2642,7 @@
     },
     "esphome_account_setup_required": {
       "title": "SIP-Konto für {phone} fertig einrichten",
-      "description": "Das SIP-Konto und die gespeicherten Home-Assistant-Referenzen für {phone} wurden beibehalten. Behalte dieses Konto und das Gerät.\n\n1. Verbinde das Telefon über die ESPHome-Integration.\n2. Nutze seine [gepflegte YAML-Vorlage](https://github.com/n-IA-hane/esphome-intercom/blob/dev/yamls/README.md), aktualisiere Pakete und Komponentenquellen gemeinsam und installiere neu kompilierte Firmware mit aktivierter Home-Assistant-Kontoregistrierung.\n3. Warte auf die erneute API-Verbindung und SIP-Registrierung. Die Einrichtung wird automatisch erneut versucht. Hardware-Erkennung allein macht das Telefon nicht anrufbar."
+      "description": "Das SIP-Konto und die gespeicherten Home-Assistant-Referenzen für {phone} wurden beibehalten. Behalte dieses Konto und das Gerät.\n\n1. Verbinde das Telefon über die ESPHome-Integration.\n2. Nutze seine [gepflegte YAML-Vorlage](https://github.com/n-IA-hane/esphome-intercom/blob/main/yamls/README.md), aktualisiere Pakete und Komponentenquellen gemeinsam und installiere neu kompilierte Firmware mit aktivierter Home-Assistant-Kontoregistrierung.\n3. Warte auf die erneute API-Verbindung und SIP-Registrierung. Die Einrichtung wird automatisch erneut versucht. Hardware-Erkennung allein macht das Telefon nicht anrufbar."
     },
     "duration_configuration_invalid": {
       "title": "Gespeicherte Telefonanlagen-Konfiguration korrigieren",

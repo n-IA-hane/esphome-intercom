@@ -105,4 +105,4 @@ async def test_retirement_warning_requires_enabled_collection(hass, settings, wa
     issue = ir.async_get(hass).issues.get(("voip_stack", "trunk_dtmf_retired_" + record.subentry_id))
     assert (issue is not None) is warning
     if issue is not None:
-        assert "/blob/dev/docs/AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu" in issue.learn_more_url
+        assert "/blob/main/docs/AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu" in issue.learn_more_url

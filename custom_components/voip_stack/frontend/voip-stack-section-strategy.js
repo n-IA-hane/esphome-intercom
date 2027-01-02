@@ -103,5 +103,5 @@ window.customStrategies = window.customStrategies || [];
 if (!window.customStrategies.some(strategy => strategy.type === "voip-stack" && strategy.strategyType === "section")) {
   window.customStrategies.push({ type: "voip-stack", strategyType: "section", name: "VoIP Stack",
     description: "Existing SIP accounts and their phone controls.",
-    documentationURL: "https://github.com/n-IA-hane/esphome-intercom/blob/dev/docs/USER_GUIDE.md" });
+    documentationURL: "https://github.com/n-IA-hane/esphome-intercom/blob/main/docs/USER_GUIDE.md" });
 }

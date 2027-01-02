@@ -2642,7 +2642,7 @@
     },
     "esphome_account_setup_required": {
       "title": "Terminer la configuration du compte SIP de {phone}",
-      "description": "Le compte SIP et les références Home Assistant enregistrées de {phone} ont été conservés. Gardez ce compte et cet appareil.\n\n1. Connectez le téléphone au moyen de l'intégration ESPHome.\n2. Utilisez son [modèle YAML maintenu](https://github.com/n-IA-hane/esphome-intercom/blob/dev/yamls/README.md), mettez à jour ensemble les packages et les sources des composants, puis compilez et installez le firmware avec l'enregistrement du compte Home Assistant activé.\n3. Attendez la reconnexion de l'API et l'enregistrement SIP. La configuration est retentée automatiquement. La seule détection du matériel ne permet pas d'appeler le téléphone."
+      "description": "Le compte SIP et les références Home Assistant enregistrées de {phone} ont été conservés. Gardez ce compte et cet appareil.\n\n1. Connectez le téléphone au moyen de l'intégration ESPHome.\n2. Utilisez son [modèle YAML maintenu](https://github.com/n-IA-hane/esphome-intercom/blob/main/yamls/README.md), mettez à jour ensemble les packages et les sources des composants, puis compilez et installez le firmware avec l'enregistrement du compte Home Assistant activé.\n3. Attendez la reconnexion de l'API et l'enregistrement SIP. La configuration est retentée automatiquement. La seule détection du matériel ne permet pas d'appeler le téléphone."
     },
     "trunk_dtmf_retired": {
       "title": "Vérifier les appels entrants sur {trunk}",

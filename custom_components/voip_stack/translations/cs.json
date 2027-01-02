@@ -2642,7 +2642,7 @@
     },
     "esphome_account_setup_required": {
       "title": "Dokončete nastavení SIP účtu pro {phone}",
-      "description": "SIP účet a uložené odkazy Home Assistant pro {phone} byly zachovány. Zachovejte tento účet i zařízení.\n\n1. Připojte telefon prostřednictvím integrace ESPHome.\n2. Použijte jeho [udržovanou šablonu YAML](https://github.com/n-IA-hane/esphome-intercom/blob/dev/yamls/README.md), společně aktualizujte balíčky a zdroje komponent a nainstalujte zkompilovaný firmware se zapnutou registrací účtu Home Assistant.\n3. Vyčkejte na obnovení API připojení a SIP registraci. Nastavení se zopakuje automaticky. Samotné nalezení hardwaru neumožňuje na telefon volat."
+      "description": "SIP účet a uložené odkazy Home Assistant pro {phone} byly zachovány. Zachovejte tento účet i zařízení.\n\n1. Připojte telefon prostřednictvím integrace ESPHome.\n2. Použijte jeho [udržovanou šablonu YAML](https://github.com/n-IA-hane/esphome-intercom/blob/main/yamls/README.md), společně aktualizujte balíčky a zdroje komponent a nainstalujte zkompilovaný firmware se zapnutou registrací účtu Home Assistant.\n3. Vyčkejte na obnovení API připojení a SIP registraci. Nastavení se zopakuje automaticky. Samotné nalezení hardwaru neumožňuje na telefon volat."
     },
     "duration_configuration_invalid": {
       "title": "Opravte uloženou konfiguraci ústředny",

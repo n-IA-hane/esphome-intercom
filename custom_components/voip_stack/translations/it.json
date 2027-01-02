@@ -2642,7 +2642,7 @@
     },
     "esphome_account_setup_required": {
       "title": "Completa l'account SIP di {phone}",
-      "description": "L'account SIP e i riferimenti Home Assistant di {phone} sono stati conservati. Mantieni questo account e il dispositivo.\n\n1. Collega il telefono tramite l'integrazione ESPHome.\n2. Usa il suo [modello YAML mantenuto](https://github.com/n-IA-hane/esphome-intercom/blob/dev/yamls/README.md), aggiorna insieme package e sorgenti dei componenti, poi compila e installa il firmware con la registrazione dell'account Home Assistant attiva.\n3. Attendi la riconnessione dell'API e la registrazione SIP. La configurazione viene riprovata automaticamente. Il solo rilevamento dell'hardware non rende chiamabile il telefono."
+      "description": "L'account SIP e i riferimenti Home Assistant di {phone} sono stati conservati. Mantieni questo account e il dispositivo.\n\n1. Collega il telefono tramite l'integrazione ESPHome.\n2. Usa il suo [modello YAML mantenuto](https://github.com/n-IA-hane/esphome-intercom/blob/main/yamls/README.md), aggiorna insieme package e sorgenti dei componenti, poi compila e installa il firmware con la registrazione dell'account Home Assistant attiva.\n3. Attendi la riconnessione dell'API e la registrazione SIP. La configurazione viene riprovata automaticamente. Il solo rilevamento dell'hardware non rende chiamabile il telefono."
     },
     "duration_configuration_invalid": {
       "title": "La configurazione del centralino richiede una correzione",
