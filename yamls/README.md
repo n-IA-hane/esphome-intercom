@@ -334,14 +334,11 @@ When you are ready to switch them back to the published form:
 ./scripts/yaml_paths.sh check --expect remote --ref main
 ```
 
-The `main` command reads each repository's `release_tag` from
-[the source catalog](../qualification/sources.json). This also covers
-component defaults in included packages, image URLs and the P4 IDF source.
-When preparing a release, update the package tag and only the component
-tags that changed. The script never creates tags. Use `dev` for rolling
-development sources and `local` for sibling checkouts. An explicit
-`--manifest` replays the exact commits in a release's `coordinated-sources.json`.
-The Voice PE base keeps its upstream revision. Review the
+The `main` command points every managed package, component, image URL and the
+P4 IDF source to the `main` branch of its repository. Use `dev` for
+development sources and `local` for sibling checkouts. To build the exact
+sources tested for a release, pass its `coordinated-sources.json` with
+`--manifest`. The Voice PE base keeps its upstream revision. Review the
 [component selection](../docs/DEPLOYMENT_GUIDE.md#esphome-external-components)
 and the diff before publishing.
 

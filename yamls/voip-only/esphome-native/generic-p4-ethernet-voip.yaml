@@ -15,22 +15,22 @@
 # https://devices.esphome.io/devices/waveshare-esp32-p4-eth/
 
 substitutions:
-  ext_components_source: "github://n-IA-hane/esphome-intercom@v2027.1.0"
-  audio_stack_components_source: "github://n-IA-hane/esphome-audio-stack@v2027.1.0"
-  runtime_controller_components_source: "github://n-IA-hane/esphome-runtime-controller@v2026.12.1"
-  esp_video_renderer_components_source: "github://n-IA-hane/esphome-video-renderer@v2026.12.2"
-  esp_screenshot_components_source: "github://n-IA-hane/esphome-screenshot@v2027.1.0"
-  camera_components_source: "github://n-IA-hane/esphome-esp-video-camera@v2026.12.1"
+  ext_components_source: "github://n-IA-hane/esphome-intercom@main"
+  audio_stack_components_source: "github://n-IA-hane/esphome-audio-stack@main"
+  runtime_controller_components_source: "github://n-IA-hane/esphome-runtime-controller@main"
+  esp_video_renderer_components_source: "github://n-IA-hane/esphome-video-renderer@main"
+  esp_screenshot_components_source: "github://n-IA-hane/esphome-screenshot@main"
+  camera_components_source: "github://n-IA-hane/esphome-esp-video-camera@main"
   gmf_ai_audio_source: ""
   intercom_idf_root: ""
-  intercom_idf_ref: "v2027.1.0"
+  intercom_idf_ref: "main"
   name: generic-p4-eth
   friendly_name: Generic P4 Ethernet Phone
   # Keep just [voip] for a basic phone. Directory, MWI, BLF and diagnostics
   # are independent. Add blf to watch contacts on the selected SIP line.
   firmware_features: [voip, directory, mwi, diagnostics]
   voip_calling_timeout: 120s
-  voip_stack_components_source: "github://n-IA-hane/esphome-voip-stack@v2027.1.0"
+  voip_stack_components_source: "github://n-IA-hane/esphome-voip-stack@main"
 
   # Check the boot log for the chip revision. Set true for revisions below
   # 3.0 and rebuild. The PCB revision printed on the board is separate.
@@ -59,4 +59,4 @@ substitutions:
   speaker_enable_pin: GPIO53
 
 packages:
-  device: github://n-IA-hane/esphome-intercom/packages/devices/generic-p4-ethernet-phone.yaml@v2027.1.0
+  device: github://n-IA-hane/esphome-intercom/packages/devices/generic-p4-ethernet-phone.yaml@main
